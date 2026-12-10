@@ -49,6 +49,11 @@ def _name(row) -> str:
     return row["custom_name"] or row["hostname"] or row["primary_ip"] or f"device {row['id']}"
 
 
+def _seen(iso: Any) -> str:
+    """A stored time stamp as people read it: 2026-12-10 19:55 UTC."""
+    return str(iso)[:16].replace("T", " ") + " UTC" if iso else "never"
+
+
 def _since(days: int, now: datetime | None) -> str:
     return ((now or datetime.now(timezone.utc)) - timedelta(days=days)).strftime(STAMP)
 
@@ -58,11 +63,12 @@ def t_overview(conn, args, now=None) -> dict:
     keep = important_ids(conn)
     rows = [r for r in conn.execute("SELECT id, custom_name, hostname, primary_ip, online FROM devices ORDER BY last_seen DESC") if keep is None or r["id"] in keep]
     down = [_name(r) for r in rows if not r["online"]][:LIMIT]
+    other_down = 0 if keep is None else conn.execute("SELECT COUNT(*) FROM devices WHERE online = 0").fetchone()[0] - sum(1 for r in rows if not r["online"])
     services = [r["name"] for r in conn.execute("SELECT name FROM service_checks WHERE enabled = 1 AND last_up = 0 LIMIT ?", (LIMIT,))]
     from app import dashboard
 
     needs_attention = [{"level": i["level"], "text": i["text"]} for i in dashboard.current_problems(conn)][:LIMIT * 2]       # the same list as the dashboard
-    out = {"devices": len(rows), "online": sum(1 for r in rows if r["online"]), "offline_devices": down, "services_down": services, "needs_attention": needs_attention}
+    out = {"devices": len(rows), "online": sum(1 for r in rows if r["online"]), "offline_devices": down, "offline_other": other_down, "services_down": services, "needs_attention": needs_attention}
     from app import stats
 
     score = (stats.summary(conn, now=now if isinstance(now, str) else None)).get("score") or {}        # the same number as the dashboard's health card
@@ -74,8 +80,10 @@ def t_overview(conn, args, now=None) -> dict:
 
 def t_offline_now(conn, args, now=None) -> dict:
     keep = important_ids(conn)
-    rows = [r for r in conn.execute("SELECT id, custom_name, hostname, primary_ip, last_seen, always_on FROM devices WHERE online = 0 ORDER BY always_on DESC, last_seen DESC LIMIT 400") if keep is None or r["id"] in keep][:LIMIT * 2]
-    return {"offline": [{"name": _name(r), "last_seen": r["last_seen"], "always_on": bool(r["always_on"])} for r in rows]}
+    every = list(conn.execute("SELECT id, custom_name, hostname, primary_ip, last_seen, always_on FROM devices WHERE online = 0 ORDER BY always_on DESC, last_seen DESC LIMIT 400"))
+    rows = [r for r in every if keep is None or r["id"] in keep][:LIMIT * 2]
+    others = sum(1 for r in every if keep is not None and r["id"] not in keep)          # offline too, but not among the devices that matter: counted, not named
+    return {"offline": [{"name": _name(r), "last_seen": r["last_seen"], "always_on": bool(r["always_on"])} for r in rows], "offline_other": others}
 
 
 def t_events(conn, args, now=None) -> dict:
@@ -276,7 +284,7 @@ KEYWORDS = [
     ("response_times", r"response|latenc|\bping|\bslow|\bfast|\brtt\b|\blag"), ("services", r"\bservices?\b|website|\bsites?\b|checks? (is|are)"), ("anomalies", r"unusual|anomal|strange|weird|odd|abnormal"), ("fixes", r"\bfix|remediat|restart|reset|repair"),
     ("new_devices", r"\bnew\b|unknown|appeared|joined|stranger|first seen"), ("availability", r"uptime|availab|reliab|worst|least|outage|stable|flaky"),
     ("incidents", r"happen|changed|incident|yesterday|last night|summar|recap|what.?s new"), ("offline_now", r"\boffline|\bdown\b|not working|unreachable|dead"),
-    ("overview", r"wrong|problem|issue|status|health|\bok\b|\bfine\b|right now|going on"),
+    ("overview", r"wrong|problem|issue|status|health|\bok\b|\bfine\b|right now|going on|attention|worr(y|ied)|concern|look at|should i (know|check)"),
 ]
 
 
@@ -338,13 +346,21 @@ def render(tool: str, r: dict) -> str:
         if hs:
             lines.append(f"The network health score is {hs['network']} of 100 ({hs['label']})" + (f": {hs['why']}" if hs["why"] else ".")
                          + (f" The cameras score {hs['cameras']} ({hs['cameras_online']} online)." if hs["cameras"] is not None else ""))
-        lines.append("Offline: " + ", ".join(r["offline_devices"]) + "." if r["offline_devices"] else "No device is offline.")
+        other = r.get("offline_other") or 0
+        if r["offline_devices"]:
+            lines.append("Offline: " + ", ".join(r["offline_devices"]) + "." + (f" {other} other device{'s are' if other != 1 else ' is'} offline too." if other else ""))
+        else:
+            lines.append(f"None of the devices that matter is offline; {other} other device{'s are' if other != 1 else ' is'} offline." if other else "No device is offline.")
         lines.append("Services down: " + ", ".join(r["services_down"]) + "." if r["services_down"] else "All service checks are up.")
         if r.get("needs_attention"):
             lines.append("Needs attention: " + "; ".join(i["text"] for i in r["needs_attention"]) + ".")
         return " ".join(lines)
     if tool == "offline_now":
-        return "Offline now: " + "; ".join(f"{d['name']} (last seen {d['last_seen']})" for d in r["offline"]) + "." if r["offline"] else "No device is offline."
+        other = r.get("offline_other") or 0
+        tail = f" {other} other device{'s are' if other != 1 else ' is'} offline too (not marked always-on)." if other else ""
+        if r["offline"]:
+            return "Offline now: " + "; ".join(f"{d['name']} (last seen {_seen(d['last_seen'])})" for d in r["offline"]) + "." + tail
+        return ("None of the devices that matter is offline." + tail) if other else "No device is offline."
     if tool == "availability":
         rows = r["least_available"]
         head = f"Over the last {r['days']} days the devices were up {r['summary']['devices_availability']}% of the time."
@@ -397,9 +413,9 @@ def render(tool: str, r: dict) -> str:
     if tool == "device" and "proxy_sites" in r:                # a website, found through the device tool
         return RENDERERS["site"](r)
     if tool == "device" and "devices" in r:
-        return "\n".join(f"{d['name']}: {'online' if d['online'] else 'offline (last seen ' + d['last_seen'] + ')'}" + (f", up {d['availability_7d_pct']}% over 7 days with {d['outages_7d']} outage(s)" if d["availability_7d_pct"] is not None else "") for d in r["devices"])
+        return "\n".join(f"{d['name']}: {'online' if d['online'] else 'offline (last seen ' + _seen(d['last_seen']) + ')'}" + (f", up {d['availability_7d_pct']}% over 7 days with {d['outages_7d']} outage(s)" if d["availability_7d_pct"] is not None else "") for d in r["devices"])
     if tool == "device":
-        parts = [f"{r['name']} is {'online' if r['online'] else 'offline'} (last seen {r['last_seen']})."]
+        parts = [f"{r['name']} is {'online' if r['online'] else 'offline'} (last seen {_seen(r['last_seen'])})."]
         if r.get("availability_7d_pct") is not None:
             parts.append(f"Over the last 7 days it was up {r['availability_7d_pct']}% of the time with {r['outages_7d']} outage(s).")
         if r["services"]:

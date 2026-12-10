@@ -270,3 +270,25 @@ def test_a_full_disk_comes_with_a_button_that_asks_what_uses_the_space(conn):
     assert ask.route("What is using the disk space on nas?", ["nas"], conn)[0] == "storage_use"
     assert ask.route("What is using the memory on nas?", ["nas"], conn)[0] == "host_activity"
     assert "Never end with an offer" in ask.system_prompt()
+
+
+def test_offline_answers_mention_the_devices_outside_the_important_ones(conn):
+    conn.execute("UPDATE devices SET always_on = 1 WHERE id = 1"); conn.commit()          # only the nas matters; the printer is offline but not marked
+    a = ask.answer(conn, "What's down right now?", NOW, scope="important")
+    assert a["tools"] == ["offline_now"] and "No device is offline" not in a["answer"]
+    assert "None of the devices that matter is offline" in a["answer"] and "1 other device is offline too" in a["answer"] and "printer" not in a["answer"]
+    b = ask.answer(conn, "What is wrong right now?", NOW, scope="important")
+    assert "No device is offline" not in b["answer"] and "1 other device is offline" in b["answer"]
+    assert "No device is offline" in ask.render("offline_now", {"offline": []})
+
+
+def test_answers_show_times_as_people_read_them(conn):
+    a = ask.answer(conn, "which devices are offline", NOW)
+    assert "last seen 2026-11-01 11:00 UTC" in a["answer"] and "T11:00:00Z" not in a["answer"]
+    assert "2026-11-01 11:00 UTC" in ask.answer(conn, "is the printer down?", NOW)["answer"]
+
+
+def test_what_needs_attention_is_understood(conn):
+    for q in ("What needs attention?", "Anything I should worry about?", "What should I look at?"):
+        a = ask.answer(conn, q, NOW)
+        assert a["tools"] == ["overview"], q
