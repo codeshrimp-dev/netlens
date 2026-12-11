@@ -100,7 +100,7 @@ def test_ask_understands_both_questions(conn):
     assert ask.route("what would break if I reboot the switch?", names, conn) == ("impact", {"device": "switch"})
     assert ask.route("is it safe to restart nas", names, conn)[0] == "impact"
     tool, args = ask.route("what changed before camera broke", names, conn)
-    answer = ask_more.RENDERERS["causes"](ask_more.TOOLS["causes"][0](conn, args))
+    answer = ask_more.RENDERERS["causes"](ask_more.TOOLS["causes"][0](conn, args, NOW))      # the test data has fixed dates: pass the same "now"
     assert "tcp/23 telnet" in answer and "suspects, not proof" in answer
     assert "2 devices" in ask_more.RENDERERS["impact"](ask_more.TOOLS["impact"][0](conn, {"device": "switch"}))
     assert ask_more.TOOLS["causes"][0](conn, {"device": "nothing-like-this"}).get("error")

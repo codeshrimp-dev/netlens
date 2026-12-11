@@ -321,18 +321,22 @@ def t_causes(conn, args, now=None) -> dict:
     device_id, needle = _find_device(conn, args)
     if device_id is None:
         return {"error": f"no device matches {needle!r}"}
-    out = causes.before(conn, device_id, hours=float(args.get("hours") or 6))
+    out = causes.before(conn, device_id, hours=float(args.get("hours") or 6), now=now if isinstance(now, datetime) else None)
     return {"device": out["device"], "outage_at": out["at"], "basis": out["basis"], "window_hours": out["window_hours"],
             "changed_before": [{"when": s["when"], "what": s["text"], "on": s["device"] or "the network", "relation": s["relation"], "by": s["who"], "times": s["times"]} for s in out["suspects"]], "note": out["note"]}
+
+
+def _readable(iso) -> str:
+    return str(iso)[:16].replace("T", " ") + " UTC" if iso else ""
 
 
 def r_causes(r: dict) -> str:
     if r.get("error"):
         return r["error"]
     if not r["changed_before"]:
-        return f"Nothing that counts as a change was recorded in the {r['window_hours']:g} hours before {r['device']} went offline ({r['basis']}, {r['outage_at']})."
+        return f"Nothing that counts as a change was recorded in the {r['window_hours']:g} hours before {r['device']} went offline ({r['basis']}, {_readable(r['outage_at'])})."
     lines = [f"{s['when']}: {s['what']} ({s['on']}, {s['relation']}{', by ' + s['by'] if s['by'] else ''}{', ' + str(s['times']) + ' times' if s['times'] > 1 else ''})" for s in r["changed_before"][:6]]
-    return f"Changes shortly before {r['device']} went offline ({r['basis']}, {r['outage_at']}), most suspicious first: " + "; ".join(lines) + ". These are suspects, not proof."
+    return f"Changes shortly before {r['device']} went offline ({r['basis']}, {_readable(r['outage_at'])}), most suspicious first: " + "; ".join(lines) + ". These are suspects, not proof."
 
 
 def t_impact(conn, args, now=None) -> dict:

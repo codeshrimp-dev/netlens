@@ -2,11 +2,12 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
-## 0.4.489 — 2026-12-10
+## 0.4.490 — 2026-12-11
 
 ### Fixed
 - **Ask: "nothing is offline" when something is**: with Ask set to the devices that matter, the answer said "No device is offline" while other devices (not marked always-on) were offline. It now says none of the important devices is offline and how many other devices are.
 - **Ask: readable times**: answers about offline devices showed raw time stamps such as "2026-12-10T19:55:35Z"; they now read "2026-12-10 19:55 UTC".
+- **Ask: "what changed before it broke?" readable**: the answer showed the outage time as a raw time stamp; it now reads "2026-12-10 19:55 UTC".
 - **Ask understands "What needs attention?"**: this and similar questions ("Anything I should worry about?", "What should I look at?") now get the overview with the needs-attention list instead of "cannot answer that".
 
 ## 0.4.487 — 2026-12-05
