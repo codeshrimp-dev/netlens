@@ -34,6 +34,7 @@ Self-hosted LAN scanner and network map. Runs as a single Docker container.
   - [Importance: critical, normal or low](#importance-critical-normal-or-low)
   - [Reliability and monitoring coverage](#reliability-and-monitoring-coverage)
   - [Storage systems](#storage-systems)
+  - [Storage map](#storage-map)
   - [Arranging the pages](#arranging-the-pages)
   - [E-mail notifications](#e-mail-notifications)
   - [Known and unknown devices](#known-and-unknown-devices)
@@ -125,7 +126,7 @@ It is a single Docker container (FastAPI backend, SQLite storage, vanilla JavaSc
 - **Configuration recommendations**: from the settings the ASUS, UniFi and Omada plugins report (opt-in per plugin), Netlens checks DNS servers, remote administration, Telnet/SSH, UPnP, WPS, the firewall, Wi-Fi security, port forwards and firewall rules, shows the findings with steps to fix on the device, the dashboard, Ask and MCP, and lets an administrator accept a finding with a reason. An optional review by the language model (anonymised, advice only) covers what the rules do not.
 - **IPv6 (optional)**: the IPv6 addresses of your devices, found without sweeping, shown on the device page; **Network health** (Analysis) says in plain words whether IPv4 and IPv6 work: gateway, DNS, DHCP, duplicate addresses, full ranges, prefixes, router, internet, which devices answer
 - **Remote sites**: several locations in one overview; a Netlens at each location reports to a central one (outgoing connection only), with devices, checks, health, graphs and alerts per site
-- Quick checks every minute between the scans for the always-on devices, so an outage shows in about three minutes; bars that turn from green to red by how much of their time was missed; importance (critical, normal, low) for devices and services; reliability figures (outages, time to recover, availability against a target) and a monitoring coverage report; storage systems (NAS, SAN, Ceph, server hardware) from plugins; every page of cards can be arranged and given templates.
+- Quick checks every minute between the scans for the always-on devices, so an outage shows in about three minutes; bars that turn from green to red by how much of their time was missed; importance (critical, normal, low) for devices and services; reliability figures (outages, time to recover, availability against a target) and a monitoring coverage report; storage systems (NAS, SAN, Ceph, server hardware) from plugins and a storage map of where the data lives across the network; every page of cards can be arranged and given templates.
 - Uptime history like Uptime Kuma: heartbeat bars with a response-time line, 24 h / 7 d / 30 d, hover details, and **always-on (core) devices** whose availability is shown apart from phones and tablets
 - Alerts by e-mail, ntfy, Telegram, Discord, Pushover or webhook, each channel with its own events and an on/off switch per device
 - Plugins for hypervisors and routers, each switchable on and off, with an upload for your own: nothing is built in: Proxmox VE, ASUS AiMesh, Home Assistant, TP-Link Omada, UniFi and many more are installed from the plugin store (which VM runs on which host, which device is connected to which mesh node, which smart-home devices exist)
@@ -603,6 +604,12 @@ When a switch or host is offline, the always-on devices behind it are **one prob
 ### Storage systems
 
 A **storage plugin** (TrueNAS, Synology, QNAP, OpenMediaVault, Unraid, Rockstor, UGREEN, NetApp ONTAP, Ceph, Redfish for server hardware) reports a storage system with its controllers, pools, volumes, disks and open alerts, and any other kind of plugin can add the same data next to what it reports. The **Storage** page lists the systems on one line each (state, fullest pool, pools, volumes, disks, alerts); click a line for its details. Netlens finds the system and its controllers on the network by address or MAC, links the hosts that use a volume (NFS clients, iSCSI initiators) to their devices, shows who uses which volume on the device page, and raises events when a system, pool or disk becomes unhealthy or a pool reaches 85% and 95% (the first sync is silent). Problems on the dashboard lead to the affected system, already expanded.
+
+### Storage map
+
+**Monitoring → Storage map** shows where the data on your network lives, like a disk scanner for the whole network: blocks sized by the space they take, from the network down to each device, its pools or disks, and the shares or folders in them. Click a block to open it; the path above the map goes back. Colour the blocks by **content** (a guess from the name: media, backups, virtual machine disks, containers, databases, logs, documents), by **backup** (whether a backup plugin reports a recent copy of the device), by **growth** over 30 days or by how **full** a pool or disk is. Tiles above the map give the space used, the growth of the last month, what fills up first at that rate, the data without a known backup and how much is itself backup data; below it are the largest folders and shares and a few lines worth a look.
+
+The map is built from what Netlens already collects, so nothing extra logs in anywhere: storage plugins (pools and shares), backup plugins (backup stores), health monitors (the disks of a host and their history) and Storage inspection (the biggest folders, two levels deep, from the read-only host probes). When a device is known through several of these, the most detailed one is used, so space is not counted twice. Space inside a virtual machine is also part of its host's pool. Folder names only come from Storage inspection: the page is for administrators, a view is a line in the audit log, and the language model gets folder names only when Settings → Host probes allows names. Ask answers "where does my data live?" and "which storage fills up first?" from the map, and the MCP server has `get_storage_map`.
 
 ### Arranging the pages
 

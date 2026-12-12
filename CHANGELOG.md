@@ -2,6 +2,15 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.4.492 — 2026-12-12
+
+### Added
+- ★ **Storage map**: Monitoring → Storage map shows where the data on your network lives, like a disk scanner for the whole network. Blocks sized by the space they take go from the network down to each device, its pools or disks and the shares or folders in them; click a block to open it. Colour them by content, backup, growth or how full they are. Tiles give the space used, the growth of the last month, what fills up first, data without a known backup and how much is backup data, and below the map are the largest folders and shares. It is built from the storage and backup plugins, the health monitors and Storage inspection, without counting a device twice.
+- **Ask and MCP know the storage map**: Ask answers "where does my data live?" and "which storage fills up first?", and the MCP server has `get_storage_map`. Folder names reach the language model only when Settings → Host probes allows names.
+
+### Changed
+- **Pool growth is remembered**: the used space of every pool and share a storage plugin reports is now kept over time, so the storage map can tell how fast it grows.
+
 ## 0.4.491 — 2026-12-12
 
 ### Added

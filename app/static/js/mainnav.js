@@ -21,6 +21,7 @@ export const NAV = [
     { route: "services", href: "#/services", label: "Services" },
     { route: "backups", href: "#/backups", label: "Backups", feature: "backups", admin: true },
     { route: "storage", href: "#/storage", label: "Storage", feature: "storage", admin: true },
+    { route: "storagemap", href: "#/storage-map", label: "Storage map", feature: "storagemap", admin: true },
     { route: "smarthome", href: "#/smarthome", label: "Smart home", feature: "smarthome", admin: true },
   ] },
   { key: "analysis", title: "Analysis", items: [

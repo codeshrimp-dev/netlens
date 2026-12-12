@@ -378,6 +378,31 @@ def r_host_activity(r: dict) -> str:
     return text.strip()
 
 
+def t_storage_map(conn, args, now=None) -> dict:
+    """Where the data on the network lives (the storage map): per device its pools or disks, growth, what fills up first, data without a known backup."""
+    from app import storagemap
+    from app.hostprobe import service as svc
+
+    names = not ask.for_model() or svc._load(conn)["names_to_llm"]
+    out = storagemap.for_model(conn, names=names, now=now.timestamp() if hasattr(now, "timestamp") else now)
+    if not out["devices"]:
+        return {"error": "Nothing is on the storage map yet: it needs a storage or backup plugin, a health monitor on a host, or Storage inspection (Monitoring → Storage map)."}
+    return out
+
+
+def r_storage_map(r: dict) -> str:
+    text = f"Your devices hold {r['used']}" + (f" of {r['capacity']}" if r.get("capacity") else "") + (f", {r['growth_30d']} more than a month ago" if r.get("growth_30d") else "") + "."
+    text += " Biggest: " + ", ".join(f"{d['device']} {d['used']}" for d in r["devices"][:4]) + "."
+    f = r.get("first_to_fill")
+    if f:
+        text += f" First to fill up: {f['name']} on {f['device']}, in about {f['days']} days."
+    if r.get("without_backup") and r["without_backup"] != "0 B":
+        text += f" {r['without_backup']} has no backup Netlens knows of."
+    if r.get("worth_a_look"):
+        text += " " + " ".join(r["worth_a_look"][:3])
+    return text + " See Monitoring → Storage map."
+
+
 def device_enabled(conn, device_id: int) -> bool:
     from app.hostprobe import service as probes
 
@@ -411,11 +436,12 @@ TOOLS = {
     "oncall": (t_oncall, "who is on call now and the coming shifts. args: none"),
     "system_log": (t_system_log, "warnings and errors in Netlens' own log (why a sync, a monitor or a notification failed). args: level (warning or error)"),
     "storage_use": (t_storage_use, "WHAT USES the disk space of a host (needs Storage inspection on that device): the biggest directories and files, Docker logs and layers, files deleted but still open, and what grew since the previous snapshot. args: device (name, optional)"),
+    "storage_map": (t_storage_map, "WHERE THE DATA LIVES across the whole network (the storage map): per device its pools, disks and shares with size, capacity and growth over 30 days, what fills up first, the biggest folders and shares, data without a known backup, and what kind of data (media, backups, VM disks ...). Use for 'where does my data live', 'which storage fills up first', 'how much storage do we use', 'what is growing'. args: none"),
     "analysis": (t_analysis, "an ANALYSIS REPORT of the digital engineer by id (AR-12), or the analysis of an incident by its id (INC-345), or the newest one: probable cause, findings, what was ruled out. Information only. args: ref (AR-12, INC-345 or empty)"),
     "host_activity": (t_host_activity, "WHAT IS GOING ON on one host according to the read-only host probes: what uses the processor, memory and network, which applications or containers are failing or restarting, what changed or was scheduled lately, hardware and security state, chained into a probable cause. Use for 'why is X slow', 'what is using the CPU/memory/network on X', 'why did X restart'. args: device (name), symptom (optional words such as slow, memory, network, restart)"),
     "investigate": (t_investigate, "ROOT CAUSE of the latest incident (or of one device's): what started it, which device moved first, what was running at the time, what else broke, whether anybody was told. args: device (optional name), days (1-30)"),
 }
-RENDERERS = {"interface_errors": r_interface_errors, "analysis": r_analysis, "host_activity": r_host_activity, "storage_use": r_storage_use, "vulnerabilities": r_vulnerabilities, "traffic": r_traffic, "muted": r_muted, "notifications": r_notifications, "oncall": r_oncall, "coverage": r_coverage, "system_log": r_system_log, "investigate": r_investigate}
+RENDERERS = {"interface_errors": r_interface_errors, "analysis": r_analysis, "host_activity": r_host_activity, "storage_use": r_storage_use, "storage_map": r_storage_map, "vulnerabilities": r_vulnerabilities, "traffic": r_traffic, "muted": r_muted, "notifications": r_notifications, "oncall": r_oncall, "coverage": r_coverage, "system_log": r_system_log, "investigate": r_investigate}
 PRESETS = [
     {"id": "nicerrors", "text": "Which systems have errors or dropped packets on their network interface?", "tool": "interface_errors", "args": {}},
     {"id": "coverage", "text": "Which hosts are not monitored yet?", "tool": "coverage", "args": {}},
@@ -424,6 +450,7 @@ PRESETS = [
     {"id": "told", "text": "Would I be told if something broke?", "tool": "notifications", "args": {}},
     {"id": "slow", "text": "Why is my server slow?", "tool": "host_activity", "args": {"symptom": "slow"}},
     {"id": "space", "text": "What is using the disk space?", "tool": "storage_use", "args": {}},
+    {"id": "datamap", "text": "Where does my data live?", "tool": "storage_map", "args": {}},
     {"id": "cause", "text": "What caused the latest incident?", "tool": "investigate", "args": {}},
     {"id": "log", "text": "Are there errors in the Netlens log?", "tool": "system_log", "args": {"level": "error"}},
 ]
@@ -432,6 +459,7 @@ RULES = [
     ("analysis", r"\b(inc|ar)-\d+\b|analysis report|latest analysis|the report of (the )?incident"),
     ("host_activity", r"why is .{0,40}(slow|sluggish|laggy|unresponsive|hanging|overloaded|busy)|what('s| is| are) (using|eating|hogging|consuming|taking) .{0,20}(cpu|processor|memory|ram|bandwidth|network)|what('s| is) (going on|wrong|happening) (on|with) |why did .{0,40}(restart|reboot|crash)|what('s| is| are) (killing|crashing)|(cpu|memory|ram|network) (usage|hog|hogs|spike)|who is using the (cpu|memory|network|bandwidth)|diagnos"),
     ("storage_use", r"what (is|are|was|has been) (using|taking|eating|filling|consuming|hogging)\b.{0,30}(space|disk|storage)|where (did|does|is) (the |my )?(disk|space|storage).{0,20}(go|going|gone)|what filled|(biggest|largest) (files?|folders?|directories|dirs?)|disk space (is )?(used|taken|used up) by|what.{0,12}(uses|using) (the )?(disk|space)"),
+    ("storage_map", r"where (does|do|is|are) (the |my |our |all )?(data|files|storage)\b.{0,20}(live|sit|stored|kept|located)|storage map|(fills?|filling|will be full|run out).{0,20}first|which (pool|disk|nas|storage|volume|share)s? .{0,20}(fill(s|ing)? up|growing|grows)|how much (storage|disk space|space) (do|does|are|is) (we|i|my|our)|(data|storage|what).{0,30}(no|without a?) (known )?backup|(fastest|most) growing (data|storage|folders?|shares?)|storage (overview|growth)"),
     ("investigate", r"root cause|investigat|what caused|cause of|post-?mortem|what went wrong|why did .{0,40}(stop|fail|crash|go down|go offline|jump|spike|slow)|why was .{0,40}(slow|full|overloaded|busy)"),
     ("vulnerabilities", r"vulnerab|\bcves?\b|exploit|greenbone|openvas|nessus|unpatched|security (hole|weakness)"),
     ("muted", r"\bmuted\b|alert rules?|why (didn.?t|did not|wasn.?t|was not) i (get|receive|hear|told|alerted|warned|notified)|(didn.?t|did not) (get|receive) (an? )?(alert|notification|e-?mail|message|warning)|held back|suppressed alerts?"),

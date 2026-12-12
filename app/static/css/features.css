@@ -1080,3 +1080,40 @@ details.exposure-item > :not(summary), .config-change > :not(summary) { margin-l
 .ac-legend b { color: var(--muted); font-weight: 500; }
 .ac-next { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .ac-next .btn { font-size: 0.8rem; padding: 3px 10px; text-align: left; overflow-wrap: anywhere; }
+
+/* Storage map (pages/storagemap.js) */
+.smap-layout { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; margin-top: 12px; }
+.smap-main { flex: 999 1 560px; min-width: 0; }
+.smap-side { flex: 1 1 280px; max-width: 100%; box-sizing: border-box; }
+.smap-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+.smap-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.smap-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.smap-mode { padding: 3px 12px; border-radius: 999px; font-size: 0.85rem; }
+.smap-mode.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.smap-link { background: none; border: 0; padding: 2px 0; font: inherit; color: var(--accent); cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.smap-link:hover { text-decoration: underline; }
+.smap-map { position: relative; height: 520px; border-radius: var(--radius); overflow: hidden; background: var(--bg); }
+@media (max-width: 760px) { .smap-map { height: 380px; } }
+.smap-tile { position: absolute; box-sizing: border-box; border: 2px solid var(--surface); border-radius: var(--radius-sm); color: #fff; text-align: left; padding: 8px 10px;
+  font: inherit; cursor: pointer; overflow: hidden; display: flex; flex-direction: column; gap: 1px; justify-content: flex-start; transition: filter 0.12s; }
+.smap-tile:hover, .smap-tile:focus-visible { filter: brightness(1.12); }
+.smap-tile:focus-visible { outline: 3px solid var(--text); outline-offset: -4px; }
+.smap-tile.picked { outline: 3px solid #fbbf24; outline-offset: -5px; }
+.smap-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.smap-size, .smap-sub { font-size: 0.82rem; opacity: 0.92; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.smap-empty { display: grid; place-items: center; height: 100%; color: var(--muted); }
+.smap-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 0.85rem; color: var(--muted); }
+.smap-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.smap-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.smap-kind { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.smap-side h2 { margin: 4px 0 2px; overflow-wrap: anywhere; }
+.smap-big { font-size: 1.7rem; font-weight: 800; margin: 10px 0 0; }
+.smap-big + .hint { margin: 0 0 6px; }
+.smap-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 12px 0; font-size: 0.9rem; }
+.smap-facts dt { color: var(--muted); }
+.smap-facts dd { margin: 0; overflow-wrap: anywhere; }
+.smap-extra { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; align-items: flex-start; }
+.smap-extra > .card:first-child { flex: 999 1 560px; min-width: 0; }
+.smap-extra > .card { flex: 1 1 280px; }
+.smap-worth { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.smap-worth li { overflow-wrap: anywhere; }

@@ -24,6 +24,7 @@ const PAGES = [
   ["Remote sites", "#/remote-sites", "probes branch offices central sites"],
   ["Services", "#/services", "service checks http tcp dns certificate process"],
   ["Storage", "#/storage", "storage array netapp dell pure ceph pool volume lun disk raid nas san capacity"],
+  ["Storage map", "#/storage-map", "storage map treemap where data lives folders space disk usage growth backup coverage capacity full"],
   ["Backups", "#/backups", "backup proxmox backup server pbs guests vm snapshot datastore failed late"],
   ["Statistics", "#/stats", "charts numbers vendors types"],
   ["Reports", "#/reports", "weekly monthly availability csv analysis reports ar engineer incident past earlier previous"],

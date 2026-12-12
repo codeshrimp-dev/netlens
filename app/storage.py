@@ -110,6 +110,12 @@ def apply_storage(conn: sqlite3.Connection, plugin_id: str, data: dict, config: 
         if a["severity"] == "critical" and a["id"] not in before["alert"] and a["text"]:
             event("storage_degraded", f"{names.get(a['system_id'], a['system_id'])}: {a['text']}", f"storagealert:{plugin_id}:{a['id']}", system_device.get(a["system_id"]))
     conn.commit()
+    try:
+        from app import storagemap
+
+        storagemap.record_usage(conn, plugin_id, data, now.timestamp())
+    except Exception:                                  # noqa: BLE001 - the history of the storage map must never stop a sync
+        pass
     return {"systems": len(data["systems"]), "controllers": len(data["controllers"]), "pools": len(data["pools"]), "volumes": len(data["volumes"]), "disks": len(data["disks"]),
             "failed_disks": failed, "alerts": len(data["alerts"]), "events": events}
 

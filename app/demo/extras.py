@@ -173,12 +173,12 @@ def _probes(conn, ids, now: datetime) -> None:
     for key, version in (("rpi_docker", scripts.SCRIPT_VERSION - 1), ("pve", scripts.SCRIPT_VERSION)):
         device_id = ids[key]
         setting["devices"][str(device_id)] = {"enabled": True, "interval_h": 6, "provider": "static", "username": "netlens-ro", "ssh_port": 22}
-        for step in range(12):                                              # three days, every six hours
-            taken = (now - timedelta(hours=6 * (11 - step))).timestamp()
-            growth = step * (2.4 if key == "rpi_docker" else 0.3)
+        for step in range(17):                                              # four days, every six hours
+            taken = (now - timedelta(hours=6 * (16 - step))).timestamp()
+            growth = step * (1.2 if key == "rpi_docker" else 0.2)
             used = int((38 + growth) * GB)
             data = {"platform": "linux", "script_version": version, "partial": False,
-                    "mounts": [{"mount": "/", "fs": "ext4", "size": 58 * GB, "used": used,
+                    "mounts": [{"mount": "/", "fs": "ext4", "size": 62 * GB, "used": used,
                                 "dirs": [{"path": "/var/lib/docker", "bytes": int((21 + growth) * GB)}, {"path": "/var/log", "bytes": int((3 + growth / 2) * GB)}, {"path": "/home", "bytes": 6 * GB}],
                                 "files": [{"path": "/var/log/journal/system.journal", "bytes": int((1.2 + growth / 3) * GB), "mtime": int(taken)}]}],
                     "docker": {"usage": [{"type": "Images", "total": 18, "active": 15, "bytes": 9 * GB, "reclaimable": 2 * GB}, {"type": "Containers", "total": 22, "active": 19, "bytes": int((1 + growth / 2) * GB), "reclaimable": 0}],

@@ -21,6 +21,7 @@ FEATURES = {
     "vulnerabilities": ("vulnerability", "vuln_servers"),
     "dns": ("dns", None),
     "remote_sites": (None, "probes"),
+    "storagemap": (None, None),                                # worked out below from the other sources
 }
 
 
@@ -38,6 +39,8 @@ def get_features(request: Request, conn=Depends(get_conn)) -> dict:
     demo = bool(getattr(request.app.state.settings, "demo", False))
     out = {}
     for name, (kind, table) in FEATURES.items():
+        if kind is None and table is None:
+            continue
         if kind is None:                                      # not from plugins: there are remote sites or not
             out[name] = bool(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])       # noqa: S608 - a fixed table name
         elif kind in kinds:
@@ -47,4 +50,8 @@ def get_features(request: Request, conn=Depends(get_conn)) -> dict:
             out[name] = bool(conn.execute(f"SELECT COUNT(*) FROM {table}{where}", args).fetchone()[0])          # noqa: S608 - fixed table names, bound values
         else:
             out[name] = False
+    # the storage map has something to show as soon as one source of sizes is there: a storage or backup plugin, a health monitor or a host probe
+    out["storagemap"] = bool(out.get("storage") or out.get("backups")
+                             or conn.execute("SELECT 1 FROM host_monitors WHERE enabled = 1 LIMIT 1").fetchone()
+                             or conn.execute("SELECT 1 FROM probe_snapshots WHERE probe = 'storage' AND ok = 1 LIMIT 1").fetchone())
     return out

@@ -37,6 +37,7 @@ const ROUTES = {
   "#/services": "services",
   "#/backups": "backups",
   "#/storage": "storage",
+  "#/storage-map": "storagemap",
   "#/smarthome": "smarthome",
   "#/remediation": "remediation",
   "#/insights": "insights",
