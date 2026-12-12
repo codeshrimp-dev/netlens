@@ -2,6 +2,11 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.4.497 — 2026-12-12
+
+### Changed
+- ★ **Storage map is off until you turn it on**: the map shows where data sits and, with Storage inspection, folder names, so it is now an experimental option in Settings → Monitoring → Storage map. While it is off the page, Ask and the MCP tool refuse it; turning it on or off is written to the audit log. The settings page and the map list its current limits (space inside VMs also counts in the host's pool, a shared disk can show twice, content is guessed from names, backups are matched per device, no remote sites yet).
+
 ## 0.4.494 — 2026-12-12
 
 ### Fixed

@@ -99,6 +99,7 @@ const SETTINGS = [
   ["Host agents (locked-down hosts)", "ingest", "agent push otel collector telegraf mtls enterprise ingest metrics", ""],
   ["Analysis reports", "analysis", "digital engineer analysis report diagnose host problem", ""],
   ["Traffic statistics", "usage", "applications usage categories traffic collect clients per device privacy names", ""],
+  ["Storage map (experimental)", "storagemap", "storage map turn on off experimental where data lives folders privacy treemap", ""],
   ["Show a traffic category as", "usage", "category redirect others hide names privacy categories only rewrite history", "Show a category as"],
   ["Own traffic rules", "usage", "rules domain keyword suffix category application classify", "Your own rules"],
   ["AI agents (assistant, MCP)", "agents", "assistant mcp openclaw claude tools token agent switch on", ""],
@@ -212,7 +213,7 @@ function sectionName(key) {
     ignored: "Ignored devices", interface: "Interface", ipv6: "IPv6", sso: "Single sign-on", escalation: "Escalation", oncall: "On-call schedule", siem: "Log forwarding", inbound: "Device messages", engineer: "AI", licence: "Licence", wizard: "Setup guide", central: "Central Netlens", users: "Users & tokens", terminal: "Web terminal", channels: "Alert channels & quiet hours", maintenance: "Maintenance windows",
     backup: "Backup & restore", export: "Export", shares: "Share links", audit: "Audit log", about: "About", session: "Account", plugins: "Plugin manager", "plugin-browse": "Plugin store", exposure: "Router exposure", mcp: "MCP server",
     dns: "DNS registration", reliability: "Reliability target", hosts: "Hosts", credentials: "Credentials", hostprobes: "Host probes", ingest: "Host agents", analysis: "Analysis reports",
-    usage: "Traffic statistics", agents: "AI assistant", security: "Sign-in security", tls: "HTTPS", certlogin: "Client certificates", scim: "Provisioning (SCIM)", roles: "Roles", approvals: "Approvals",
+    usage: "Traffic statistics", storagemap: "Storage map", agents: "AI assistant", security: "Sign-in security", tls: "HTTPS", certlogin: "Client certificates", scim: "Provisioning (SCIM)", roles: "Roles", approvals: "Approvals",
     recordings: "Session recordings", accessreview: "Access review", "plugin-guide": "Plugin guide" };
   return names[key] || key;
 }

@@ -1117,3 +1117,4 @@ details.exposure-item > :not(summary), .config-change > :not(summary) { margin-l
 .smap-extra > .card { flex: 1 1 280px; }
 .smap-worth { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .smap-worth li { overflow-wrap: anywhere; }
+.smap-exp { margin-left: 8px; vertical-align: middle; }

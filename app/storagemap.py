@@ -46,6 +46,21 @@ CONTENT_TITLES = {"backup": "Backups", "media": "Video, photos and music", "vm":
                   "logs": "Logs", "system": "Operating system", "documents": "Documents and shares", "other": "Other", "free": "Free"}
 
 
+ENABLED_KEY = "storagemap.enabled"
+
+
+def enabled(conn) -> bool:
+    """The storage map is off until an administrator turns it on (Settings → Monitoring → Storage map): it shows folder names and where data sits."""
+    from app.db import get_setting
+    return get_setting(conn, ENABLED_KEY) == "1"
+
+
+def set_enabled(conn, on: bool) -> bool:
+    from app.db import set_setting
+    set_setting(conn, ENABLED_KEY, "1" if on else "0")
+    return bool(on)
+
+
 def content_of(name: str) -> str:
     for key, rx in CONTENT_RE:
         if rx.search(name or ""):

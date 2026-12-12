@@ -607,9 +607,19 @@ A **storage plugin** (TrueNAS, Synology, QNAP, OpenMediaVault, Unraid, Rockstor,
 
 ### Storage map
 
+*Experimental, off by default.* Because the map shows where data sits (and folder names), an administrator turns it on in **Settings → Monitoring → Storage map**; until then the page, Ask and the MCP tool refuse it.
+
 **Monitoring → Storage map** shows where the data on your network lives, like a disk scanner for the whole network: blocks sized by the space they take, from the network down to each device, its pools or disks, and the shares or folders in them. Click a block to open it; the path above the map goes back. Colour the blocks by **content** (a guess from the name: media, backups, virtual machine disks, containers, databases, logs, documents), by **backup** (whether a backup plugin reports a recent copy of the device), by **growth** over 30 days or by how **full** a pool or disk is. Tiles above the map give the space used, the growth of the last month, what fills up first at that rate, the data without a known backup and how much is itself backup data; below it are the largest folders and shares and a few lines worth a look.
 
 The map is built from what Netlens already collects, so nothing extra logs in anywhere: storage plugins (pools and shares), backup plugins (backup stores), health monitors (the disks of a host and their history) and Storage inspection (the biggest folders, two levels deep, from the read-only host probes). When a device is known through several of these, the most detailed one is used, so space is not counted twice. Space inside a virtual machine is also part of its host's pool. Folder names only come from Storage inspection: the page is for administrators, a view is a line in the audit log, and the language model gets folder names only when Settings → Host probes allows names. Ask answers "where does my data live?" and "which storage fills up first?" from the map, and the MCP server has `get_storage_map`.
+
+Limits of this first version:
+- Space inside a virtual machine also counts in its host's pool.
+- A disk that two hosts mount (a network share seen by both health monitors) can show on both.
+- The content is a guess from names; folders are never opened, and Storage inspection lists only the biggest folders two levels deep.
+- Backups are matched per device, not per folder or share.
+- Growth needs at least three days of history; pool and share history starts when the map's Netlens version is installed.
+- Devices of remote sites are not on the map yet.
 
 ### Arranging the pages
 

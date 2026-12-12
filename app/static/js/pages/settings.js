@@ -48,6 +48,7 @@ import { buildNetchecksCard, buildExposureCard } from "../cards/netchecks.js";
 import { buildCveCheckCard } from "../cards/cve_check.js";
 import { buildDnsCard } from "../cards/dns.js";
 import { buildReliabilityCard } from "../cards/reliability_settings.js";
+import { buildStorageMapSettingsCard } from "../cards/storagemap_settings.js";
 import { buildInterfaceCard } from "../cards/interface_settings.js";
 import { buildGroupsCard } from "../cards/groups.js";
 import { buildIgnoredCard } from "../cards/ignored.js";
@@ -331,6 +332,7 @@ const STATIC_GROUPS = [
       { key: "reliability", label: "Reliability target", build: buildReliabilityCard },
       { key: "cvecheck", label: "Version check (CVE)", tab: "Version check", build: () => buildCveCheckCard() },
       { key: "usage", label: "Traffic statistics", build: buildUsageCard },
+      { key: "storagemap", label: "Storage map", build: buildStorageMapSettingsCard },
       { key: "inbound", label: "Device messages (traps, syslog)", tab: "Device messages", build: buildInboundCard },
     ],
   },

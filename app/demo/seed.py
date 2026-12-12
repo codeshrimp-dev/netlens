@@ -295,6 +295,7 @@ def _install_plugins(conn, data_dir: Path, ids, now) -> None:
         set_setting(conn, f"plugin.{plugin_id}.status", json.dumps({"ts": ts, "ok": True, **status}))
         set_setting(conn, f"plugin.{plugin_id}.install", json.dumps({"source": source, "version": plugin.manifest["version"], "sha256": "0" * 64, "level": None, "installed": fmt(now - timedelta(days=21))}))
 
+    set_setting(conn, "storagemap.enabled", "1")          # the demo shows the (experimental) storage map; its data is made up
     dest = data_dir / "plugins"
     for plugin_id in ("docker", "hyperv", "npm", "snmp", "technitium", "truenas", "proxmox", "asus", "pbs", "greenbone", "homeassistant"):
         target = dest / plugin_id

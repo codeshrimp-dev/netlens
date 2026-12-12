@@ -103,13 +103,15 @@ const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "");
 const span = (d) => (!d || d >= 28 ? "30 days" : `${Math.round(d)} days`);
 const signed = (g) => `${g > 0 ? "+" : "−"}${bytes(Math.abs(g))}`;
 const growthText = (n) => (n.growth === null || n.growth === undefined ? "No history yet" : n.growth === 0 ? "No change" : `${signed(n.growth)} in ${span(n.growth_days)}`);
-const fullText = (d) => (d === null || d === undefined ? null : d === 0 ? "Full now" : d < 60 ? `Full in about ${d} days` : `Full in about ${Math.round(d / 30)} months`);
+const fullText = (d) => (d === null || d === undefined ? null : d === 0 ? "Full now" : d < 60 ? `Full in about ${d} day${d === 1 ? "" : "s"}` : `Full in about ${Math.round(d / 30)} months`);
 
 export async function render(container) {
   let destroyed = false;
   let data = null;
   const body = h("div", {}, h("p", { class: "hint" }, "Loading..."));
-  container.append(pageHead("Storage map", "Where the data on your network lives. Sizes come from the storage and backup plugins, the health monitors and Storage inspection (host probes). Folder names are only shown to administrators and each view is recorded in the audit log."), body);
+  const head = pageHead("Storage map", "Experimental. Where the data on your network lives. Sizes come from the storage and backup plugins, the health monitors and Storage inspection (host probes). Folder names are only shown to administrators and each view is recorded in the audit log. Limits: space inside a VM also counts in its host's pool, a disk two hosts mount can show twice, content is a guess from names, backups are matched per device, remote sites are not on the map yet. Turn it off in Settings → Monitoring → Storage map.");
+  head.querySelector("h1").insertBefore(h("span", { class: "tag smap-exp" }, "experimental"), head.querySelector("h1 .info-tip"));
+  container.append(head, body);
 
   const mapBox = h("div", { class: "smap-map", role: "group", "aria-label": "Storage blocks" });
   const crumbs = h("nav", { class: "smap-crumbs", "aria-label": "Path" });
@@ -267,7 +269,12 @@ export async function render(container) {
     try {
       data = await get("/api/storage/map");
     } catch (err) {
-      if (!destroyed) { clear(body); body.appendChild(h("p", { class: "error" }, err.message || "Could not load the storage map.")); }
+      if (destroyed) return;
+      clear(body);
+      if (err.status === 403 && /is off/.test(err.message || "")) {
+        body.appendChild(emptyState("The storage map is off", "It is an experimental feature that shows where data sits; an administrator turns it on.",
+          h("a", { class: "btn primary", href: "#/settings/storagemap" }, "Open the setting")));
+      } else body.appendChild(h("p", { class: "error" }, err.message || "Could not load the storage map."));
       return;
     }
     if (!destroyed) drawPage();

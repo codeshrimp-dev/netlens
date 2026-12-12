@@ -383,6 +383,8 @@ def t_storage_map(conn, args, now=None) -> dict:
     from app import storagemap
     from app.hostprobe import service as svc
 
+    if not storagemap.enabled(conn):
+        return {"error": "The storage map is off. An administrator can turn it on in Settings → Monitoring → Storage map."}
     names = not ask.for_model() or svc._load(conn)["names_to_llm"]
     out = storagemap.for_model(conn, names=names, now=now.timestamp() if hasattr(now, "timestamp") else now)
     if not out["devices"]:

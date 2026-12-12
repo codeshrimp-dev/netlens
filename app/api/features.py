@@ -50,8 +50,9 @@ def get_features(request: Request, conn=Depends(get_conn)) -> dict:
             out[name] = bool(conn.execute(f"SELECT COUNT(*) FROM {table}{where}", args).fetchone()[0])          # noqa: S608 - fixed table names, bound values
         else:
             out[name] = False
-    # the storage map has something to show as soon as one source of sizes is there: a storage or backup plugin, a health monitor or a host probe
-    out["storagemap"] = bool(out.get("storage") or out.get("backups")
+    # the storage map is off until an administrator turns it on; then it has something to show as soon as one source of sizes is there: a storage or backup plugin, a health monitor or a host probe
+    from app import storagemap
+    out["storagemap"] = storagemap.enabled(conn) and bool(out.get("storage") or out.get("backups")
                              or conn.execute("SELECT 1 FROM host_monitors WHERE enabled = 1 LIMIT 1").fetchone()
                              or conn.execute("SELECT 1 FROM probe_snapshots WHERE probe = 'storage' AND ok = 1 LIMIT 1").fetchone())
     return out

@@ -176,6 +176,11 @@ def test_api_is_for_administrators_and_a_view_of_folder_names_is_audited(tmp_pat
     c.commit()
     snapshot(c, 2, NOW - 3600, 30_000)
     client = TestClient(create_app(load_settings({"NETLENS_TOKEN": "secret"}), db_path=db), headers={"Authorization": "Bearer secret"})
+    assert client.get("/api/storage/map").status_code == 403                    # off until an administrator turns it on
+    assert client.get("/api/features").json()["storagemap"] is False
+    assert client.get("/api/storage/map/settings").json() == {"enabled": False}
+    assert client.put("/api/storage/map/settings", json={"enabled": True}).json() == {"enabled": True}
+    assert c.execute("SELECT action FROM audit_log WHERE path = '/api/storage/map/settings'").fetchone()[0].startswith("Changed the storage map setting")
     r = client.get("/api/storage/map")
     assert r.status_code == 200 and r.json()["root"]["children"][0]["name"] == "web"
     assert c.execute("SELECT COUNT(*) FROM audit_log WHERE path = '/api/storage/map'").fetchone()[0] == 1
@@ -183,6 +188,7 @@ def test_api_is_for_administrators_and_a_view_of_folder_names_is_audited(tmp_pat
     assert c.execute("SELECT COUNT(*) FROM audit_log WHERE path = '/api/storage/map'").fetchone()[0] == 1     # one line per 10 minutes
     assert client.get("/api/features").json()["storagemap"] is True
     assert TestClient(client.app).get("/api/storage/map").status_code == 401
+    assert TestClient(client.app).put("/api/storage/map/settings", json={"enabled": False}).status_code == 401
 
 
 def test_ask_routes_data_questions_to_the_map_and_keeps_disk_questions_elsewhere():
@@ -192,3 +198,12 @@ def test_ask_routes_data_questions_to_the_map_and_keeps_disk_questions_elsewhere
     assert ask_extra.route("which storage fills up first?", [])[0] == "storage_map"
     assert ask_extra.route("what is using the disk space on web?", ["web"])[0] == "storage_use"
     assert (ask_extra.route("which disk is the fullest?", []) or ("",))[0] != "storage_map"
+
+
+def test_ask_refuses_the_map_while_it_is_off(conn):
+    from app import ask_extra
+
+    snapshot(conn, 2, NOW - 3600, 30_000)
+    assert "off" in ask_extra.t_storage_map(conn, {}, now=NOW)["error"]
+    storagemap.set_enabled(conn, True)
+    assert "devices" in ask_extra.t_storage_map(conn, {}, now=NOW)
