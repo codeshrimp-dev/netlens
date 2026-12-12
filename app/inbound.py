@@ -31,8 +31,9 @@ MAX_DETAIL = 400
 SEVERITIES = ["emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"]
 DEFAULTS = {
     "traps": {"enabled": False, "port": 1162, "communities": ["public"]},
-    "syslog": {"enabled": False, "port": 1514, "min_severity": "warning"},
+    "syslog": {"enabled": False, "port": 1514, "min_severity": "warning", "skip": []},
 }
+MAX_SKIP, MAX_SKIP_LEN = 50, 200
 
 TRAP_V1, TRAP_V2, INFORM = 0xA4, 0xA7, 0xA6
 SNMP_TRAP_OID = (1, 3, 6, 1, 6, 3, 1, 1, 4, 1, 0)
@@ -73,9 +74,17 @@ def clean_policy(data: dict) -> dict:
     severity = str(syslog.get("min_severity") or DEFAULTS["syslog"]["min_severity"]).lower()
     if severity not in SEVERITIES:
         raise InboundError("syslog: the lowest severity must be one of " + ", ".join(SEVERITIES))
+    skip = syslog.get("skip") or []
+    if isinstance(skip, str):
+        skip = skip.splitlines()
+    if not isinstance(skip, list):
+        raise InboundError("syslog: the messages to leave out must be a list of texts")
+    skip = list(dict.fromkeys(" ".join(str(x).split()) for x in skip if str(x).strip() and str(x).strip("* ")))
+    if len(skip) > MAX_SKIP or any(len(x) > MAX_SKIP_LEN for x in skip):
+        raise InboundError(f"syslog: give at most {MAX_SKIP} texts to leave out, each at most {MAX_SKIP_LEN} characters")
     out = {
         "traps": {"enabled": bool(traps.get("enabled")), "port": _port(traps.get("port", 1162), "SNMP traps"), "communities": communities},
-        "syslog": {"enabled": bool(syslog.get("enabled")), "port": _port(syslog.get("port", 1514), "syslog"), "min_severity": severity},
+        "syslog": {"enabled": bool(syslog.get("enabled")), "port": _port(syslog.get("port", 1514), "syslog"), "min_severity": severity, "skip": skip},
     }
     if out["traps"]["enabled"] and out["syslog"]["enabled"] and out["traps"]["port"] == out["syslog"]["port"]:
         raise InboundError("traps and syslog need different ports")
@@ -260,15 +269,41 @@ def record_trap(conn, trap: dict, sender: str, now: str | None = None) -> int:
     return add_event(conn, kind, detail, device, now)
 
 
+def event_text(message: dict) -> str:
+    """The text of the event a syslog message becomes: "[warning] kernel: ..."."""
+    source = f"{message['app']}: " if message["app"] else ""
+    return f"[{SEVERITIES[message['severity']]}] {source}{message['message']}"[:MAX_DETAIL]
+
+
+def skip_matcher(patterns: list[str]):
+    """A test for the texts to leave out: each pattern is found anywhere in the event text, case ignored; * stands for any text. None without patterns."""
+    if not patterns:
+        return None
+    parts = [".*?".join(re.escape(" ".join(x.split())) for x in p.split("*")) for p in patterns]
+    rx = re.compile("|".join(f"(?:{p})" for p in parts), re.I | re.S)
+    return lambda text: rx.search(" ".join(text.split())) is not None
+
+
 def record_syslog(conn, message: dict, sender: str, min_severity: str, now: str | None = None) -> int | None:
     if message["severity"] > SEVERITIES.index(min_severity):
         return None
     device = device_for(conn, sender, message["host"])
     if device is None:
         return None                                       # an unknown sender: syslog is too chatty to keep what we cannot place
-    label = SEVERITIES[message["severity"]]
-    source = f"{message['app']}: " if message["app"] else ""
-    return add_event(conn, "device_log", f"[{label}] {source}{message['message']}"[:MAX_DETAIL], device, now)
+    return add_event(conn, "device_log", event_text(message), device, now)
+
+
+def remove_matching(conn, patterns: list[str]) -> int:
+    """Delete the device log events already recorded whose text matches the texts to leave out. Returns how many."""
+    match = skip_matcher(patterns)
+    if match is None:
+        return 0
+    ids = [r[0] for r in conn.execute("SELECT id, detail FROM events WHERE kind = 'device_log'").fetchall() if match(r[1] or "")]
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        conn.execute(f"DELETE FROM events WHERE id IN ({','.join('?' * len(chunk))})", chunk)       # noqa: S608 - placeholders only
+    conn.commit()
+    return len(ids)
 
 
 # ----------------------------------------------------------------------------------------------- the listeners
@@ -295,7 +330,8 @@ class Receiver:
         self.transports: dict[str, Any] = {}
         self.ports: dict[str, int] = {}
         self.errors: dict[str, str] = {}
-        self.stats = {"traps": {"received": 0, "last": None}, "syslog": {"received": 0, "kept": 0, "last": None}, "dropped": 0, "ignored": 0}
+        self.stats = {"traps": {"received": 0, "last": None}, "syslog": {"received": 0, "kept": 0, "skipped": 0, "last": None}, "dropped": 0, "ignored": 0}
+        self._skip = (None, None)                       # (patterns, matcher): compiled once per change of the list
 
     def handle(self, which: str, data: bytes, sender: str, transport, addr) -> None:
         conn = connect(self.db_path)
@@ -327,6 +363,9 @@ class Receiver:
                 self.stats["syslog"]["last"] = _now()
                 if message["severity"] > SEVERITIES.index(policy["syslog"]["min_severity"]):
                     return
+                if self._skips(policy["syslog"]["skip"])(event_text(message)):
+                    self.stats["syslog"]["skipped"] += 1
+                    return
                 if not self.limiter.allow(sender):
                     self.stats["dropped"] += 1
                     return
@@ -334,6 +373,11 @@ class Receiver:
                     self.stats["syslog"]["kept"] += 1
         finally:
             conn.close()
+
+    def _skips(self, patterns: list[str]):
+        if self._skip[0] != patterns:
+            self._skip = (list(patterns), skip_matcher(patterns) or (lambda _text: False))
+        return self._skip[1]
 
     async def apply(self) -> None:
         conn = connect(self.db_path)

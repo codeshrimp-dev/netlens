@@ -2,6 +2,14 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.4.498 — 2026-12-12
+
+### Added
+- ★ **Leave out noisy syslog messages**: Settings → Device messages has a list of texts to leave out (one per line, case ignored, `*` for any text). A syslog message that matches never becomes an event or an alert, the page counts how many were left out, and a button removes the matching messages already in the log. Useful for routers that log routine things at a high severity.
+
+### Fixed
+- **Device messages settings showed "null"**: an empty status line was printed as the word null.
+
 ## 0.4.497 — 2026-12-12
 
 ### Changed

@@ -1,4 +1,4 @@
-import { get, put } from "../api.js";
+import { get, put, post } from "../api.js";
 import { h, clear, toast, timeAgo } from "../util.js";
 
 // Settings page: SNMP traps and syslog that devices send to Netlens (see app/inbound.py).
@@ -24,10 +24,20 @@ export async function buildInboundCard() {
     sysOn.checked = p.syslog.enabled;
     const sysPort = h("input", { type: "number", min: "1", max: "65535", value: String(p.syslog.port), class: "w-s" });
     const sev = h("select", {}, ...info.severities.map((s) => h("option", { value: s, selected: s === p.syslog.min_severity }, s)));
+    const skip = h("textarea", { rows: "4", placeholder: "not mesh client\nHTTPD: [LOGIN]*successed", spellcheck: "false" });
+    skip.value = (p.syslog.skip || []).join("\n");
+    const purge = h("button", { class: "btn danger", type: "button", disabled: !(p.syslog.skip || []).length }, "Remove matching messages from the log");
+    purge.addEventListener("click", async () => {
+      if (!confirm("Delete the device log messages already in the event log that match the saved texts? This cannot be undone.")) return;
+      purge.disabled = true;
+      try { const r = await post("/api/inbound/syslog/remove-matching", {}); toast(`${r.removed} message${r.removed === 1 ? "" : "s"} removed`, "success"); }
+      catch (err) { toast(err.message || "Could not remove", "error"); }
+      purge.disabled = false;
+    });
 
     const body = () => ({
       traps: { enabled: trapOn.checked, port: Number(trapPort.value), communities: comm.value.split(",").map((c) => c.trim()).filter(Boolean) },
-      syslog: { enabled: sysOn.checked, port: Number(sysPort.value), min_severity: sev.value },
+      syslog: { enabled: sysOn.checked, port: Number(sysPort.value), min_severity: sev.value, skip: skip.value.split("\n").map((x) => x.trim()).filter(Boolean) },
     });
     const save = h("button", { class: "btn primary", type: "button" }, "Save");
     save.addEventListener("click", async () => {
@@ -35,7 +45,7 @@ export async function buildInboundCard() {
       try { draw(await put("/api/inbound", body())); toast("Saved", "success"); } catch (err) { toast(err.message || "Could not save", "error"); save.disabled = false; }
     });
 
-    card.append(
+    card.append(...[
       h("h3", {}, "SNMP traps"),
       h("p", { class: "hint" }, "SNMP v1 and v2c traps and informs. SNMP v3 traps are not supported. A trap is only accepted when it carries one of the community names below."),
       h("label", { class: "check" }, trapOn, " Receive SNMP traps"),
@@ -47,10 +57,13 @@ export async function buildInboundCard() {
       h("label", { class: "check" }, sysOn, " Receive syslog"),
       h("div", { class: "field" }, h("label", {}, "UDP port"), sysPort),
       h("div", { class: "field" }, h("label", {}, "Lowest severity that becomes an event"), sev),
+      h("div", { class: "field" }, h("label", {}, "Leave out messages that contain (one per line)"), skip,
+        h("p", { class: "hint" }, "Case is ignored and * stands for any text. A message that matches is dropped before it becomes an event, so it sends no alert either. The text is matched as the event shows it, for example “[warning] kernel: … not mesh client”.")),
       listening(info.syslog, "Off."),
+      info.syslog.skipped ? h("p", { class: "hint" }, `${info.syslog.skipped} message${info.syslog.skipped === 1 ? "" : "s"} left out since Netlens started.`) : null,
       info.dropped || info.ignored ? h("p", { class: "hint" }, `${info.ignored} message${info.ignored === 1 ? "" : "s"} ignored (wrong community or not understood), ${info.dropped} dropped because a sender was too chatty (more than 60 a minute).`) : null,
       h("p", { class: "hint" }, `Point your devices at ${location.hostname}: traps to port ${p.traps.port}, syslog to port ${p.syslog.port}. With Docker bridge networking, publish those UDP ports.`),
-      h("div", { class: "form-actions" }, save));
+      h("div", { class: "form-actions" }, save, purge)].filter(Boolean));
   }
   draw(await get("/api/inbound"));
   return card;

@@ -75,6 +75,7 @@ PATTERNS: list[tuple[str, str, str]] = [
     ("PUT", r"^/api/devices/(\d+)/hostprobe$", "Changed the host probes of {d0}"),
     ("PUT", r"^/api/ingest$", "Changed the agent ingest settings"),
     ("PUT", r"^/api/storage/map/settings$", "Changed the storage map setting (on or off)"),
+    ("POST", r"^/api/inbound/syslog/remove-matching$", "Removed the device log messages that match the texts to leave out"),
     ("POST", r"^/api/ingest/window$", "Opened the enrolment window for agents"),
     ("DELETE", r"^/api/ingest/window$", "Closed the enrolment window for agents"),
     ("POST", r"^/api/me/totp/begin$", "Started setting up a second factor"),

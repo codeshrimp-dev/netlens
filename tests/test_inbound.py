@@ -149,7 +149,7 @@ def test_real_udp_round_trip(tmp_path):
     init_db(c)
     get_or_create_device(c, "aa:bb:cc:00:00:01", "127.0.0.1")
     tport, sport = free_port(), free_port()
-    inbound.save_policy(c, {"traps": {"enabled": True, "port": tport, "communities": ["secret"]}, "syslog": {"enabled": True, "port": sport, "min_severity": "warning"}})
+    inbound.save_policy(c, {"traps": {"enabled": True, "port": tport, "communities": ["secret"]}, "syslog": {"enabled": True, "port": sport, "min_severity": "warning", "skip": ["not mesh client"]}})
 
     async def scenario():
         receiver = inbound.Receiver(str(path))
@@ -171,6 +171,7 @@ def test_real_udp_round_trip(tmp_path):
         transport.sendto(v2_trap("1.3.6.1.6.3.1.1.5.4", IF3, community="secret", pdu=0xA6, request_id=9), ("127.0.0.1", tport))
         transport.sendto(b"<12>Oct 11 22:14:15 sw1 kernel: fan failed", ("127.0.0.1", sport))
         transport.sendto(b"<14>Oct 11 22:14:15 sw1 kernel: fine", ("127.0.0.1", sport))
+        transport.sendto(b"<12>Oct 11 22:14:15 sw1 kernel: 00:08:22:74:E7:91 not mesh client, can't delete it", ("127.0.0.1", sport))
         ack = await asyncio.wait_for(catch.got, 3)
         await asyncio.sleep(0.2)
         status = receiver.status(c)
@@ -182,7 +183,7 @@ def test_real_udp_round_trip(tmp_path):
     assert snmp.parse_response(ack)[0] == 9
     kinds = [r["kind"] for r in c.execute("SELECT kind FROM events ORDER BY id")]
     assert sorted(kinds) == ["device_log", "link_down", "link_up"]
-    assert status["traps"]["received"] == 2 and status["syslog"]["received"] == 2 and status["syslog"]["kept"] == 1 and status["ignored"] == 1
+    assert status["traps"]["received"] == 2 and status["syslog"]["received"] == 3 and status["syslog"]["kept"] == 1 and status["syslog"]["skipped"] == 1 and status["ignored"] == 1
     c.close()
 
 
@@ -211,4 +212,36 @@ def test_api_roundtrip_and_admin_only(tmp_path):
         assert c.put("/api/inbound", json={"traps": {"port": 70000}}, headers=ADMIN).status_code == 422
         r = c.put("/api/inbound", json={"traps": {"enabled": False}}, headers=ADMIN)
         assert r.json()["traps"]["listening"] is False
+        r = c.put("/api/inbound", json={"syslog": {"skip": ["not mesh client"]}}, headers=ADMIN)
+        assert r.json()["policy"]["syslog"]["skip"] == ["not mesh client"] and r.json()["syslog"]["skipped"] == 0
+        assert c.post("/api/inbound/syslog/remove-matching", headers=ADMIN).json() == {"removed": 0}
+        assert c.post("/api/inbound/syslog/remove-matching").status_code == 401
         assert c.get("/api/inbound").status_code == 401
+
+
+def test_texts_to_leave_out_match_anywhere_with_wildcards_and_case_ignored():
+    p = inbound.clean_policy({"syslog": {"skip": ["not mesh client", "  HTTPD: [LOGIN]*successed ", "not mesh client", "*", ""]}})
+    assert p["syslog"]["skip"] == ["not mesh client", "HTTPD: [LOGIN]*successed"]          # trimmed, no doubles, no match-everything
+    match = inbound.skip_matcher(p["syslog"]["skip"])
+    mesh = inbound.parse_syslog(b"<12>Dec 12 21:00:00 Ariel kernel: 00:08:22:74:E7:91 not mesh client, can't delete it")
+    login = inbound.parse_syslog(b"<8>Dec 12 21:00:00 Ariel HTTPD: [LOGIN][https][APP] successed (192.168.0.189)")
+    other = inbound.parse_syslog(b"<12>Dec 12 21:00:00 Ariel kernel: WAN link down")
+    assert match(inbound.event_text(mesh)) and match(inbound.event_text(login).lower()) and not match(inbound.event_text(other))
+    assert inbound.skip_matcher([]) is None
+    assert inbound.clean_policy({"syslog": {"skip": "a\nb"}})["syslog"]["skip"] == ["a", "b"]
+    for bad in ({"syslog": {"skip": [f"x{i}" for i in range(51)]}}, {"syslog": {"skip": ["x" * 201]}}, {"syslog": {"skip": 5}}):
+        with pytest.raises(inbound.InboundError):
+            inbound.clean_policy(bad)
+
+
+def test_left_out_messages_never_become_events_and_old_ones_can_be_removed(conn):
+    inbound.save_policy(conn, {"syslog": {"enabled": True, "port": 1514, "skip": ["not mesh client"]}})
+    receiver = inbound.Receiver.__new__(inbound.Receiver)
+    receiver.__init__(":memory:")
+    mesh = b"<12>Dec 12 21:00:00 Ariel kernel: 00:08:22:74:E7:91 not mesh client, can't delete it"
+    assert receiver._skips(["not mesh client"])(inbound.event_text(inbound.parse_syslog(mesh)))
+    inbound.record_syslog(conn, inbound.parse_syslog(mesh), "10.0.0.1", "warning")
+    inbound.record_syslog(conn, inbound.parse_syslog(b"<12>Dec 12 21:00:00 Ariel kernel: fan failed"), "10.0.0.1", "warning")
+    assert inbound.remove_matching(conn, ["not mesh client"]) == 1
+    assert [r["detail"] for r in conn.execute("SELECT detail FROM events WHERE kind = 'device_log'")] == ["[warning] kernel: fan failed"]
+    assert inbound.remove_matching(conn, []) == 0

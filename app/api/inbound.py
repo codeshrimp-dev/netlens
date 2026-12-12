@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app import inbound
 from app.api.devices import get_conn
+from app.auth import require_admin
 
 router = APIRouter(prefix="/api", tags=["inbound"])
 
@@ -33,3 +34,10 @@ async def put_inbound(body: dict, request: Request, conn=Depends(get_conn)) -> d
         raise HTTPException(status_code=422, detail=str(exc))
     await receiver.apply()
     return receiver.status(conn)
+
+
+@router.post("/inbound/syslog/remove-matching")
+def remove_matching(request: Request, conn=Depends(get_conn)) -> dict:
+    """Delete the device log events already recorded that match the saved texts to leave out."""
+    require_admin(request)
+    return {"removed": inbound.remove_matching(conn, inbound.get_policy(conn)["syslog"]["skip"])}
