@@ -1,6 +1,6 @@
 import { get, patch, post, del, ApiError } from "../api.js";
 import { editing } from "../editguard.js";
-import { compactHelp } from "../ui.js";
+import { compactHelp, kvRow } from "../ui.js";
 import { applyLayout, loadLayout, startBoard } from "../layout_cards.js";
 import { h, clear, fmtTime, timeAgo, typeBadge, statusDot, toast, TYPE_LABELS, shortName, isAdmin, vendorText, vendorTitle } from "../util.js";
 import { eventLabel } from "../event_labels.js";
@@ -39,13 +39,6 @@ function portLink(port, ip) {
   const secure = [443, 8443, 8006, 5001].includes(port);
   const url = `${secure ? "https" : "http"}://${ip}:${port}`;
   return h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, "Open");
-}
-
-function kvRow(label, valueNode) {
-  const row = h("div", { class: "kv" });
-  row.appendChild(h("span", { class: "kv-label" }, label));
-  row.appendChild(valueNode);
-  return row;
 }
 
 function buildDetailsCard(device) {

@@ -299,7 +299,7 @@ export async function render(container, params) {
   let serverLayout = "tiers";
   let serverGuests = false;
   try {
-    const mapSettings = await get("/api/map-settings");
+    const mapSettings = await get("/api/map/settings");
     serverLayout = mapSettings.default_layout;
     serverGuests = !!mapSettings.show_guests;
   } catch (e) {

@@ -1,5 +1,6 @@
 """Everything the dashboard page needs on top of the summary: the problems worth a look, the latest events and a few small series."""
 import json
+import logging
 import re
 import sqlite3
 
@@ -7,6 +8,8 @@ from app import checkstats, speedtest
 from app import sites as sites_mod
 from app.maintenance import covered
 from app.stats import _ago, _pct, utcnow
+
+log = logging.getLogger(__name__)
 
 
 def _site_vuln_attention(conn: sqlite3.Connection) -> list[dict]:
@@ -263,7 +266,7 @@ def _extra_attention(conn: sqlite3.Connection) -> list[dict]:
                     }
                 )
     except Exception:  # noqa: BLE001 - a warning must never break the dashboard
-        pass
+        log.debug("ignored", exc_info=True)
 
     from app import airspace, uplinks
 
@@ -271,7 +274,7 @@ def _extra_attention(conn: sqlite3.Connection) -> list[dict]:
         try:
             out.extend(module.attention(conn))
         except Exception:  # noqa: BLE001 - an extra line must never break the dashboard
-            pass
+            log.debug("ignored", exc_info=True)
 
     if licence.allows(conn, "agents"):
         for p in ingest.problems(conn):          # a collector that stopped sending, a certificate that is about to end

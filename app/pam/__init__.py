@@ -13,12 +13,15 @@ A provider is a class in this package with `fetch(config, secrets, ctx) -> Fetch
 
 from __future__ import annotations
 
+import logging
 import secrets as _secrets
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 FIELDS = ("username", "password", "private_key", "passphrase", "domain")
 MAX_REASON = 300
@@ -52,7 +55,7 @@ class Fetched:
             try:
                 self.release()
             except Exception:                    # noqa: BLE001 - a failed check-in must never break the use that already happened
-                pass
+                log.warning("a password could not be checked back in to the PAM system", exc_info=True)
             self.release = None
 
 

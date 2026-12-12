@@ -24,6 +24,8 @@ from app.scanner.store import save_scan_results
 from app.stats import record_daily_snapshot
 from app.uptime import record_checks
 
+log = logging.getLogger(__name__)
+
 
 def _is_single_private_host(target: str) -> bool:
     """One IPv4 address (not a range) that is allowed to be scanned."""
@@ -42,7 +44,7 @@ def _release(conn):
             conn.rollback()
             conn.close()
         except Exception:  # noqa: BLE001 - the scan has failed already; what matters is that the lock is let go
-            pass
+            log.debug("ignored", exc_info=True)
     return None
 
 class ScanBusy(RuntimeError):

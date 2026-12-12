@@ -56,7 +56,7 @@ Each workflow lists the calls to look at and the ones that change things. Fetch 
 ### Plugins (routers, hypervisors, DNS, proxies, scanners)
 * What is installed and what the store offers: `GET /api/plugins`, `GET /api/plugin-index`. Each plugin has its own settings page: `GET /api/plugins/{id}` shows which settings it needs.
 * Credentials for a plugin are entered by the person in its settings page. You can tell them exactly what to fill in. After they saved, test with `POST /api/plugins/{id}/test` and `POST /api/plugins/{id}/sync`.
-* How many failed syncs in a row make a plugin a problem: `GET/PUT /api/plugin-settings`.
+* How many failed syncs in a row make a plugin a problem: `GET/PUT /api/plugins/settings`.
 * You cannot upload plugins.
 
 ### A language model for Insights and the digital engineer

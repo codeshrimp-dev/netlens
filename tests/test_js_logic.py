@@ -171,3 +171,10 @@ def test_links_that_could_run_script_are_never_written():
     assert out[:6] == ["#/devices", "/api/export/devices.csv", "https://ha.local/", "HTTP://x", "mailto:a@b", "blob:https://x/1"]
     assert out[6:10] == [None, None, None, None]
     assert out[10] == "data:image/png;base64,AA" and out[11] is None and out[12] is None and out[13] is None
+
+
+def test_sizes_have_one_format_everywhere():
+    out = run("charts.js", "return [null, 0, 1023, 1024, 1536, 54 * 1024 ** 3, 250 * 1024 ** 3, 2e12, -5e6].map(m.fmtBytes);")
+    assert out == ["–", "0 B", "1023 B", "1.0 KB", "1.5 KB", "54.0 GB", "250 GB", "1.8 TB", "-4.8 MB"]
+    from app.units import nice_bytes
+    assert [nice_bytes(x) for x in (0, 1023, 1024, 1536, 54 * 1024 ** 3, 250 * 1024 ** 3, 2e12, -5e6)] == out[1:]      # the server says the same

@@ -23,6 +23,7 @@ from typing import Any
 
 from app import tsdb
 from app.stamps import STAMP
+from app.units import nice_bytes as nice
 
 SPAN = 30 * 86400                 # growth is the change over at most the last 30 days (never projected from a shorter history)
 FRESH_MONITOR = 3 * 3600          # a disk reading older than this is not shown
@@ -449,17 +450,6 @@ def _largest(root: dict[str, Any], limit: int = 12) -> list[dict[str, Any]]:
         )
     out.sort(key=lambda x: -x["size"])
     return out[:limit]
-
-
-def nice(n: float | None) -> str:
-    if n is None:
-        return "?"
-    n = float(n)
-    for unit in ("B", "KB", "MB", "GB", "TB", "PB"):
-        if abs(n) < 1000 or unit == "PB":
-            return f"{n:.0f} {unit}" if unit in ("B", "KB") or abs(n) >= 100 else f"{n:.1f} {unit}"
-        n /= 1000
-    return f"{n:.1f} PB"
 
 
 def _worth(root: dict[str, Any]) -> list[dict[str, Any]]:

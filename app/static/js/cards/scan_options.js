@@ -1,5 +1,5 @@
 import { get, put, del } from "../api.js";
-import { longHint } from "../ui.js";
+import { longHint, kvRow } from "../ui.js";
 import { h, clear, toast, timeAgo } from "../util.js";
 import { humanDuration } from "../heartbeat.js";
 
@@ -18,13 +18,6 @@ const PRESET_HINTS = {
 const GENTLE_KINDS = [["printer", "Printers"], ["iot", "Smart devices (IoT)"], ["camera", "Cameras"], ["tv", "TVs"], ["speaker", "Speakers"], ["console", "Game consoles"], ["appliance", "Appliances"],
   ["phone", "Phones"], ["tablet", "Tablets"], ["nas", "NAS"], ["pc", "Computers"], ["server", "Servers"], ["router", "Routers"], ["switch", "Switches"], ["ap", "Access points"], ["vm", "Virtual machines"]];
 const gentleSet = (csv) => new Set(String(csv || "").split(",").filter(Boolean));
-
-function kvRow(label, value) {
-  const row = h("div", { class: "kv" });
-  row.appendChild(h("span", { class: "kv-label" }, label));
-  row.appendChild(h("span", {}, value));
-  return row;
-}
 
 export async function buildScanOptionsCard() {
   const card = h("div", { class: "card", id: "nmap-settings" });

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from urllib.parse import urlparse
 
 from fastapi import (
@@ -22,6 +23,8 @@ from app.terminal.hostkeys import (
     remember_fingerprint,
 )
 from app.terminal.policy import pick_port, target_allowed
+
+log = logging.getLogger(__name__)
 
 MAX_SESSIONS = 5
 
@@ -339,24 +342,24 @@ async def terminal_ws(
             try:
                 await backend.close()
             except Exception:
-                pass
+                log.debug("ignored", exc_info=True)
             if recorder is not None:
                 try:
                     recorder.close(principal, client_ip(websocket))
                 except Exception:  # noqa: BLE001
-                    pass
+                    log.debug("ignored", exc_info=True)
 
             websocket.app.state.terminal_sessions -= 1
 
             try:
                 await websocket.send_json({"type": "closed", "reason": "session ended"})
             except Exception:
-                pass
+                log.debug("ignored", exc_info=True)
 
             try:
                 await websocket.close(code=1000)
             except Exception:
-                pass
+                log.debug("ignored", exc_info=True)
 
 
 

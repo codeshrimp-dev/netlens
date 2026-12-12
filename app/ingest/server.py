@@ -259,7 +259,7 @@ class Control:
             try:
                 writer.close()
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("ignored", exc_info=True)
 
     # ------------------------------------------------------------------ one request (runs in a worker thread)
     def _quiet(self, ip: str, reason: str) -> bool:

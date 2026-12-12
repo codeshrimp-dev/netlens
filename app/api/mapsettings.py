@@ -56,13 +56,15 @@ class MapSettingsBody(BaseModel):
         return self
 
 
-@router.get("/map-settings")
+@router.get("/map/settings")
+@router.get("/map-settings", include_in_schema=False)           # the old address, kept for scripts
 def get_map_settings(request: Request) -> dict:
     with opened(request.app.state.db_path) as conn:
         return _view(conn)
 
 
-@router.put("/map-settings")
+@router.put("/map/settings")
+@router.put("/map-settings", include_in_schema=False)
 def put_map_settings(request: Request, body: MapSettingsBody) -> dict:
     """The layout the map opens with in browsers where nobody picked one, and the domain suffix hidden in displayed names."""
     with opened(request.app.state.db_path) as conn:

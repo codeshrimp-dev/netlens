@@ -10,6 +10,7 @@ So even a small model cannot invent a cause; at worst it words things clumsily o
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 from collections import Counter, defaultdict
@@ -20,6 +21,8 @@ from app import changes, engineer, incidents, insights, relevance
 from app.db import Error as db_Error
 from app.db import get_setting, set_setting, utcnow
 from app.hierarchy import ancestors, device_name, load_hierarchy
+
+log = logging.getLogger(__name__)
 
 PERIODS = {"6h": "the last 6 hours", "24h": "the last 24 hours", "3d": "the last 3 days", "7d": "the last 7 days"}
 STRENGTH = {"strong": 0, "likely": 1, "possible": 2, "info": 3}
@@ -178,7 +181,7 @@ def _monitoring_findings(conn: sqlite3.Connection, period: str, hours: int, only
             out.append({"type": "storage", "strength": "strong" if s["failed_disks"] or s["unhealthy"] else "likely", "ts": now, "devices": [],
                         "text": "Storage: " + "; ".join(bits[:6]) + "."})
     except Exception:  # noqa: BLE001 - a missing part never stops the report
-        pass
+        log.debug("ignored", exc_info=True)
     try:
         from app import reliability
 
@@ -212,7 +215,7 @@ def _monitoring_findings(conn: sqlite3.Connection, period: str, hours: int, only
                     }
                 )
     except Exception:  # noqa: BLE001
-        pass
+        log.debug("ignored", exc_info=True)
     try:
         from app import stats
 
@@ -223,7 +226,7 @@ def _monitoring_findings(conn: sqlite3.Connection, period: str, hours: int, only
             out.append({"type": "flapping", "strength": "likely", "ts": now, "devices": flapping[:6],
                         "text": f"Always-on devices that keep going up and down (real outages, not single lost answers): {', '.join(flapping[:6])}."})
     except Exception:  # noqa: BLE001
-        pass
+        log.debug("ignored", exc_info=True)
     try:
         from app import guestbackups
 
@@ -232,7 +235,7 @@ def _monitoring_findings(conn: sqlite3.Connection, period: str, hours: int, only
             out.append({"type": "backups", "strength": "likely" if g["failed"] else "possible", "ts": now, "devices": [],
                         "text": f"Backups: {g['failed']} failed, {g['late']} late, {g['stores_at_risk']} backup store(s) filling up, {g['unprotected']} guest(s) without a backup."})
     except Exception:  # noqa: BLE001
-        pass
+        log.debug("ignored", exc_info=True)
     try:
         from app import vulns
 
@@ -241,7 +244,7 @@ def _monitoring_findings(conn: sqlite3.Connection, period: str, hours: int, only
             out.append({"type": "vulnerabilities", "strength": "likely" if v["exploited"] else "possible", "ts": now, "devices": [],
                         "text": f"Vulnerabilities: {v['counts'].get('critical', 0)} critical, {v['exploited']} known to be exploited, on {v['devices']} device(s)."})
     except Exception:  # noqa: BLE001
-        pass
+        log.debug("ignored", exc_info=True)
     try:
         from app import coverage
 
@@ -252,7 +255,7 @@ def _monitoring_findings(conn: sqlite3.Connection, period: str, hours: int, only
                         "text": ("No alert channel is switched on, so nobody is told about problems. " if c["no_channel"] else "")
                                 + (f"{c['with_gaps']} of {c['watching']} devices that matter have a monitoring gap ({what})." if c["with_gaps"] else "")})
     except Exception:  # noqa: BLE001
-        pass
+        log.debug("ignored", exc_info=True)
     return out
 
 

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 import asyncssh
 
@@ -9,6 +10,8 @@ from app.terminal.base import (
     HostKeyMismatch,
     TerminalBackend,
 )
+
+log = logging.getLogger(__name__)
 
 
 class SSHBackend(TerminalBackend):
@@ -129,7 +132,7 @@ class SSHBackend(TerminalBackend):
             try:
                 self._process.stdin.close()
             except Exception:
-                pass
+                log.debug("ignored", exc_info=True)
             self._process = None
 
         if self._conn is not None:
@@ -137,12 +140,12 @@ class SSHBackend(TerminalBackend):
                 self._conn.close()
                 await asyncio.wait_for(self._conn.wait_closed(), timeout=5.0)
             except Exception:
-                pass
+                log.debug("ignored", exc_info=True)
             self._conn = None
 
         for hop in self._hops:
             try:
                 hop.close()
             except Exception:
-                pass
+                log.debug("ignored", exc_info=True)
         self._hops = []

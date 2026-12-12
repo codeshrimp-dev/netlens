@@ -137,3 +137,10 @@ def test_too_many_entries_and_unknown_kind():
         validate_output("topology", {"clients": [{}] * 5001})
     with pytest.raises(ContractError):
         validate_output("printer", {})
+
+
+def test_a_plugin_cannot_be_called_settings():
+    import pytest as _pytest
+
+    with _pytest.raises(ContractError):
+        manifest(id="settings")

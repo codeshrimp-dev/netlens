@@ -77,7 +77,7 @@ function fillMapCard(card, cfg) {
     e.preventDefault();
     saveBtn.disabled = true;
     try {
-      const updated = await put("/api/map-settings", { default_layout: select.value, domain_suffix: suffixInput.value, show_guests: guestsBox.checked });
+      const updated = await put("/api/map/settings", { default_layout: select.value, domain_suffix: suffixInput.value, show_guests: guestsBox.checked });
       setDomainSuffix(updated.domain_suffix);
       toast("Map settings saved", "success");
       fillMapCard(card, updated);
@@ -95,7 +95,7 @@ export async function buildMapCard() {
   card.appendChild(h("h2", {}, "Map"));
   card.appendChild(h("p", { class: "hint" }, "Loading..."));
   try {
-    fillMapCard(card, await get("/api/map-settings"));
+    fillMapCard(card, await get("/api/map/settings"));
   } catch (err) {
     clear(card);
     card.appendChild(h("h2", {}, "Map"));

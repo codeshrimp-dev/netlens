@@ -2,7 +2,7 @@ import { get, post, patch, put, del } from "../api.js";
 import { editing } from "../editguard.js";
 import { h, clear, toast, statusDot, shortName, timeAgo, isAdmin, fmtTime } from "../util.js";
 import { formDialog } from "../formdialog.js";
-import { pageHead, emptyState, previewHtml } from "../ui.js";
+import { pageHead, emptyState, previewHtml, copyBox } from "../ui.js";
 import { buildPerformanceCard } from "../cards/performance.js";
 import { snoozeMenu, wakeButton, untilText } from "../snooze.js";
 import { enterSite } from "../site.js";
@@ -20,15 +20,6 @@ function queryId() {
 function tile(title, value, sub, kind) {
   return h("section", { class: `dcard ${kind ? `tone-${kind}` : ""}` }, h("h2", { class: "d-title" }, title),
     h("div", { class: "d-body" }, h("div", { class: "d-value" }, value), h("div", { class: "d-sub" }, sub)));
-}
-
-function copyBox(text) {
-  const pre = h("pre", { class: "remote-code" }, text);
-  const btn = h("button", { class: "btn", type: "button" }, "Copy");
-  btn.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(text); btn.textContent = "Copied"; } catch (err) { /* select it by hand */ }
-  });
-  return h("div", { class: "remote-code-wrap" }, pre, btn);
 }
 
 function setupSteps(name, token) {

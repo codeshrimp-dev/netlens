@@ -8,6 +8,7 @@ and the words (a route) that make Netlens pick it on its own. A language model s
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -16,6 +17,8 @@ from app import ask
 from app.ask import LIMIT, _days, _name, _since
 from app.db import main_file
 from app.stamps import STAMP
+
+log = logging.getLogger(__name__)
 
 SERVICE_PORTS = {"ssh": 22, "telnet": 23, "ftp": 21, "smtp": 25, "dns": 53, "http": 80, "https": 443, "smb": 445, "samba": 445, "rdp": 3389, "vnc": 5900, "mqtt": 1883, "snmp": 161,
                  "mysql": 3306, "postgres": 5432, "printing": 631, "ntp": 123}
@@ -573,7 +576,7 @@ def t_system(conn, args, now=None) -> dict:
                 st = get_state(conn, p)
                 plugins.append({"name": p.name, "enabled": st["enabled"], "version": p.manifest["version"]})
     except Exception:  # noqa: BLE001 - plugins are optional
-        pass
+        log.debug("ignored", exc_info=True)
     return {
         "netlens_version": VERSION,
         "update": _update_info(conn, now),

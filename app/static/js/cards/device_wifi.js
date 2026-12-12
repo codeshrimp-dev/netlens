@@ -1,6 +1,7 @@
 import { get } from "../api.js";
 import { h, fmtTime } from "../util.js";
 import { lineChart } from "../charts.js";
+import { kvRow } from "../ui.js";
 
 const QUALITY_TEXT = {
   excellent: "Excellent",
@@ -8,10 +9,6 @@ const QUALITY_TEXT = {
   fair: "Fair",
   weak: "Weak",
 };
-
-function kvRow(label, value) {
-  return h("div", { class: "kv" }, h("span", { class: "kv-label" }, label), value);
-}
 
 // Wi-Fi details of a device (signal, node, band, history, moves between nodes). Returns null when the router plugin
 // has never seen the device on Wi-Fi.

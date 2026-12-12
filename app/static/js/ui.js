@@ -1,6 +1,6 @@
 // Shared building blocks, so every page starts the same way: a title with one line of help and the page's actions on the
 // right, summary tiles in one style, and an empty state that says what the page is for.
-import { h } from "./util.js";
+import { h, toast } from "./util.js";
 
 // `hint` says what the page does; it sits behind a "?" next to the title so the content starts higher and every page begins the same way.
 let fieldCount = 0;
@@ -211,3 +211,24 @@ document.addEventListener("click", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") for (const open of document.querySelectorAll(".help-tip.open")) open.classList.remove("open");
 });
+
+
+// Text to copy (a command, a token, an address): read-only, a Copy button, the same feedback everywhere. When the browser refuses the clipboard, the text is
+// selected so that it can be copied by hand.
+export function copyBox(text, { label = "", rows = null, showLabel = true } = {}) {
+  const value = String(text ?? "");
+  const lines = rows ?? Math.min(14, value.split("\n").length + 1);
+  const box = lines === 1
+    ? h("input", { type: "text", readonly: true, value, class: "mono w-full", "aria-label": label || "Text to copy" })
+    : h("textarea", { rows: String(lines), readonly: true, class: "mono w-full", "aria-label": label || "Text to copy" }, value);
+  const btn = h("button", { class: "btn", type: "button" }, "Copy");
+  btn.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(value); toast("Copied", "success"); } catch { box.select(); toast("Select the text and copy it", "error"); }
+  });
+  return h("div", { class: "copy-box" }, label && showLabel ? h("div", { class: "hint" }, label) : null, box, btn);
+}
+
+// A label and its value on one line (a value that is not an element is shown as text).
+export function kvRow(label, value) {
+  return h("div", { class: "kv" }, h("span", { class: "kv-label" }, label), value instanceof Node ? value : h("span", { class: "kv-value" }, value ?? ""));
+}

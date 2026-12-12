@@ -119,7 +119,7 @@ def test_every_user_keeps_their_own_layout_and_a_viewer_may_arrange_theirs(tmp_p
         assert vera.delete("/api/dashboard/layout").json() == NONE and vera.get("/api/dashboard/layout").json() == NONE
         assert alice.get("/api/dashboard/layout").json()["order"] == ["uptime", "devices"]
         # a viewer still cannot change anything else
-        assert vera.put("/api/map-settings", json={"domain_suffix": "x"}).status_code == 403
+        assert vera.put("/api/map/settings", json={"domain_suffix": "x"}).status_code == 403
 
 
 @pytest.mark.parametrize("order", [["Bad Id"], [""], ["x" * 81], [1], [f"c{i}" for i in range(101)]])

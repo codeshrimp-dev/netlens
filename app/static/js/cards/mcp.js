@@ -1,23 +1,17 @@
 import { get, post, put } from "../api.js";
 import { h, clear, toast } from "../util.js";
+import { copyBox } from "../ui.js";
 
 const TOKEN_MODES = { read: "Read only: look, explain, diagnose", change: "Read and change (needs a licence or the free trial)" };
-
-function copyBox(value, label, rows = 3) {
-  const box = rows === 1 ? h("input", { type: "text", readonly: true, "aria-label": label, class: "mcp-snippet", value }) : h("textarea", { rows: String(rows), readonly: true, "aria-label": label, class: "mcp-snippet" }, value);
-  const btn = h("button", { class: "btn", type: "button" }, "Copy");
-  btn.addEventListener("click", async () => { try { await navigator.clipboard.writeText(box.value); toast("Copied", "success"); } catch { box.select(); } });
-  return h("div", { class: "mcp-copy" }, box, btn);
-}
 
 // What the person pastes into the agent's configuration. `token` is the real secret right after it is made, a placeholder otherwise.
 function connectSnippets(url, token) {
   const t = token || "<your assistant token>";
   const json = JSON.stringify({ mcpServers: { netlens: { type: "http", url, headers: { Authorization: `Bearer ${t}` } } } }, null, 2);
   return h("div", { class: "mcp-connect" },
-    h("h4", {}, "Claude Code"), copyBox(`claude mcp add --transport http netlens ${url} --header "Authorization: Bearer ${t}"`, "Claude Code command", 2),
-    h("h4", {}, "Agents that take a JSON configuration (Claude Desktop, Cursor, OpenClaw and others)"), copyBox(json, "JSON configuration", 9),
-    h("h4", {}, "Agents that only start local programs"), copyBox(`npx mcp-remote ${url} --header "Authorization: Bearer ${t}"`, "mcp-remote command", 2),
+    h("h4", {}, "Claude Code"), copyBox(`claude mcp add --transport http netlens ${url} --header "Authorization: Bearer ${t}"`, { label: "Claude Code command", rows: 2, showLabel: false }),
+    h("h4", {}, "Agents that take a JSON configuration (Claude Desktop, Cursor, OpenClaw and others)"), copyBox(json, { label: "JSON configuration", rows: 9, showLabel: false }),
+    h("h4", {}, "Agents that only start local programs"), copyBox(`npx mcp-remote ${url} --header "Authorization: Bearer ${t}"`, { label: "mcp-remote command", rows: 2, showLabel: false }),
     h("p", { class: "hint" }, "The exact place for the configuration differs per agent; the address, the Bearer header and the token are always the same."));
 }
 
@@ -35,7 +29,7 @@ function fill(card, info) {
   const off = new Set(info.disabled_groups);
 
   card.appendChild(h("label", { class: "check" }, enabled, h("strong", {}, "Switch the MCP server on"), h("span", { class: "hint" }, " (off by default; while off, /mcp answers that it is switched off)")));
-  card.appendChild(h("div", { class: "field" }, h("label", {}, "Address"), copyBox(info.url, "MCP address", 1)));
+  card.appendChild(h("div", { class: "field" }, h("label", {}, "Address"), copyBox(info.url, { label: "MCP address", rows: 1, showLabel: false })));
   card.appendChild(h("label", { class: "check" }, allow, h("span", {}, "Allow changes through MCP "), h("span", { class: "hint" }, "(off: every agent can only look, whatever its token may do)")));
   card.appendChild(h("div", { class: "field" }, h("label", {}, "Calls per minute and token (0 = no limit)"), rate));
 

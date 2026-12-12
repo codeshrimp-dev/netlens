@@ -14,6 +14,8 @@ import re
 from datetime import datetime
 from typing import Any
 
+from app.units import nice_bytes  # noqa: F401 - read from here by the Ask tools
+
 MAX_DIRS = 45
 MAX_FILES = 25
 UNITS = {"B": 1, "KB": 1000, "MB": 1000 ** 2, "GB": 1000 ** 3, "TB": 1000 ** 4, "KIB": 1024, "MIB": 1024 ** 2, "GIB": 1024 ** 3, "TIB": 1024 ** 4}
@@ -223,10 +225,3 @@ def describe_unaccounted(u: dict[str, Any]) -> str:
     else:
         text += ": files that were deleted but are still held open by a program, or data hidden under a mount, are the usual causes"
     return text
-
-
-def nice_bytes(n: float) -> str:
-    for unit, size in (("TB", 1024 ** 4), ("GB", 1024 ** 3), ("MB", 1024 ** 2), ("kB", 1024)):
-        if abs(n) >= size:
-            return f"{n / size:.1f} {unit}"
-    return f"{int(n)} B"

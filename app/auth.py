@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import ipaddress
+import logging
 import re
 import secrets as _secrets
 import time
@@ -12,6 +13,8 @@ from starlette.requests import HTTPConnection
 
 from app import users
 from app.db import opened
+
+log = logging.getLogger(__name__)
 
 COOKIE_NAME = "netlens_session"
 
@@ -46,7 +49,7 @@ def is_authorized(token: str, cookie: str | None, authorization: str | None, gen
             if _token_cookie_ok(token, cookie, generation, now):
                 return True
         except Exception:
-            pass
+            log.debug("ignored", exc_info=True)
 
     if authorization is not None:
         try:
@@ -55,7 +58,7 @@ def is_authorized(token: str, cookie: str | None, authorization: str | None, gen
                 if hmac.compare_digest(rest.encode(), token.encode()):
                     return True
         except Exception:
-            pass
+            log.debug("ignored", exc_info=True)
 
     return False
 
@@ -204,7 +207,7 @@ BUILTIN = Principal(username="access token", role="admin", builtin=True)
 # What a viewer may read. Everything else, and every request that changes something, needs an administrator.
 VIEWER_READABLE = re.compile(
     r"^/(metrics"
-    r"|api/(session|update|changelog|map|map-settings|hierarchy|relations|events|uptime|uptime/core|uptime/latest|uptime/replay|scans|scans/current|service-checks|service-checks/\d+/results|monitors|agent-status|monitoring/limits|forecast|reliability|traffic|snoozes|changes|reports/availability|reports/availability\.csv|reports/weekly|probes|probes/\d+|probes/\d+/availability(\.csv)?|timeseries/correlate|timeseries/(device|service|probe)/\d+|timeseries/(device|service|probe)/\d+/[A-Za-z0-9_.-]+"
+    r"|api/(session|update|changelog|map|map/settings|map-settings|hierarchy|relations|events|uptime|uptime/core|uptime/latest|uptime/replay|scans|scans/current|service-checks|service-checks/\d+/results|monitors|agent-status|monitoring/limits|forecast|reliability|traffic|snoozes|changes|reports/availability|reports/availability\.csv|reports/weekly|probes|probes/\d+|probes/\d+/availability(\.csv)?|timeseries/correlate|timeseries/(device|service|probe)/\d+|timeseries/(device|service|probe)/\d+/[A-Za-z0-9_.-]+"
     r"|me/totp|me/webauthn|me/sessions|me/stepup|stats|stats/summary|dashboard|dashboard/layout|dashboard/default|dashboard/shared|speedtest|speedtest/(status|ping|down)|groups|devices|devices/\d+|devices/\d+/(wifi|uptime|calendar)))$"
 )
 ME_WRITABLE = re.compile(r"^/api/me/(preferences|table-views/[a-z]+)$")      # what everybody may read and change about themselves

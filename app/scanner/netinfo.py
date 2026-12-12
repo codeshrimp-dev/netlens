@@ -2,8 +2,11 @@
 
 import asyncio
 import ipaddress
+import logging
 
 from app.config import is_scannable_range
+
+log = logging.getLogger(__name__)
 
 
 def parse_ip_addr(text: str) -> list[str]:
@@ -117,7 +120,7 @@ async def run_ip(args: list[str], ip_path: str = "ip", timeout: float = 5.0) -> 
         try:
             proc.kill()
         except Exception:
-            pass
+            log.debug("ignored", exc_info=True)
         return ""
 
     if proc.returncode != 0:

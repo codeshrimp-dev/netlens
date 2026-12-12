@@ -1,4 +1,5 @@
 import hmac
+import logging
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -8,6 +9,8 @@ from app import secpolicy, totp, users
 from app.api import webauthn as webauthn_api
 from app.auth import COOKIE_NAME, LoginLimiter, client_ip, identify, session_value
 from app.db import add_event, connect, opened
+
+log = logging.getLogger(__name__)
 
 
 class LoginBody(BaseModel):
@@ -56,7 +59,7 @@ def _alarm(request: Request, text: str) -> None:
         with opened(request.app.state.db_path) as conn:
             add_event(conn, "login_failed", text)
     except Exception:  # noqa: BLE001
-        pass
+        log.warning("a failed sign-in could not be recorded as an event", exc_info=True)
 
 
 def _clean(name: str) -> str:
@@ -261,7 +264,7 @@ def _alarm_kind(request: Request, kind: str, text: str) -> None:
         with opened(request.app.state.db_path) as conn:
             add_event(conn, kind, text)
     except Exception:  # noqa: BLE001
-        pass
+        log.warning("a sign-in alarm could not be recorded as an event", exc_info=True)
 
 
 @router.post("/logout")
@@ -316,7 +319,7 @@ def _audit(request: Request, user: str, role: str, action: str, status: int) -> 
         with opened(request.app.state.db_path) as db:
             audit.record(db, user, role, client_ip(request), request.method, request.url.path, status, action)
     except Exception:  # noqa: BLE001 - the log must never stop a sign-in
-        pass
+        log.warning("a sign-in could not be written to the audit log", exc_info=True)
 
 
 def _oidc_public(request: Request) -> dict:

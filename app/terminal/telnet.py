@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from app.terminal.base import ConnectFailed, TerminalBackend
+
+log = logging.getLogger(__name__)
 
 # Telnet constants
 IAC = 255
@@ -219,4 +222,4 @@ class TelnetBackend(TerminalBackend):
                 self._writer.close()
                 await self._writer.wait_closed()
             except Exception:
-                pass
+                log.debug("ignored", exc_info=True)

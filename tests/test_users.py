@@ -61,7 +61,7 @@ def test_admin_user_can_do_everything_viewer_is_read_only(env):
     assert alice.get("/api/session").json()["user"] == {"username": "alice", "role": "admin", "builtin": False}
     assert alice.get("/api/users").status_code == 200
     # viewer: may read devices, the map, stats...
-    for path in ("/api/devices", "/api/devices/1", "/api/map", "/api/stats/summary", "/api/stats?range=7d", "/api/events", "/api/hierarchy", "/api/scans/current", "/api/service-checks", "/api/update", "/api/map-settings", "/api/dashboard"):
+    for path in ("/api/devices", "/api/devices/1", "/api/map", "/api/stats/summary", "/api/stats?range=7d", "/api/events", "/api/hierarchy", "/api/scans/current", "/api/service-checks", "/api/update", "/api/map/settings", "/api/dashboard"):
         assert vera.get(path).status_code == 200, path
     # ...but not secrets, settings, exports, backups or admin pages
     for path in ("/api/users", "/api/backup", "/api/backups", "/api/plugins", "/api/export/devices.json", "/api/notify-channels", "/api/config", "/api/ignored", "/api/plugin-index"):
@@ -71,7 +71,7 @@ def test_admin_user_can_do_everything_viewer_is_read_only(env):
     assert vera.patch("/api/devices/1", json={"custom_name": "x"}).status_code == 403
     assert vera.delete("/api/devices/1").status_code == 403
     assert vera.post("/api/devices/1/wake").status_code == 403
-    assert vera.put("/api/map-settings", json={"domain_suffix": "x.com"}).status_code == 403
+    assert vera.put("/api/map/settings", json={"domain_suffix": "x.com"}).status_code == 403
     assert vera.post("/api/devices/baseline", json={}).status_code == 403
     assert vera.get("/api/devices/1").json()["id"] == 1
 

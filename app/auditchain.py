@@ -17,12 +17,15 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import sqlite3
 import threading
 from typing import Any
 
 from app import vault
 from app.db import get_setting, insert_id, set_setting, utcnow
+
+log = logging.getLogger(__name__)
 
 BASE_KEY = "audit.chain_base"            # {"id": n, "chain": hex}: the last line that was pruned
 LAST_KEY = "audit.verify_last"           # the latest verification result (so the interface and the problem list need not recompute)
@@ -50,7 +53,7 @@ def append(conn: sqlite3.Connection, ts: str, user: str, role: str, ip: str, met
             chain = _mac(conn, prev, [row_id, ts, user, role, ip, method, path, status, action])
             conn.execute("UPDATE audit_log SET chain = ? WHERE id = ?", (chain, row_id))
         except Exception:          # noqa: BLE001 - the audit line itself matters more than its link
-            pass
+            log.warning("the audit line could not be linked into the chain", exc_info=True)
         conn.commit()
 
 
@@ -177,6 +180,6 @@ async def loop(db_path: str) -> None:
         try:
             await asyncio.to_thread(work, n)
         except Exception:      # noqa: BLE001 - a failed round must not stop the next one
-            pass
+            log.warning("a round of the audit chain check failed", exc_info=True)
         n += 1
         await asyncio.sleep(3600)

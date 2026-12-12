@@ -1,14 +1,7 @@
 import { get, put, post } from "../api.js";
-import { field, longHint } from "../ui.js";
+import { field, longHint, copyBox } from "../ui.js";
 import { h, clear, toast } from "../util.js";
 import { buildDeviceProbeCard } from "./device_probe.js";
-
-function copyBox(title, text) {
-  const area = h("textarea", { readonly: true, rows: Math.min(14, text.split("\n").length + 1), class: "mono w-full" }, text);
-  const copy = h("button", { class: "btn", type: "button" }, "Copy");
-  copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(text); toast("Copied", "success"); } catch { area.select(); } });
-  return h("div", { class: "field" }, h("label", {}, title), area, copy);
-}
 
 // Settings → Host probes: where a probe's login comes from (Netlens CA, Vault / OpenBao), and how to lock a host down so the probe is all it can run.
 export async function buildHostProbeCard() {
@@ -26,7 +19,7 @@ export async function buildHostProbeCard() {
     const ca = h("div", { class: "field" });
     card.appendChild(h("h3", {}, "Netlens certificate authority"));
     if (s.ca_public_key) {
-      ca.append(h("p", { class: "hint" }, "Netlens signs a new certificate for every look, valid for a few minutes. A host only has to trust this public key."), copyBox("CA public key", s.ca_public_key + "\n"));
+      ca.append(h("p", { class: "hint" }, "Netlens signs a new certificate for every look, valid for a few minutes. A host only has to trust this public key."), copyBox(s.ca_public_key + "\n", { label: "CA public key" }));
     } else {
       ca.appendChild(h("p", { class: "hint" }, "Not created yet. Create it to use certificates instead of a stored password or key."));
     }
@@ -90,7 +83,7 @@ export async function buildHostProbeCard() {
       try {
         const r = await get(`/api/hostprobe/setup?platform=${platform.value}&user=${encodeURIComponent(user.value)}${pub.value ? `&public_key=${encodeURIComponent(pub.value)}` : ""}`);
         const names = { install: "Run on the host (installs the read-only script and the account)", authorized_keys: "authorized_keys of the account (binds the key to the probe)", sshd_config: "Add to sshd_config (trust the Netlens CA, run only the probe)", ca_public_key: "Contents of the CA public key file", sudoers: "/etc/sudoers.d/netlens-probe", script: "The probe script itself (read it before you install it)", entry: "The only command the account may run (sshd starts this whatever is asked)", uninstall: "Uninstaller: run it on the host to take the probe off again, without Netlens" };
-        for (const [k, t] of Object.entries(names)) if (r.files[k]) out.appendChild(copyBox(t, r.files[k]));
+        for (const [k, t] of Object.entries(names)) if (r.files[k]) out.appendChild(copyBox(r.files[k], { label: t }));
         if (!r.has_ca && !pub.value) out.prepend(h("p", { class: "hint" }, "Create the CA above, or paste a public key, to get the lines that let Netlens in."));
       } catch (err) { toast(err.message || "Could not load", "error"); }
     });

@@ -490,7 +490,7 @@ async def first_look(db_path: str, device_id: int, actor=None) -> dict[str, Any]
         if row is not None:
             await hm.run_monitor(db_path, row["id"])
     except Exception:  # noqa: BLE001 - the look above is what matters
-        pass
+        log.warning("the monitor run after a host look failed", exc_info=True)
     return result
 
 

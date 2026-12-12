@@ -84,7 +84,7 @@ let displayLoaded = false;
 async function loadDisplaySettings() {
   if (displayLoaded) return;
   try {
-    setDomainSuffix((await get("/api/map-settings")).domain_suffix);
+    setDomainSuffix((await get("/api/map/settings")).domain_suffix);
     displayLoaded = true;
   } catch (e) {
     // names are then shown in full

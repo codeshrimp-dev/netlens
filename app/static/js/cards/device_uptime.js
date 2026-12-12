@@ -1,13 +1,7 @@
 import { get } from "../api.js";
 import { h, clear, fmtTime } from "../util.js";
 import { heartbeatBar, responseLine, rangeTabs, savedRange, RANGES, uptimeText, uptimeClass, humanDuration } from "../heartbeat.js";
-
-function kvRow(label, value) {
-  const row = h("div", { class: "kv" });
-  row.appendChild(h("span", { class: "kv-label" }, label));
-  row.appendChild(value);
-  return row;
-}
+import { kvRow } from "../ui.js";
 
 export async function buildDeviceUptimeCard(deviceId) {
   const card = h("div", { class: "card" });

@@ -19,6 +19,7 @@ MAX_DNS_RECORDS = 50000
 FIELD_TYPES = ("text", "password", "bool", "number", "select", "servers")
 MAX_SERVERS = 20
 ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
+RESERVED_IDS = frozenset({"settings"})          # /api/plugins/settings is not a plugin
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 MAC_RE = re.compile(r"^[0-9a-fA-F]{2}([:-][0-9a-fA-F]{2}){5}$")
 VERSION_RE = re.compile(r"^\d+(\.\d+){0,3}([-+][0-9A-Za-z.-]+)?$")
@@ -270,6 +271,8 @@ def validate_manifest(data: Any) -> dict:
     plugin_id = _text(data.get("id"), "id", required=True, max_len=31)
     if not ID_RE.match(plugin_id):
         _fail("id", "must be 2-31 characters: lowercase letters, digits, '-' or '_', starting with a letter")
+    if plugin_id in RESERVED_IDS:
+        _fail("id", f"'{plugin_id}' is reserved")
     api = data.get("api_version")
     if api != API_VERSION:
         _fail("api_version", f"must be {API_VERSION} (this Netlens supports plugin API version {API_VERSION}), got {api!r}")

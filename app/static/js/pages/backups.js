@@ -1,14 +1,9 @@
 import { get } from "../api.js";
+import { fmtBytes } from "../charts.js";
 import { h, clear, timeAgo } from "../util.js";
 import { pageHead, tile as uiTile, tileRow, emptyState } from "../ui.js";
 
-const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
-export function bytes(n) {
-  if (n === null || n === undefined) return "";
-  let v = n, i = 0;
-  while (v >= 1024 && i < UNITS.length - 1) { v /= 1024; i += 1; }
-  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${UNITS[i]}`;
-}
+export const bytes = (n) => (n === null || n === undefined ? "" : fmtBytes(n));
 
 const TYPE = { vm: "VM", ct: "Container", host: "Host", other: "Other" };
 const JOBS = [["gc", "Garbage collection"], ["prune", "Prune"], ["verify", "Verify"], ["sync", "Sync"]];

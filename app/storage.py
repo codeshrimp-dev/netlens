@@ -8,12 +8,15 @@ critical alert, a problem is over), never on every sync; the first sync after sw
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
 from app.db import add_event
 from app.stamps import STAMP
+
+log = logging.getLogger(__name__)
 
 FULL_WARN, FULL_CRITICAL = 85.0, 95.0          # percent of a pool that is used
 RANK = {"ok": 0, "unknown": 0, "warning": 1, "critical": 2}
@@ -134,7 +137,7 @@ def apply_storage(conn: sqlite3.Connection, plugin_id: str, data: dict, config: 
 
         storagemap.record_usage(conn, plugin_id, data, now.timestamp())
     except Exception:                                  # noqa: BLE001 - the history of the storage map must never stop a sync
-        pass
+        log.warning("the storage map history could not be updated", exc_info=True)
     return {"systems": len(data["systems"]), "controllers": len(data["controllers"]), "pools": len(data["pools"]), "volumes": len(data["volumes"]), "disks": len(data["disks"]),
             "failed_disks": failed, "alerts": len(data["alerts"]), "events": events}
 

@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import logging
 import uuid
+
+log = logging.getLogger(__name__)
 
 INTERNAL = ""            # the opcode of messages that belong to the tunnel and not to the remote session (ping, the session id)
 MAX_INSTRUCTION = 1_000_000
@@ -118,7 +121,7 @@ class Connection:
         try:
             self.writer.close()
         except Exception:  # noqa: BLE001
-            pass
+            log.debug("ignored", exc_info=True)
 
 
 async def handshake(conn: Connection, protocol: str, params: dict[str, str], width: int, height: int, dpi: int = 96, timezone: str = "UTC") -> str:

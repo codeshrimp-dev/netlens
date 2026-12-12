@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
 import re
 from typing import TYPE_CHECKING
 
 from app.scanner.options import ScanOptions, option_args
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     pass
@@ -185,7 +188,7 @@ async def run_nmap(
                     try:
                         progress(update)
                     except Exception:  # a broken progress callback must never break the scan
-                        pass
+                        log.debug("ignored", exc_info=True)
         return b"".join(chunks)
 
     async def run() -> tuple[bytes, bytes]:
@@ -203,7 +206,7 @@ async def run_nmap(
         try:
             await asyncio.shield(process.wait())
         except Exception:
-            pass
+            log.debug("ignored", exc_info=True)
         raise
 
     if process.returncode != 0:

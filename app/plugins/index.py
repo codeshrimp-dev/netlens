@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 from app.db import get_setting, set_setting, utcnow
 from app.plugins.categories import category_of
-from app.plugins.contract import API_VERSION, ID_RE, VERSION_RE
+from app.plugins.contract import API_VERSION, ID_RE, RESERVED_IDS, VERSION_RE
 from app.plugins.registry import MAX_ZIP_BYTES
 
 OFFICIAL_URL = "https://raw.githubusercontent.com/codeshrimp-dev/netlens/main/plugin-index/index.json"
@@ -117,7 +117,7 @@ def parse_index(data: Any, official: bool = False) -> tuple[list[dict], int]:
         raise PluginIndexError("this is not a Netlens plugin index (wrong format or an index version this Netlens does not know)")
     entries, skipped, seen = [], 0, set()
     for raw in data["plugins"][:MAX_PLUGINS]:
-        if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not ID_RE.match(raw["id"]) or raw["id"] in seen:
+        if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not ID_RE.match(raw["id"]) or raw["id"] in RESERVED_IDS or raw["id"] in seen:
             skipped += 1
             continue
         kind = raw.get("kind")

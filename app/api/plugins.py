@@ -112,14 +112,16 @@ def _settings_answer(conn) -> dict:
     return {"failure_grace": failure_grace(conn), "ca_certs": pem, "ca_count": len(PEM_BLOCK.findall(pem))}
 
 
-@router.get("/plugin-settings")
+@router.get("/plugins/settings")
+@router.get("/plugin-settings", include_in_schema=False)        # the old address, kept for scripts
 def get_plugin_settings(request: Request) -> dict:
     """How many failed syncs in a row make a plugin a problem (dashboard, problem count), and the extra certificate authorities plugins trust."""
     with opened(request.app.state.db_path) as conn:
         return _settings_answer(conn)
 
 
-@router.put("/plugin-settings")
+@router.put("/plugins/settings")
+@router.put("/plugin-settings", include_in_schema=False)
 def put_plugin_settings(request: Request, body: PluginSettings) -> dict:
     with opened(request.app.state.db_path) as conn:
         if body.failure_grace is None and body.ca_certs is None:

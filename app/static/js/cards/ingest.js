@@ -1,20 +1,12 @@
 import { get, put, post, api } from "../api.js";
 import { keepDrafts } from "../editguard.js";
 import { h, clear, toast, timeAgo } from "../util.js";
+import { copyBox } from "../ui.js";
 
 // Settings → Host agents: hosts that cannot be reached from Netlens push their readings through a standard collector (OpenTelemetry Collector or Telegraf).
 // Enterprise. Nothing here sends anything TO a host: the collector connects to Netlens with a client certificate.
 
 const STATE = { active: ["ok", "enrolled"], pending: ["warn", "waiting for enrolment"], revoked: ["bad", "revoked"] };
-
-function copyBox(text, label) {
-  const pre = h("pre", { class: "code-block code-wrap" }, text);
-  const btn = h("button", { class: "btn", type: "button" }, "Copy");
-  btn.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(text); toast("Copied", "success"); } catch { toast("Select the text and copy it", "error"); }
-  });
-  return h("div", {}, label ? h("div", { class: "hint" }, label) : null, pre, btn);
-}
 
 function enrolCommands(r) {
   const server = r.server || "NETLENS-ADDRESS";
@@ -34,7 +26,7 @@ function enrolCommands(r) {
     "openssl req -new -key agent.key -subj \"/CN=$env:COMPUTERNAME\" -out agent.csr",
     `curl.exe --fail --cacert ca.pem -H "Authorization: Bearer ${r.token}" --data-binary "@agent.csr" ${url} -o agent.crt`,
   ].join("\n");
-  return [copyBox(linux, "Linux, BSD and other Unix"), copyBox(windows, "Windows Server")];
+  return [copyBox(linux, { label: "Linux, BSD and other Unix" }), copyBox(windows, { label: "Windows Server" })];
 }
 
 export async function buildIngestCard() {
@@ -159,7 +151,7 @@ export async function buildIngestCard() {
         h("h3", {}, shown.agent.identity ? "Agent added" : `Enrolment token for ${shown.agent.name}`));
       if (shown.token) {
         box.append(h("p", { class: "warn-text" }, `Shown once. It works one time and ends in ${shown.token_hours} hours. Open an enrolment window first. Run the commands on the host:`),
-          copyBox(shown.token, "Token"), ...enrolCommands(shown),
+          copyBox(shown.token, { label: "Token" }), ...enrolCommands(shown),
           h("p", { class: "hint" }, "Then configure the collector with ca.pem, agent.crt and agent.key (see the documentation for OpenTelemetry Collector and Telegraf)."));
       } else {
         box.append(h("p", { class: "hint" }, "This agent uses a certificate from your own CA; no token is needed. The collector connects with that certificate."));

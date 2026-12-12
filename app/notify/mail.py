@@ -1,3 +1,4 @@
+import logging
 import smtplib
 import socket
 import ssl
@@ -5,6 +6,8 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 from app.notify.config import NotifyConfig
+
+log = logging.getLogger(__name__)
 
 
 class MailError(Exception):
@@ -70,4 +73,4 @@ def send_mail(cfg: NotifyConfig, subject: str, body: str, *, smtp_factory=None, 
             try:
                 conn.quit()
             except Exception:
-                pass
+                log.debug("ignored", exc_info=True)

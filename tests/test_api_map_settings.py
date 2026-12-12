@@ -15,21 +15,21 @@ def client(tmp_path):
 
 
 def test_default_is_tiers_and_choice_is_saved(client):
-    assert client.get("/api/map-settings").json() == {"default_layout": "tiers", "layouts": ["tiers", "orbit", "free", "horizontal", "vertical", "compact", "hierarchy"], "domain_suffix": "", "show_guests": False}
-    r = client.put("/api/map-settings", json={"default_layout": "horizontal"})
+    assert client.get("/api/map/settings").json() == {"default_layout": "tiers", "layouts": ["tiers", "orbit", "free", "horizontal", "vertical", "compact", "hierarchy"], "domain_suffix": "", "show_guests": False}
+    r = client.put("/api/map/settings", json={"default_layout": "horizontal"})
     assert r.status_code == 200 and r.json()["default_layout"] == "horizontal"
-    assert client.get("/api/map-settings").json()["default_layout"] == "horizontal"
+    assert client.get("/api/map/settings").json()["default_layout"] == "horizontal"
 
 
 @pytest.mark.parametrize("body", [{}, {"default_layout": "circle"}, {"default_layout": "tree"}, {"default_layout": None}])
 def test_invalid_layout_rejected(client, body):   # the Tree layout is gone
-    assert client.put("/api/map-settings", json=body).status_code == 422
-    assert client.get("/api/map-settings").json()["default_layout"] == "tiers"
+    assert client.put("/api/map/settings", json=body).status_code == 422
+    assert client.get("/api/map/settings").json()["default_layout"] == "tiers"
 
 
 def test_requires_auth(client):
-    assert client.get("/api/map-settings", headers={"Authorization": "Bearer no"}).status_code == 401
-    assert client.put("/api/map-settings", json={"default_layout": "free"}, headers={"Authorization": "Bearer no"}).status_code == 401
+    assert client.get("/api/map/settings", headers={"Authorization": "Bearer no"}).status_code == 401
+    assert client.put("/api/map/settings", json={"default_layout": "free"}, headers={"Authorization": "Bearer no"}).status_code == 401
 
 
 def test_corrupt_stored_value_falls_back(client, tmp_path):
@@ -38,21 +38,21 @@ def test_corrupt_stored_value_falls_back(client, tmp_path):
     conn = connect(tmp_path / "t.db")
     set_setting(conn, "map_default_layout", "garbage")
     conn.close()
-    assert client.get("/api/map-settings").json()["default_layout"] == "tiers"
+    assert client.get("/api/map/settings").json()["default_layout"] == "tiers"
 
 
 def test_domain_suffix_is_cleaned_saved_and_independent_of_layout(client):
-    r = client.put("/api/map-settings", json={"domain_suffix": "  .Home.CodeShrimp.com. "})
+    r = client.put("/api/map/settings", json={"domain_suffix": "  .Home.CodeShrimp.com. "})
     assert r.status_code == 200 and r.json()["domain_suffix"] == "home.codeshrimp.com"
     assert r.json()["default_layout"] == "tiers"
-    client.put("/api/map-settings", json={"default_layout": "free"})
-    assert client.get("/api/map-settings").json()["domain_suffix"] == "home.codeshrimp.com"
-    assert client.put("/api/map-settings", json={"domain_suffix": ""}).json()["domain_suffix"] == ""
+    client.put("/api/map/settings", json={"default_layout": "free"})
+    assert client.get("/api/map/settings").json()["domain_suffix"] == "home.codeshrimp.com"
+    assert client.put("/api/map/settings", json={"domain_suffix": ""}).json()["domain_suffix"] == ""
 
 
 @pytest.mark.parametrize("value", ["bad suffix", "a..b", "-x.com", "x_y.com", "a" * 300])
 def test_bad_domain_suffix_rejected(client, value):
-    assert client.put("/api/map-settings", json={"domain_suffix": value}).status_code == 422
+    assert client.put("/api/map/settings", json={"domain_suffix": value}).status_code == 422
 
 
 def test_containers_on_the_map_are_an_option(tmp_path):
@@ -73,7 +73,7 @@ def test_containers_on_the_map_are_an_option(tmp_path):
                          (gid, name, kind, status, json.dumps({"health": "unhealthy", "image": "x:1"}) if name == "sick" else "{}", device, host))
         conn.commit()
         conn.close()
-        assert c.get("/api/map-settings").json()["show_guests"] is False
+        assert c.get("/api/map/settings").json()["show_guests"] is False
         plain = c.get("/api/map").json()
         assert not any(n.get("virtual") for n in plain["nodes"])                       # off: the map is what it was
         shown = c.get("/api/map?guests=true").json()
@@ -82,5 +82,10 @@ def test_containers_on_the_map_are_an_option(tmp_path):
         assert virtual["sick"]["health"] == "unhealthy" and virtual["web"]["parent_id"] == host and virtual["web"]["online"] is True
         edge = next(e for e in shown["edges"] if e["to"] == virtual["web"]["id"])
         assert edge["from"] == host and edge["kind"] == "parent"
-        assert c.put("/api/map-settings", json={"show_guests": True}).json()["show_guests"] is True
-        assert c.put("/api/map-settings", json={"show_guests": False}).json()["show_guests"] is False
+        assert c.put("/api/map/settings", json={"show_guests": True}).json()["show_guests"] is True
+        assert c.put("/api/map/settings", json={"show_guests": False}).json()["show_guests"] is False
+
+
+def test_the_old_address_still_works(client):
+    assert client.put("/api/map-settings", json={"default_layout": "free"}).status_code == 200
+    assert client.get("/api/map-settings").json() == client.get("/api/map/settings").json()

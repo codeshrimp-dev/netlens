@@ -35,13 +35,14 @@ export function fmtDuration(seconds) {
   return `${Math.round(s / 86400)} d`;
 }
 
+const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
+// The one size format of Netlens (the server's app/units.py says the same): steps of 1024, one decimal below 100.
 export function fmtBytes(n) {
-  if (n === null || n === undefined) return "–";
-  if (n < 1024) return `${n} B`;
-  if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`;
-  if (n < 1099511627776) return `${(n / 1073741824).toFixed(1)} GB`;
-  return `${(n / 1099511627776).toFixed(2)} TB`;
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return "–";
+  let v = Math.abs(Number(n)), i = 0;
+  while (v >= 1024 && i < BYTE_UNITS.length - 1) { v /= 1024; i += 1; }
+  const sign = Number(n) < 0 ? "-" : "";
+  return `${sign}${i === 0 ? Math.round(v) : v >= 100 ? Math.round(v) : v.toFixed(1)} ${BYTE_UNITS[i]}`;
 }
 
 // Horizontal bars: items = [{label, count, href?}]

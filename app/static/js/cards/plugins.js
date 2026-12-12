@@ -110,12 +110,12 @@ function fillPluginsCard(card, data, notice = null) {
   // a timeout now and then is normal behind a reverse proxy: a plugin is a problem only after this many failed syncs in a row
   const graceBox = h("div", { class: "inline-setting" });
   card.appendChild(graceBox);
-  get("/api/plugin-settings").then((s) => {
+  get("/api/plugins/settings").then((s) => {
     const input = h("input", { type: "number", min: "1", max: "48", value: String(s.failure_grace), class: "admin-only inline-number", "aria-label": "Failed syncs in a row" });
     const save = h("button", { type: "button", class: "btn admin-only" }, "Save");
     save.addEventListener("click", async () => {
       try {
-        const res = await put("/api/plugin-settings", { failure_grace: Number(input.value) });
+        const res = await put("/api/plugins/settings", { failure_grace: Number(input.value) });
         input.value = String(res.failure_grace);
         toast("Saved", "success");
       } catch (err) {
@@ -131,7 +131,7 @@ function fillPluginsCard(card, data, notice = null) {
     const caCount = h("span", { class: "hint" }, s.ca_count ? ` ${s.ca_count} certificate${s.ca_count === 1 ? "" : "s"} saved.` : " None saved.");
     caSave.addEventListener("click", async () => {
       try {
-        const res = await put("/api/plugin-settings", { ca_certs: caArea.value });
+        const res = await put("/api/plugins/settings", { ca_certs: caArea.value });
         caArea.value = res.ca_certs || "";
         caCount.textContent = res.ca_count ? ` ${res.ca_count} certificate${res.ca_count === 1 ? "" : "s"} saved.` : " None saved.";
         toast("Saved", "success");

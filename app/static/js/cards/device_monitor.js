@@ -1,3 +1,4 @@
+import { fmtBytes } from "../charts.js";
 import { canMonitor } from "../devicekinds.js";
 import { get, put, post, del } from "../api.js";
 import { WINRM_HTTPS_SCRIPT } from "./winrm_https.js";
@@ -16,7 +17,7 @@ const fmtValue = (v) => {
   const n = v.value;
   if (v.unit === "%") return `${n.toFixed(n >= 100 ? 0 : 1)}%`;
   if (v.unit === "s") return n >= 86400 ? `${(n / 86400).toFixed(1)} days` : `${Math.round(n / 3600)} h`;
-  if (v.unit === "B") return n >= 1e12 ? `${(n / 1e12).toFixed(1)} TB free` : `${(n / 1e9).toFixed(1)} GB free`;
+  if (v.unit === "B") return `${fmtBytes(n)} free`;
   if (v.unit === "bps") return n >= 1e6 ? `${(n / 1e6).toFixed(1)} Mbit/s` : `${(n / 1e3).toFixed(0)} kbit/s`;
   if (v.unit === "state") return n >= 1 ? "yes" : "no";
   return `${Math.round(n * 10) / 10}${v.unit ? ` ${v.unit}` : ""}`;

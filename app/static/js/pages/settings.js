@@ -2,7 +2,7 @@ import { fold, unfold } from "../sidefold.js";
 import { slideAwayOnScroll } from "../tabbar.js";
 import { buildMaintenanceCard } from "../cards/maintenance.js";
 import { del, get, patch, post, put } from "../api.js";
-import { groupButtons, compactHelp, longHint } from "../ui.js";
+import { groupButtons, compactHelp, longHint, kvRow } from "../ui.js";
 import { h, clear, toast, isAdmin, can, fmtTime } from "../util.js";
 import { buildScanOptionsCard } from "../cards/scan_options.js";
 import { buildScheduleCard, buildTerminalCard } from "../cards/general.js";
@@ -55,13 +55,6 @@ import { buildIgnoredCard } from "../cards/ignored.js";
 import { buildPassiveCard } from "../cards/passive.js";
 import { buildChangelogCard } from "../changelog.js";
 import { revealFound, openSearch } from "../search.js";
-
-function kvRow(label, value) {
-  const row = h("div", { class: "kv" });
-  row.appendChild(h("span", { class: "kv-key" }, label));
-  row.appendChild(h("span", { class: "kv-value" }, value));
-  return row;
-}
 
 function downloadLink(href, label) {
   const a = h("a", { class: "export-link", href, download: "" }, label);

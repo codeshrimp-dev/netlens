@@ -212,3 +212,10 @@ details.hint-more[open] > summary { margin-bottom: .3em; }
 /* the card a link pointed at, for a moment */
 .card-flash { animation: card-flash 2.5s ease-out; }
 @keyframes card-flash { 0%, 40% { box-shadow: 0 0 0 3px var(--accent, #22d3ee); } 100% { box-shadow: 0 0 0 0 transparent; } }
+
+/* text to copy (ui.js copyBox) */
+.copy-box { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 8px 0; }
+.copy-box textarea, .copy-box input { width: 100%; }
+.copy-box:has(> input) { flex-direction: row; align-items: center; flex-wrap: wrap; }
+.copy-box:has(> input) > input { flex: 1 1 260px; width: auto; }
+.copy-box:has(> input) > .hint { flex-basis: 100%; }

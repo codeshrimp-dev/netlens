@@ -2,9 +2,14 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
-## 0.4.499 — 2026-12-12
+## 0.5.0 — 2026-12-12
 
 ### Changed
+- ★ **Sizes look the same everywhere**: disks, folders, backups, traffic and the database are shown in one format (steps of 1024, one decimal below 100), in the web interface and in Ask, reports and the MCP tools. The storage map used steps of 1000 before, so its numbers can be a little lower now.
+- **Copy boxes** (tokens, commands, addresses) look and behave the same on every page: a Copy button, a confirmation, and the text selected for you when the browser refuses the clipboard.
+- **Settings addresses**: the map settings are now at `/api/map/settings` and the plugin settings at `/api/plugins/settings`, like the other features. The old addresses keep working. A plugin can no longer be called `settings`.
+- **Errors that were ignored are now logged**: when the audit log, its chain, a sign-in alarm or a PAM check-in fails, a warning goes to the log instead of nothing; smaller ones are written at debug level.
+- **Under the hood**: one module for time stamps, one way to open the database, unused code removed and long statements wrapped, so the code is easier to read and review.
 - ★ **Security hardening**: a review of the sign-in, remote-site and terminal code led to these changes:
   - The web terminal and remote desktop follow "administration only from these networks" and step-up like every other administrator page.
   - The central Netlens reads only the pages a site view shows (devices, events, uptime, graphs, dashboard, statistics, services, backups, storage); session recordings, device configuration backups, stored logins, host probes, the storage map and settings stay on the site. What a site sends back is passed on as data only.

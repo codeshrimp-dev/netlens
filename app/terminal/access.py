@@ -13,9 +13,12 @@ treated as coming from outside, because those are the requests an HTTPS address 
 from __future__ import annotations
 
 import ipaddress
+import logging
 
 from fastapi import HTTPException
 from starlette.requests import HTTPConnection
+
+log = logging.getLogger(__name__)
 
 PROXY_HEADERS = (
     "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-forwarded-port", "x-real-ip", "forwarded", "via",
@@ -124,5 +127,5 @@ def ensure_allowed(conn: HTTPConnection) -> None:
         finally:
             db.close()
     except Exception:  # noqa: BLE001 - the refusal matters, not the log line
-        pass
+        log.debug("ignored", exc_info=True)
     raise HTTPException(status_code=403, detail=f"this action is not available here: {why}")

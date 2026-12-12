@@ -1,10 +1,10 @@
+import { fmtBytes } from "../charts.js";
 import { isHost } from "../devicekinds.js";
 import { get, put, post } from "../api.js";
 import { longHint } from "../ui.js";
 import { h, clear, toast, timeAgo } from "../util.js";
 
-const GB = 1024 ** 3;
-const size = (n) => (n >= GB ? `${(n / GB).toFixed(1)} GB` : n >= 1024 ** 2 ? `${Math.round(n / 1024 ** 2)} MB` : `${Math.round(n / 1024)} kB`);
+const size = fmtBytes;
 const mbit = (n) => `${(n / 1e6).toFixed(1)} Mbit/s`;
 const SOURCES = [["static", "The login of the health monitor"], ["netlens_ca", "A certificate from the Netlens CA (valid for minutes)"], ["vault_ssh", "A certificate from Vault / OpenBao"]];
 const INTERVALS = [[1, "every hour"], [3, "every 3 hours"], [6, "every 6 hours"], [12, "every 12 hours"], [24, "every day"]];

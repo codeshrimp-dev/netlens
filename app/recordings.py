@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -31,6 +32,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from app import vault
 from app.db import insert_id, utcnow
 from app.stamps import STAMP
+
+log = logging.getLogger(__name__)
 
 DIR_NAME = "recordings"
 MAX_PLAIN_BYTES = 20 * 1024 * 1024
@@ -112,7 +115,7 @@ class Recorder:
             try:
                 self.file.close()
             except Exception:      # noqa: BLE001
-                pass
+                log.debug("ignored", exc_info=True)
         digest = hashlib.sha256(self.path.read_bytes()).hexdigest() if self.path.exists() else ""
         self.conn.execute("UPDATE session_recordings SET ended = ?, bytes = ?, chunks = ?, truncated = ?, sha256 = ?, status = ? WHERE id = ?",
                           (utcnow(), self.plain, self.index, 1 if self.truncated else 0, digest, "incomplete" if self.failed else "done", self.id))

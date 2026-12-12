@@ -58,7 +58,7 @@ def _rules(evidence: list[dict], vendor: str | None) -> dict[str, Any] | None:
     if not evidence:
         return None
     top = evidence[0]
-    word = re.split(r"[\s,.(]", vendor or "", 1)[0]
+    word = re.split(r"[\s,.(]", vendor or "", maxsplit=1)[0]
     return {"type": top["type"], "name": f"{word} {top['type']}".strip() if word else None, "confidence": "high" if top["weight"] >= 70 else "medium" if top["weight"] >= 40 else "low",
             "reason": top["why"]}
 

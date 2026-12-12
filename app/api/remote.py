@@ -289,7 +289,7 @@ async def _error(websocket: WebSocket, message: str, status: str = "512") -> Non
         await websocket.send_text(guac.encode("error", message, status))
         await websocket.close(code=1000)
     except Exception:  # noqa: BLE001
-        pass
+        log.debug("ignored", exc_info=True)
 
 
 @router.websocket("/remote/ws")
@@ -373,7 +373,7 @@ async def remote_ws(websocket: WebSocket, ticket: str = "") -> None:
         try:
             await websocket.close(code=1000)
         except Exception:  # noqa: BLE001
-            pass
+            log.debug("ignored", exc_info=True)
 
 
 async def _relay(websocket: WebSocket, conn: guac.Connection, idle_timeout: float) -> None:
@@ -420,4 +420,4 @@ async def _relay(websocket: WebSocket, conn: guac.Connection, idle_timeout: floa
         try:
             task.result()
         except Exception:  # noqa: BLE001
-            pass
+            log.debug("ignored", exc_info=True)

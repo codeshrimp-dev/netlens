@@ -28,7 +28,11 @@ def test_aes_cfb_matches_a_reference_implementation(size):
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
     key, iv, data = os.urandom(16), os.urandom(16), os.urandom(size)
-    expected = Cipher(algorithms.AES(key), modes.CFB(iv)).encryptor()
+    try:
+        from cryptography.hazmat.decrepit.ciphers.modes import CFB
+    except ImportError:
+        CFB = modes.CFB
+    expected = Cipher(algorithms.AES(key), CFB(iv)).encryptor()
     reference = expected.update(data) + expected.finalize()
     assert plugin.aes_cfb(key, iv, data) == reference
     assert plugin.aes_cfb(key, iv, reference, decrypt=True) == data
