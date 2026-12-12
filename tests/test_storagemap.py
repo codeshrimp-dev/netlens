@@ -87,6 +87,7 @@ def test_plugin_pools_and_shares_with_the_rest_of_the_pool(conn):
 
 
 def test_pool_growth_comes_from_the_recorded_history(conn):
+    # history is read in half-day buckets, so the day count can be up to half a day longer depending on the time of day
     store = tsdb.for_conn(conn)
     nas_plugin(conn, used=400)
     store.record([("device", 1, storagemap.USED_METRIC, 400, "pool:tank", "B")], ts=NOW - 20 * DAY)
@@ -94,7 +95,7 @@ def test_pool_growth_comes_from_the_recorded_history(conn):
     store.rollup(NOW)
     nas_plugin(conn, used=600)
     tank = by_name(by_name(storagemap.build(conn, NOW)["root"])["nas"])["tank"]
-    assert tank["growth"] == 200 and tank["growth_days"] == pytest.approx(20, abs=0.2)     # what really changed, not stretched to a month
+    assert tank["growth"] == 200 and tank["growth_days"] == pytest.approx(20.25, abs=0.3)     # what really changed, not stretched to a month
     assert tank["days_to_full"] == pytest.approx(40, abs=2)         # 400 free at 10 a day
 
 
@@ -103,7 +104,7 @@ def test_monitor_disks_grow_and_fill_up(conn):
     out = storagemap.build(conn, NOW)
     disk = by_name(by_name(out["root"])["web"])["/data"]
     assert disk["source"] == "Health monitor" and disk["total"] == pytest.approx(1_000_000, rel=0.01)
-    assert disk["growth"] == pytest.approx(100_000, rel=0.05) and disk["growth_days"] == pytest.approx(10, abs=0.3)
+    assert disk["growth"] == pytest.approx(100_000, rel=0.05) and disk["growth_days"] == pytest.approx(10.25, abs=0.3)
     assert 30 < disk["days_to_full"] < 50
     assert out["summary"]["first_full"]["name"] == "/data" and out["summary"]["first_full"]["device"] == "web"
     assert any("/data on web is full in about" in w["text"] for w in out["worth_a_look"])
