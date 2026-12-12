@@ -7,9 +7,19 @@
   "homepage": "https://github.com/Gatlarf/netlens/tree/main/plugins/homeassistant",
   "license": "PolyForm-Noncommercial-1.0.0",
   "supports": [
-    "Home Assistant 2026.7 (tested)"
+    "Home Assistant 2026.7 (tested)",
+    "Home Assistant 2026.12 (tested)"
   ],
   "releases": [
+    {
+      "version": "1.0.2",
+      "download_url": "https://github.com/Gatlarf/netlens/releases/download/plugin-homeassistant-v1.0.2/homeassistant.zip",
+      "sha256": "4c5992363c37f1a14be2c3a57af5a01114ca2cc0f9c564b151e71cce31b37217",
+      "api_version": 1,
+      "min_netlens": "0.4.366",
+      "released": "2026-12-12",
+      "changelog": "Works with Home Assistant 2026.12: it reports no connection list for some devices, which made the device list fail with HTTP 400. When Home Assistant refuses a request, the message now shows its own reason instead of a guess. Needs Netlens 0.4.366 or newer."
+    },
     {
       "version": "1.0.1",
       "download_url": "https://github.com/Gatlarf/netlens/releases/download/plugin-homeassistant-v1.0.1/homeassistant.zip",
