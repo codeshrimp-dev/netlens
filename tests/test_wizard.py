@@ -14,9 +14,9 @@ JS = Path(__file__).resolve().parents[1] / "app" / "static" / "js"
 def test_existing_install_starts_as_new_and_progress_is_saved(tmp_path):
     app = create_app(load_settings({"NETLENS_TOKEN": "secret"}), db_path=tmp_path / "t.db")
     with TestClient(app, headers={"Authorization": "Bearer secret"}) as c:
-        assert c.get("/api/wizard").json() == {"status": "new", "step": 0, "steps": 9}
+        assert c.get("/api/wizard").json() == {"status": "new", "step": 0, "steps": 11}
         assert c.put("/api/wizard", json={"status": "pending", "step": 3}).json()["step"] == 3
-        assert c.put("/api/wizard", json={"status": "dismissed"}).json() == {"status": "dismissed", "step": 3, "steps": 9}
+        assert c.put("/api/wizard", json={"status": "dismissed"}).json() == {"status": "dismissed", "step": 3, "steps": 11}
         assert c.put("/api/wizard", json={"status": "done"}).json()["status"] == "done"
         assert c.put("/api/wizard", json={"status": "bogus"}).status_code == 422
         assert c.put("/api/wizard", json={"step": 99}).status_code == 422

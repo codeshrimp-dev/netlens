@@ -13,12 +13,22 @@ const say = (text) => h("p", {}, text);
 // What "Only important things" means for the alert step
 export const IMPORTANT = ["device_new", "device_offline", "service_down", "dhcp_rogue", "gateway_changed", "cert_expiring", "login_failed"];
 
+// the error of the latest scan when it failed, else null (a scan needs nmap and the network permissions of the container)
+async function scanProblem() {
+  try {
+    const last = (await get("/api/scans?limit=1"))[0];
+    return last && last.status === "failed" ? (last.error || "unknown error") : null;
+  } catch (err) { return null; }
+}
+
 // ---------- 2. network
 async function networkStep() {
   const nets = (await get("/api/networks")).networks;
+  const broken = await scanProblem();
   const boxes = nets.map((n) => [n, tick(n.scan)]);
   const input = h("input", { type: "text", value: "", placeholder: nets.length ? "Another network, for example 10.0.20.0/24" : "192.168.1.0/24", autocomplete: "off", "aria-label": "Another network to scan" });
   const el = card(
+    broken ? h("p", { class: "error" }, `The last scan did not work: ${broken}`) : null,
     say(nets.length
       ? "Netlens found the network below and will look for devices on it. If that is your home or office network, just continue."
       : "Netlens could not find your network by itself. Type it below, for example 192.168.1.0/24. If you are unsure, leave it empty and continue."),
@@ -57,6 +67,7 @@ async function namesStep() {
     el: card(
       say("Many devices tell the network their name when they join. Netlens can listen for that quietly, without sending anything, so your list shows “Living room TV” instead of a number."),
       passive ? check(box, "Listen for device names (recommended)") : h("p", { class: "hint" }, "Listening for device names is not available on this installation."),
+      passive && passive.error ? h("p", { class: "error" }, `Listening cannot run here: ${passive.error}. Add it to the container and restart Netlens.`) : null,
       h("p", { class: "hint" }, dnsText)),
     async commit() {
       if (passive && box.checked !== passive.enabled) await put("/api/passive", { enabled: box.checked }).catch(() => { throw new Error("Could not change listening. It needs the container permission NET_RAW."); });
@@ -223,19 +234,105 @@ async function checksStep() {
   };
 }
 
+// ---------- 7. backups
+async function backupStep() {
+  const data = await get("/api/backups");
+  const sched = data.schedule;
+  const box = tick(true);
+  const last = data.last;
+  return {
+    el: card(
+      sched.enabled
+        ? say(`Netlens already makes a backup every ${sched.every_hours === 24 ? "day" : `${sched.every_hours} hours`} and keeps the last ${sched.keep}.`)
+        : check(box, "Make a backup every day and keep the last 7 (recommended)",
+          "The backups are kept in the data folder of Netlens. Copy that folder to another disk or your NAS now and then."),
+      last && last.ok === false ? h("p", { class: "error" }, `The last backup failed: ${last.error || "unknown error"}`) : null),
+    async commit() {
+      if (!sched.enabled && box.checked) await put("/api/backups/schedule", { enabled: true, every_hours: 24, keep: 7 });
+    },
+  };
+}
+
+// ---------- 8. sign-in and access
+async function accessStep() {
+  const rows = [];
+  const add = (ok, yes, no, href, action) => rows.push(h("li", { class: ok ? "yes" : "no" }, h("span", { "aria-hidden": "true" }, ok ? "✓ " : "– "),
+    ok ? yes : no, ok || !href ? null : h("span", {}, " · ", link(href, action))));
+  try {
+    const me = await get("/api/me/totp");
+    add(me.enabled || me.webauthn, "Your account has a second sign-in step", "Your account signs in with a password only", "#/settings/session", "Add an authenticator app or security key");
+  } catch (err) { /* left out */ }
+  try {
+    const t = await get("/api/tls");
+    add(t.running || t.page_is_https, "Netlens is reached over HTTPS", "Netlens is reached over plain HTTP", "#/settings/tls", "Turn on HTTPS");
+  } catch (err) { /* left out */ }
+  try {
+    const users = (await get("/api/users")).users.filter((u) => !u.disabled);
+    add(users.length > 1, `${users.length} accounts`, "You are the only account", "#/settings/users", "Give colleagues their own account");
+  } catch (err) { /* left out */ }
+  return {
+    el: card(
+      say("Everyone gets their own account with only the rights they need, so the audit log shows who did what. A second sign-in step protects the administrator accounts."),
+      h("ul", { class: "wiz-summary" }, rows),
+      h("p", { class: "hint" }, "If Netlens can be reached from the internet, put it behind a VPN or an access list.")),
+  };
+}
+
+// ---------- 10. licence
+async function licenceStep() {
+  const lic = await get("/api/licence");
+  const key = h("textarea", { rows: "3", placeholder: "Paste the licence key", autocomplete: "off", "aria-label": "Licence key", spellcheck: "false" });
+  const result = h("p", { class: "hint", "aria-live": "polite" });
+  const now = lic.state === "free"
+    ? "This installation runs the free Community edition: for home and noncommercial use, with one remote site."
+    : `This installation runs ${lic.name}${lic.days_left != null ? `, ${lic.days_left} days left` : ""}.`;
+  const trial = lic.trial_available ? h("button", { class: "btn", type: "button", onclick: async (e) => {
+    e.target.disabled = true;
+    try {
+      await post("/api/licence/trial", {});
+      result.className = "hint";
+      result.textContent = "The 30-day trial is on: every feature is open now.";
+      e.target.remove();
+    } catch (err) {
+      result.className = "error";
+      result.textContent = err.message || "The trial could not start";
+      e.target.disabled = false;
+    }
+  } }, "Try every feature for 30 days") : null;
+  return {
+    el: card(
+      say(now),
+      say("A business uses Small business or Enterprise. Every feature can be tried for 30 days first."),
+      trial ? h("p", {}, trial) : null,
+      h("div", { class: "field" }, h("label", {}, "Licence key (optional)"), key),
+      result),
+    async commit() {
+      const value = key.value.trim();
+      if (!value) return;
+      try { await put("/api/licence", { key: value }); } catch (err) { throw new Error(err.message || "That licence key was not accepted."); }
+    },
+  };
+}
+
 // ---------- static steps
-const text = (...children) => async () => ({ el: card(...children) });
+const text = (make) => async () => ({ el: card(...make()) });   // fresh elements every time: one element cannot be in two pages
 
 // ---------- the end: what is set up now
 async function doneStep() {
   const rows = [];
-  const add = (ok, yes, no) => rows.push(h("li", { class: ok ? "yes" : "no" }, h("span", { "aria-hidden": "true" }, ok ? "✓ " : "– "), ok ? yes : no));
+  let scanning = true;
+  const add = (ok, yes, no, bad = false) => rows.push(h("li", { class: ok ? "yes" : bad ? "no error" : "no" }, h("span", { "aria-hidden": "true" }, ok ? "✓ " : "– "), ok ? yes : no));
   try {
     const cfg = await get("/api/config");
     const n = (cfg.ranges && cfg.ranges.length ? cfg.ranges : cfg.detected_ranges || []);          // the networks that are ticked for scanning
-    add(n.length > 0, `Scanning ${n.join(", ")}`, "No network to scan yet");
+    const broken = await scanProblem();
+    if (broken) { scanning = false; add(false, "", `Scanning does not work yet: ${broken}`, true); }
+    else add(n.length > 0, `Scanning ${n.join(", ")}`, "No network to scan yet");
   } catch (err) { /* left out */ }
-  try { add((await get("/api/passive")).enabled, "Listening for device names", "Not listening for device names"); } catch (err) { /* left out */ }
+  try {
+    const p = await get("/api/passive");
+    add(p.enabled && p.running, "Listening for device names", p.enabled && p.error ? `Listening for device names cannot run: ${p.error}` : "Not listening for device names", Boolean(p.enabled && p.error));
+  } catch (err) { /* left out */ }
   try {
     const n = (await get("/api/uptime/core")).devices.filter((d) => d.always_on).length;
     add(n > 0, `${n} always-on device${n === 1 ? "" : "s"}`, "No always-on devices chosen yet");
@@ -245,19 +342,24 @@ async function doneStep() {
     add(c.length > 0, `Alerts go to: ${c.map((x) => x.name).join(", ")}`, "No alerts set up yet");
   } catch (err) { /* left out */ }
   try { add((await get("/api/netchecks")).settings.dhcp_enabled, "Watching for a second DHCP server", "DHCP check is off"); } catch (err) { /* left out */ }
+  try { add((await get("/api/backups")).schedule.enabled, "Scheduled backups", "No scheduled backups"); } catch (err) { /* left out */ }
+  try {
+    const me = await get("/api/me/totp");
+    add(me.enabled || me.webauthn, "Second sign-in step on your account", "Your account has no second sign-in step");
+  } catch (err) { /* left out */ }
   return {
     el: card(h("ul", { class: "wiz-summary" }, rows),
-      say("Netlens keeps scanning in the background. The first results appear on the dashboard within a few minutes."),
+      scanning ? say("Netlens keeps scanning in the background. The first results appear on the dashboard within a few minutes.") : null,
       h("p", {}, link("#/dashboard", "The dashboard"), " · ", link("#/map", "The map"), " · ", link("#/devices", "All devices"))),
   };
 }
 
 export const STEPS = [
   { title: "Welcome", intro: "A few minutes now saves a lot of searching later.",
-    build: text(
+    build: text(() => [
       say("Netlens scans your network, remembers every device it sees and tells you when something changes: a new device, a device that goes offline, a certificate that is about to expire."),
       say("This guide asks a few simple questions. Everything has a sensible answer already filled in, you can skip any step, and you can open this guide again from Settings."),
-      h("p", { class: "hint" }, "Nothing here is permanent: every choice can be changed later in Settings.")) },
+      h("p", { class: "hint" }, "Nothing here is permanent: every choice can be changed later in Settings.")]) },
   { title: "Your network", intro: "Which network should Netlens look at?", build: networkStep,
     more: [["#/settings/networks", "Networks"], ["#/settings/schedule", "How often to scan"]] },
   { title: "Device names", intro: "So you see names instead of numbers.", build: namesStep,
@@ -268,15 +370,18 @@ export const STEPS = [
     more: [["#/settings/channels", "All channels, events and quiet hours"]] },
   { title: "Safety checks", intro: "Two things that should not change by themselves.", build: checksStep,
     more: [["#/settings/netchecks", "Network checks"]] },
+  { title: "Backups", intro: "So a lost disk is not a lost network history.", build: backupStep,
+    more: [["#/settings/backup", "Backup & restore"]] },
+  { title: "Sign-in and access", intro: "Who can get in, and how.", build: accessStep,
+    more: [["#/settings/security", "Sign-in security"], ["#/settings/sso", "Single sign-on"]] },
   { title: "Integrations", intro: "Optional: connect other systems.",
-    build: text(
+    build: text(() => [
       say("Plugins add data from other systems you may have: Proxmox and Hyper-V virtual machines, Docker containers, Nginx Proxy Manager sites, TrueNAS and more. You do not need any of them to start; each has a short setup guide."),
-      h("p", {}, link("#/settings/plugin-browse", "Browse the available plugins"))),
-    more: [["#/settings/plugins", "Installed plugins"]] },
-  { title: "Users and backups", intro: "Optional, but worth a minute.",
-    build: text(
-      say("Give family or colleagues their own read-only account instead of sharing yours, and set up a scheduled backup so a lost disk is not a lost network map."),
-      h("p", {}, link("#/settings/users", "Add a user"), " · ", link("#/settings/backup", "Set up backups")),
-      h("p", { class: "hint" }, "If Netlens can be reached from the internet, put it behind a VPN or an access list.")) },
+      h("p", {}, link("#/settings/plugin-browse", "Browse the available plugins")),
+      say("For servers, give Netlens a read-only login so it can show disks, updates and services. Other locations report in with a small remote probe."),
+      h("p", {}, link("#/settings/hosts", "Set up host monitoring"), " · ", link("#/remote-sites", "Add a remote site"))]),
+    more: [["#/settings/plugins", "Installed plugins"], ["#/settings/credentials", "Credentials"]] },
+  { title: "Licence", intro: "Free for home use; a key for business use.", build: licenceStep,
+    more: [["#/settings/licence", "Licence"]] },
   { title: "All set", intro: "That was it.", build: doneStep },
 ];

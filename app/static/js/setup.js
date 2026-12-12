@@ -65,7 +65,7 @@ export async function renderSetup(container, onDone) {
           ? "These are the networks this device is connected to. Remove the ones you do not want scanned, or add others, separated by commas."
           : "Netlens could not detect your network. Enter it, for example 192.168.1.0/24. Leave it empty to try again automatically at every scan.")),
       h("div", { class: "field" }, h("label", { class: "check" }, scan, " Start the first scan right away")),
-      errorEl, back, " ", finish);
+      errorEl, h("div", { class: "setup-buttons" }, back, finish));
     back.addEventListener("click", () => {
       state.ranges = ranges.value;
       state.start_scan = scan.checked;

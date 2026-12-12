@@ -370,6 +370,7 @@ dialog.whats-new h2 { margin: 0; }
 .wiz-radio .hint { grid-column: 2; }
 .wiz-summary { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 6px; }
 .wiz-summary .no { color: var(--muted, #888); }
+.wiz-summary .no.error { color: var(--bad); }
 
 /* remote access */
 .remote { display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); gap: 16px; align-items: start; }

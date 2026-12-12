@@ -610,6 +610,7 @@ body.setup-mode .app-shell { display: block; }
 .setup-wrap { max-width: 520px; margin: 32px auto; padding: 0 16px; }
 .setup-card h1 { margin-top: 0; }
 .setup-steps { color: var(--muted); margin-top: -8px; }
+.setup-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 #login-dialog [hidden] { display: none !important; }
 
 /* identification evidence */

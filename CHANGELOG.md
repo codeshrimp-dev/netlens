@@ -2,6 +2,16 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.4.491 — 2026-12-12
+
+### Added
+- ★ **Setup guide covers backups and sign-in**: the guide now turns on a daily backup (keeping the last 7) with one tick, and shows whether your account has a second sign-in step, whether Netlens is reached over HTTPS and whether you are the only account, each with a link to fix it. The integrations step also points to host monitoring and remote sites.
+
+### Fixed
+- **Setup guide: empty first step**: right after creating the first account, the welcome step of the guide showed an empty box.
+- **Setup guide says when scanning cannot work**: when the last scan failed (for example nmap missing) or listening for device names cannot run (missing NET_RAW permission), the guide now says so instead of reporting "Scanning" and "Listening" as fine.
+- **First-run screen**: the Back and Finish buttons sit side by side.
+
 ## 0.4.490 — 2026-12-11
 
 ### Fixed

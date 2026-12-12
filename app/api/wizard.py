@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api", tags=["wizard"])
 
 KEY = "wizard.state"
 STATUSES = ("new", "pending", "dismissed", "done")
-STEPS = 9
+STEPS = 11
 
 
 def read_state(conn) -> dict:

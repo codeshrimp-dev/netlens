@@ -554,9 +554,11 @@ function startSetup() {
     document.body.classList.remove("setup-mode");
     await applySession();
     displayLoaded = false;
-    location.hash = "#/wizard"; // a fresh install goes straight into the getting-started guide
     startPoll();
-    renderPage();
+    // a fresh install goes straight into the getting-started guide; changing the address already draws the page (drawing it a
+    // second time here raced the first one and left the guide's first step empty)
+    if (location.hash !== "#/wizard") location.hash = "#/wizard";
+    else renderPage();
   });
 }
 
