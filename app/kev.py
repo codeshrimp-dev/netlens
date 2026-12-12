@@ -14,10 +14,11 @@ import logging
 import re
 import sqlite3
 import urllib.request
-from datetime import datetime, timedelta, timezone
-from typing import Callable
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 from app.db import get_setting, set_setting
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -51,10 +52,10 @@ def fetch(url: str = URL, timeout: float = 25.0) -> str:
 
 
 def due(conn: sqlite3.Connection, now: datetime | None = None) -> bool:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     stamp = get_setting(conn, STAMP_KEY)
     try:
-        return not stamp or now - datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) >= EVERY
+        return not stamp or now - datetime.strptime(stamp, STAMP).replace(tzinfo=UTC) >= EVERY
     except ValueError:
         return True
 
@@ -72,12 +73,12 @@ def mark(conn: sqlite3.Connection, cves: set[str]) -> int:
 
 def refresh(conn: sqlite3.Connection, fetcher: Callable[[], str] = fetch, now: datetime | None = None) -> dict:
     """Fetch the list and mark the findings. A failed or odd answer keeps the list we have."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     cves = parse(fetcher())
     if len(cves) < 100:                         # the real list has over a thousand: anything much smaller is not it
         raise ValueError("the answer is not the CISA list of known exploited vulnerabilities")
     set_setting(conn, KEY, json.dumps(sorted(cves)))
-    set_setting(conn, STAMP_KEY, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    set_setting(conn, STAMP_KEY, now.strftime(STAMP))
     return {"cves": len(cves), "marked": mark(conn, cves)}
 
 

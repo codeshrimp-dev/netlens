@@ -13,8 +13,8 @@ treated as coming from outside, because those are the requests an HTTPS address 
 from __future__ import annotations
 
 import ipaddress
-from typing import Optional
 
+from fastapi import HTTPException
 from starlette.requests import HTTPConnection
 
 PROXY_HEADERS = (
@@ -31,12 +31,12 @@ _LOCAL = tuple(ipaddress.ip_network(n) for n in (
 ))
 
 
-def parse_mode(value: Optional[str]) -> str:
+def parse_mode(value: str | None) -> str:
     mode = (value or "off").strip().lower()
     return mode if mode in MODES else "off"
 
 
-def _address(text: Optional[str]) -> Optional[ipaddress._BaseAddress]:
+def _address(text: str | None) -> ipaddress._BaseAddress | None:
     if not text:
         return None
     text = text.strip().strip('"')
@@ -57,7 +57,7 @@ def is_local_address(addr: ipaddress._BaseAddress) -> bool:
     return any(addr.version == n.version and addr in n for n in _LOCAL)
 
 
-def _forwarded_client(conn: HTTPConnection, trusted: bool = False) -> Optional[ipaddress._BaseAddress]:
+def _forwarded_client(conn: HTTPConnection, trusted: bool = False) -> ipaddress._BaseAddress | None:
     """The client address the nearest proxy saw: the LAST entry of X-Forwarded-For (earlier ones can be made up by the client), else X-Real-IP or CF-Connecting-IP.
     Only believed from a proxy named in NETLENS_TRUSTED_PROXIES: a proxy that passes the client's own headers on unchanged would otherwise let anybody write a local address."""
     if not trusted:
@@ -109,8 +109,6 @@ def classify(conn: HTTPConnection, mode: str) -> tuple[bool, str]:
 def ensure_allowed(conn: HTTPConnection) -> None:
     """For routes that act on hosts with stored logins (set up monitoring, install a probe, change the credential store): the same rule as the terminal.
     Used as a route dependency; a refusal is written to the audit log."""
-    from fastapi import HTTPException
-
     from app import audit
     from app.auth import client_ip, identify
     from app.db import connect

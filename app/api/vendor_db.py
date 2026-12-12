@@ -1,11 +1,13 @@
 import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Request
 
-from app.db import connect, get_setting, set_setting, utcnow
+from app.db import get_setting, opened, set_setting, utcnow
 from app.scanner import vendor as vendor_db
 from app.scanner.store import refresh_identification
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["vendor-db"])
@@ -33,12 +35,10 @@ def refresh_now(conn, data_dir) -> dict:
 
 def due(conn, now: str | None = None) -> bool:
     """Once a month; a failed attempt is tried again after a day."""
-    from datetime import datetime, timedelta, timezone
-
     def parse(text):
-        return datetime.strptime(text[:20], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return datetime.strptime(text[:20], STAMP).replace(tzinfo=UTC)
 
-    current = parse(now) if now else datetime.now(timezone.utc)
+    current = parse(now) if now else datetime.now(UTC)
     error = get_setting(conn, ERROR_KEY)
     if error:
         try:
@@ -56,11 +56,8 @@ def due(conn, now: str | None = None) -> bool:
 
 @router.get("/vendor-db")
 def get_vendor_db(request: Request) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return status(conn)
-    finally:
-        conn.close()
 
 
 @router.post("/vendor-db/refresh")
@@ -69,12 +66,9 @@ async def refresh_vendor_db(request: Request) -> dict:
     data_dir = request.app.state.settings.data_dir
 
     def work() -> dict:
-        conn = connect(request.app.state.db_path)
-        try:
+        with opened(request.app.state.db_path) as conn:
             result = refresh_now(conn, data_dir)
             return {**status(conn), "result": result}
-        finally:
-            conn.close()
 
     try:
         return await asyncio.to_thread(work)

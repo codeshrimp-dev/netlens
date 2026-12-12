@@ -17,6 +17,7 @@ import threading
 from datetime import datetime, timedelta
 
 from app.db import get_setting, set_setting
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 KEY = "checks.rolled_id"
@@ -73,7 +74,7 @@ def backfill(conn: sqlite3.Connection) -> int:
 
 
 def prune(conn: sqlite3.Connection, now: str) -> None:
-    cutoff = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=HOURLY_KEEP_DAYS)).strftime("%Y-%m-%dT%H")
+    cutoff = (datetime.strptime(now, STAMP) - timedelta(days=HOURLY_KEEP_DAYS)).strftime("%Y-%m-%dT%H")
     conn.execute("DELETE FROM checks_hourly WHERE hour < ?", (cutoff,))
 
 

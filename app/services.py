@@ -8,25 +8,26 @@ state. A state change needs two identical results in a row (so one lost packet i
 from __future__ import annotations
 
 import asyncio
-import threading
 import http.client
 import ipaddress
-import json
 import logging
 import re
 import socket
 import ssl
 import struct
+import threading
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from app import dbengine, tsdb
-from app.db import add_event, connect, utcnow
+from app.db import add_event, connect, opened, utcnow
+from app.stamps import STAMP
+from app.stamps import parse as _parse
 
 log = logging.getLogger(__name__)
 
@@ -79,7 +80,9 @@ def validate_check(data: dict[str, Any]) -> dict[str, Any]:
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             raise CheckError("port must be a number from 1 to 65535")
         if expect and not re.fullmatch(r"\d{1,3}|auto|manual", expect):
-            raise CheckError("expect is auto (renews itself, warns below 14 days), manual (warns below 30 days) or a number of days; empty picks auto for Let's Encrypt and similar, manual for the rest")
+            raise CheckError(
+                "expect is auto (renews itself, warns below 14 days), manual (warns below 30 days) or a number of days; empty picks auto for Let's Encrypt and similar, manual for the rest"
+            )
         path = ""
     elif kind == "process":
         from app.hostmetrics.service import PROCESS_RE
@@ -137,7 +140,7 @@ async def check_tcp(host: str, port: int, timeout: float) -> Result:
     start = time.monotonic()
     try:
         _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return Result(False, None, f"no answer within {timeout:g} s")
     except OSError as exc:
         return Result(False, None, exc.strerror or str(exc))
@@ -199,7 +202,7 @@ async def check_http(check: dict[str, Any], timeout: float) -> Result:
         else:
             fetch = asyncio.to_thread(_http_get, url, timeout)
         status, body = await asyncio.wait_for(fetch, timeout + 1)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return Result(False, None, f"no answer within {timeout:g} s")
     except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as exc:
         reason = getattr(exc, "reason", exc)
@@ -208,7 +211,7 @@ async def check_http(check: dict[str, Any], timeout: float) -> Result:
     expect = check["expect"]
     if expect.startswith("text:"):
         ok = 200 <= status < 400 and expect[5:] in body
-        return Result(ok, ms, f"HTTP {status}" + ("" if ok else f", text not found" if 200 <= status < 400 else ""))
+        return Result(ok, ms, f"HTTP {status}" + ("" if ok else ", text not found" if 200 <= status < 400 else ""))
     if expect == "alive":     # the site answered; only the proxy's own errors (502, 504 ...) count as down
         return Result(status < 500, ms, f"HTTP {status}")
     if expect:
@@ -269,7 +272,7 @@ async def check_dns(check: dict[str, Any], timeout: float) -> Result:
             data = await asyncio.wait_for(loop.sock_recv(sock, 1500), timeout)
         finally:
             sock.close()
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return Result(False, None, f"no answer within {timeout:g} s")
     except OSError as exc:
         return Result(False, None, exc.strerror or str(exc))
@@ -312,13 +315,13 @@ async def check_cert(check: dict[str, Any], timeout: float) -> Result:
     try:
         der = await asyncio.wait_for(asyncio.to_thread(_read_certificate, check["host"], check["port"], timeout), timeout + 1)
         cert = x509.load_der_x509_certificate(der)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return Result(False, None, f"no answer within {timeout:g} s")
     except (OSError, ssl.SSLError, ValueError) as exc:
         return Result(False, None, (getattr(exc, "strerror", None) or str(exc))[:200])
     ms = round((time.monotonic() - start) * 1000, 1)
     ends = cert.not_valid_after_utc
-    days = (ends - datetime.now(timezone.utc)).total_seconds() / 86400
+    days = (ends - datetime.now(UTC)).total_seconds() / 86400
     when = ends.strftime("%Y-%m-%d")
     issuer = _issuer_name(cert)
     style, warn_days = cert_policy(check.get("expect") or "", issuer)
@@ -427,17 +430,10 @@ def due_checks(conn, now: str | None = None) -> list[dict[str, Any]]:
     return out
 
 
-def _parse(ts: str) -> datetime:
-    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-
-
 async def run_due_checks(db_path: str, now: str | None = None) -> int:
     """Run every check that is due (a few at a time) and store the results. Returns how many ran."""
-    conn = connect(db_path)
-    try:
+    with opened(db_path) as conn:
         due = due_checks(conn, now)
-    finally:
-        conn.close()
     if not due:
         return 0
     gate = asyncio.Semaphore(MAX_CONCURRENT)
@@ -445,13 +441,10 @@ async def run_due_checks(db_path: str, now: str | None = None) -> int:
     async def one(check: dict[str, Any]) -> None:
         async with gate:
             result = await run_check(check, db_path)
-        c = connect(db_path)
-        try:
+        with opened(db_path) as c:
             fresh = c.execute("SELECT * FROM service_checks WHERE id = ?", (check["id"],)).fetchone()
             if fresh is not None:  # it may have been deleted while it ran
                 record_result(c, dict(fresh), result, now)
-        finally:
-            c.close()
 
     await asyncio.gather(*(one(c) for c in due))
     return len(due)
@@ -460,7 +453,7 @@ async def run_due_checks(db_path: str, now: str | None = None) -> int:
 def prune_results(conn, now: str | None = None) -> None:
     from app import dbmaint
 
-    cutoff = (_parse(now or utcnow()) - timedelta(days=dbmaint.days(conn, "service_results_days"))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = (_parse(now or utcnow()) - timedelta(days=dbmaint.days(conn, "service_results_days"))).strftime(STAMP)
     conn.execute("DELETE FROM service_results WHERE ts < ?", (cutoff,))
     conn.commit()
 
@@ -510,11 +503,8 @@ def _housekeeping_checks(conn, data_dir=None) -> None:
 
 def _startup_checks(db_path: str) -> None:
     """Right after a start: look for a newer Netlens and newer plugins, so the About page is not showing a day-old answer."""
-    conn = connect(db_path)
-    try:
+    with opened(db_path) as conn:
         _housekeeping_checks(conn, Path(db_path).resolve().parent)
-    finally:
-        conn.close()
 
 
 def _maintain_metrics(db_path: str, prune: bool) -> None:
@@ -675,7 +665,9 @@ async def service_loop(db_path: str, interval: float = 10.0) -> None:
     while True:
         try:
             if await run_due_checks(db_path):
-                from app.notify.channels import notify_soon  # a service going down should not wait for the next scan
+                from app.notify.channels import (
+                    notify_soon,  # a service going down should not wait for the next scan
+                )
 
                 notify_soon(db_path)
             if time.monotonic() - last_rollup > 60:       # fold the new samples of the graphs into the coarser tiers

@@ -22,11 +22,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app import relay, tsdb
-from app.db import connect, get_setting, set_setting, utcnow
+from app.db import get_setting, opened, set_setting, utcnow
+from app.stamps import STAMP
 from app.version import VERSION
 
 log = logging.getLogger(__name__)
@@ -63,8 +64,17 @@ def public_link(conn) -> dict[str, Any]:
         status = json.loads(get_setting(conn, STATUS_KEY) or "{}")
     except ValueError:
         status = {}
-    return {"url": link["url"], "has_token": bool(link["token"]), "enabled": link["enabled"], "interval_s": link["interval_s"], "accept_config": link["accept_config"], "allow_view": link["allow_view"], "pin": link["pin"],
-            "config_rev": get_config_rev(conn), "status": status}
+    return {
+        "url": link["url"],
+        "has_token": bool(link["token"]),
+        "enabled": link["enabled"],
+        "interval_s": link["interval_s"],
+        "accept_config": link["accept_config"],
+        "allow_view": link["allow_view"],
+        "pin": link["pin"],
+        "config_rev": get_config_rev(conn),
+        "status": status,
+    }
 
 
 def _check_url(url: str) -> str:
@@ -175,8 +185,22 @@ def snapshot(conn, since_ts: int, now_ts: float | None = None) -> dict[str, Any]
 
     scan = conn.execute("SELECT finished, hosts_found FROM scans WHERE status = 'done' ORDER BY id DESC LIMIT 1").fetchone()
     running = conn.execute("SELECT 1 FROM scans WHERE status = 'running' LIMIT 1").fetchone()
-    return {"version": VERSION, "sent": utcnow(), "devices": devices, "services": services, "problems": problems, "monitors": monitors, "samples": samples, "backups": guestbackups.report(conn), "vulns": vulns.report(conn),
-            "scan": {"finished": scan["finished"] if scan else None, "hosts": scan["hosts_found"] if scan else None, "running": bool(running)}}
+    return {
+        "version": VERSION,
+        "sent": utcnow(),
+        "devices": devices,
+        "services": services,
+        "problems": problems,
+        "monitors": monitors,
+        "samples": samples,
+        "backups": guestbackups.report(conn),
+        "vulns": vulns.report(conn),
+        "scan": {
+            "finished": scan["finished"] if scan else None,
+            "hosts": scan["hosts_found"] if scan else None,
+            "running": bool(running),
+        },
+    }
 
 
 # ----------------------------------------------------------------------------- a self-signed certificate
@@ -257,9 +281,13 @@ def send(url: str, token: str, payload: dict[str, Any], timeout: float = TIMEOUT
         reason = getattr(exc, "reason", exc)
         text = str(reason)
         if "not the one you trusted" in text:
-            raise LinkError("the certificate of the central Netlens is not the one you trusted: it was replaced (or someone is in between). If you expected that, trust it again in the settings") from None
+            raise LinkError(
+                "the certificate of the central Netlens is not the one you trusted: it was replaced (or someone is in between). If you expected that, trust it again in the settings"
+            ) from None
         if "CERTIFICATE_VERIFY_FAILED" in text:
-            raise LinkError("the certificate of the central Netlens is not trusted (self-signed or from an unknown authority): tick “Trust this certificate” in the settings if you recognise it") from None
+            raise LinkError(
+                "the certificate of the central Netlens is not trusted (self-signed or from an unknown authority): tick “Trust this certificate” in the settings if you recognise it"
+            ) from None
         raise LinkError(f"cannot reach the central Netlens: {reason}") from None
 
 
@@ -284,7 +312,12 @@ def _watch_link(conn, status: dict[str, Any], now_ts: float) -> str | None:
     kind = None
     if not notified and now_ts - since >= ALERT_AFTER_S:
         mins = int((now_ts - since) // 60)
-        add_event(conn, "central_unreachable", f"The central Netlens has not been reachable for {mins} minutes: {status.get('error') or 'unknown reason'}. This site keeps working on its own.", subject="central")
+        add_event(
+            conn,
+            "central_unreachable",
+            f"The central Netlens has not been reachable for {mins} minutes: {status.get('error') or 'unknown reason'}. This site keeps working on its own.",
+            subject="central",
+        )
         notified, kind = True, "central_unreachable"
     set_setting(conn, FAIL_KEY, json.dumps({"since": since, "notified": notified}))
     return kind
@@ -293,7 +326,7 @@ def _watch_link(conn, status: dict[str, Any], now_ts: float) -> str | None:
 def _skew(central_time: Any) -> int | None:
     """Seconds this clock is ahead (+) or behind (-) of the central Netlens, from the time in its reply."""
     try:
-        theirs = datetime.strptime(central_time, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        theirs = datetime.strptime(central_time, STAMP).replace(tzinfo=UTC).timestamp()
     except (ValueError, TypeError):
         return None
     return int(round(time.time() - theirs))
@@ -318,8 +351,7 @@ async def run_commands(status: dict[str, Any], scan_manager) -> list[str]:
 def push_once(db_path: str, now_ts: float | None = None, force: bool = False) -> dict[str, Any]:
     """One report. Returns the status that was stored."""
     now_ts = now_ts if now_ts is not None else time.time()
-    conn = connect(db_path)
-    try:
+    with opened(db_path) as conn:
         link = get_link(conn)
         if not (link["enabled"] or force) or not link["url"] or not link["token"]:
             return {}
@@ -354,8 +386,6 @@ def push_once(db_path: str, now_ts: float | None = None, force: bool = False) ->
         set_setting(conn, STATUS_KEY, json.dumps(status))
         status["event"] = _watch_link(conn, status, now_ts)
         return status
-    finally:
-        conn.close()
 
 
 async def loop(db_path: str, scan_manager=None) -> None:
@@ -364,11 +394,8 @@ async def loop(db_path: str, scan_manager=None) -> None:
     last = 0.0
     while True:
         try:
-            conn = connect(db_path)
-            try:
+            with opened(db_path) as conn:
                 link = get_link(conn)
-            finally:
-                conn.close()
             if link["enabled"] and link["url"] and link["token"] and time.monotonic() - last >= link["interval_s"]:
                 last = time.monotonic()
                 status = await asyncio.to_thread(push_once, db_path)
@@ -420,11 +447,8 @@ async def relay_loop(app) -> None:
     failures = 0
     while True:
         try:
-            conn = connect(app.state.db_path)
-            try:
+            with opened(app.state.db_path) as conn:
                 link = get_link(conn)
-            finally:
-                conn.close()
             if not (link["enabled"] and link["allow_view"] and link["url"] and link["token"]):
                 failures = 0
                 await asyncio.sleep(20)

@@ -16,10 +16,11 @@ import ipaddress
 import logging
 import sqlite3
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app import checkstats, tsdb
-from app.db import add_event, connect, get_setting, set_setting, utcnow
+from app.db import add_event, get_setting, opened, set_setting, utcnow
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 
@@ -84,10 +85,17 @@ def targets(conn: sqlite3.Connection, now: str, ranges: list[str]) -> list[sqlit
             networks.append(ipaddress.ip_network(r, strict=False))
         except ValueError:
             pass
-    since = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=WATCH_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (datetime.strptime(now, STAMP) - timedelta(days=WATCH_DAYS)).strftime(STAMP)
     conn.row_factory = sqlite3.Row
     only_core = " AND always_on = 1" if scope(conn) == "core" else ""
-    return [r for r in conn.execute(f"SELECT id, primary_ip, online FROM devices WHERE primary_ip IS NOT NULL AND last_seen >= ?{only_core} ORDER BY id", (since,)) if _inside(r["primary_ip"], networks)]
+    return [
+        r
+        for r in conn.execute(
+            f"SELECT id, primary_ip, online FROM devices WHERE primary_ip IS NOT NULL AND last_seen >= ?{only_core} ORDER BY id",
+            (since,),
+        )
+        if _inside(r["primary_ip"], networks)
+    ]
 
 
 def record(conn: sqlite3.Connection, answered: dict[str, float | None], ranges: list[str], now: str | None = None) -> dict:
@@ -122,7 +130,7 @@ def record(conn: sqlite3.Connection, answered: dict[str, float | None], ranges: 
                 went_offline.append(did)
     store = tsdb.for_conn(conn)
     if store is not None and samples:
-        store.record(samples, ts=int(datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()))
+        store.record(samples, ts=int(datetime.strptime(now, STAMP).replace(tzinfo=UTC).timestamp()))
     conn.commit()
     checkstats.fold(conn)
     return {"checked": len(rows), "answered": sum(1 for r in rows if r["primary_ip"] in answered), "offline": went_offline, "online": came_online}
@@ -131,7 +139,7 @@ def record(conn: sqlite3.Connection, answered: dict[str, float | None], ranges: 
 def prune(conn: sqlite3.Connection, now: str | None = None) -> int:
     """Delete the raw rows of beats after BEAT_KEEP_DAYS (their count stays in the hourly roll-up, which is brought up to date first)."""
     now = now or utcnow()
-    cutoff = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=BEAT_KEEP_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = (datetime.strptime(now, STAMP) - timedelta(days=BEAT_KEEP_DAYS)).strftime(STAMP)
     checkstats.fold(conn)
     cur = conn.execute("DELETE FROM checks WHERE beat = 1 AND ts < ?", (cutoff,))
     conn.commit()
@@ -160,30 +168,24 @@ async def run_once(db_path: str, ranges: list[str], runner=None, now: str | None
     """One beat. None when nothing was done (beats are off, a scan is running, or nmap could not run)."""
     from app.scanner.scans import running_scan
 
-    conn = connect(db_path)
-    try:
+    with opened(db_path) as conn:
         interval, _ = settings(conn)
         if interval == 0 or running_scan(conn) is not None:
             return None
         stamp = now or utcnow()
         rows = targets(conn, stamp, ranges)
-    finally:
-        conn.close()
     if not rows:
         return None
     answered = await discover([r["primary_ip"] for r in rows], runner)
     if not answered and len(rows) > 1:
         return None                          # nothing answered at all: more likely nmap or the network card than every device being down
-    conn = connect(db_path)
-    try:
+    with opened(db_path) as conn:
         result = await asyncio.to_thread(record, conn, answered, ranges, stamp)
         if result["offline"] or result["online"]:
             from app.notify.channels import notify_soon
 
             notify_soon(db_path)
         return result
-    finally:
-        conn.close()
 
 
 async def loop(db_path: str, ranges_provider) -> None:
@@ -193,14 +195,11 @@ async def loop(db_path: str, ranges_provider) -> None:
     while True:
         wait = DEFAULT_INTERVAL
         try:
-            conn = connect(db_path)
-            try:
+            with opened(db_path) as conn:
                 wait, _ = settings(conn)
                 if time.monotonic() - last_prune > 3600:
                     last_prune = time.monotonic()
                     await asyncio.to_thread(prune, conn)
-            finally:
-                conn.close()
             if wait:
                 started = time.monotonic()
                 await run_once(db_path, list(await ranges_provider()))

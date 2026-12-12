@@ -10,16 +10,17 @@ import asyncio
 import json
 import logging
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 from typing import Any
 
-from app.db import connect, get_setting, insert_id, set_setting
-from app.hostmetrics import service as hm, ssh, winrm
-from app.hostprobe import analyze, credentials, parse, parsers, scripts
+from app.db import connect, get_setting, insert_id, opened, set_setting
+from app.hostmetrics import service as hm
+from app.hostmetrics import ssh, winrm
+from app.hostprobe import credentials, parse, parsers, scripts
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 SETTINGS_KEY = "hostprobe.settings"
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 DEFAULT_INTERVAL_H = 6
 KEEP_DAYS = 30            # default; Settings → Host probes
 KEEP_MAX = 120
@@ -27,8 +28,20 @@ ALARM_GAP_S = {"storage": 1800}     # while something is over its limit: at most
 ALARM_GAP_DEFAULT_S = 900
 BASELINE_H = 24               # the probes that are not about storage are also looked at once a day, so there is a picture of 'normal'
 # which probe to run when a reading goes over its limit
-ALARM_PROBES = {"disk_pct": ["storage"], "cpu_pct": ["cpu", "apps"], "load1": ["cpu"], "mem_pct": ["memory", "apps"], "swap_pct": ["memory"], "temp_c": ["hardware", "cpu"],
-                "storage_status": ["hardware", "storage"], "service_stopped": ["apps"], "if_util_pct": ["network"], "if_err_ps": ["network", "hardware"], "net_rx_bps": ["network"], "net_tx_bps": ["network"]}
+ALARM_PROBES = {
+    "disk_pct": ["storage"],
+    "cpu_pct": ["cpu", "apps"],
+    "load1": ["cpu"],
+    "mem_pct": ["memory", "apps"],
+    "swap_pct": ["memory"],
+    "temp_c": ["hardware", "cpu"],
+    "storage_status": ["hardware", "storage"],
+    "service_stopped": ["apps"],
+    "if_util_pct": ["network"],
+    "if_err_ps": ["network", "hardware"],
+    "net_rx_bps": ["network"],
+    "net_tx_bps": ["network"],
+}
 PROVIDER_NAMES = ("static", "netlens_ca", "vault_ssh")
 _running: set[tuple[int, str]] = set()
 
@@ -57,7 +70,14 @@ def _save(conn, data: dict) -> None:
 def device_config(conn, device_id: int) -> dict[str, Any]:
     cfg = _load(conn)["devices"].get(str(device_id)) or {}
     probes = [p for p in (cfg.get("probes") if isinstance(cfg.get("probes"), list) else scripts.PROBES) if p in scripts.PROBES]
-    return {"enabled": bool(cfg.get("enabled")), "interval_h": int(cfg.get("interval_h") or DEFAULT_INTERVAL_H), "provider": cfg.get("provider") or "static", "username": cfg.get("username") or "", "probes": probes, "ssh_port": int(cfg.get("ssh_port") or 22)}
+    return {
+        "enabled": bool(cfg.get("enabled")),
+        "interval_h": int(cfg.get("interval_h") or DEFAULT_INTERVAL_H),
+        "provider": cfg.get("provider") or "static",
+        "username": cfg.get("username") or "",
+        "probes": probes,
+        "ssh_port": int(cfg.get("ssh_port") or 22),
+    }
 
 
 def public_settings(conn) -> dict[str, Any]:
@@ -123,15 +143,17 @@ def save_settings(conn, body: dict[str, Any]) -> dict[str, Any]:
 
 # ----------------------------------------------------------------------------- snapshots
 def _stamp(ts: float) -> str:
-    return datetime.fromtimestamp(ts, timezone.utc).strftime(STAMP)
+    return datetime.fromtimestamp(ts, UTC).strftime(STAMP)
 
 
 def store(conn, device_id: int, ok: bool, mode: str | None, error: str | None, data: dict | None, now: float | None = None, probe: str = "storage", reason: str = "schedule") -> int:
     now = now if now is not None else time.time()
     new_id = insert_id(conn, "INSERT INTO probe_snapshots (device_id, probe, taken, ok, mode, error, data, reason) VALUES (?,?,?,?,?,?,?,?)",
                        (device_id, probe, _stamp(now), int(ok), mode, error, json.dumps(data) if data else None, reason))
-    conn.execute("DELETE FROM probe_snapshots WHERE device_id = ? AND probe = ? AND (taken < ? OR id NOT IN (SELECT id FROM probe_snapshots WHERE device_id = ? AND probe = ? ORDER BY id DESC LIMIT ?))",
-                 (device_id, probe, _stamp(now - _load(conn)["keep_days"] * 86400), device_id, probe, KEEP_MAX))
+    conn.execute(
+        "DELETE FROM probe_snapshots WHERE device_id = ? AND probe = ? AND (taken < ? OR id NOT IN (SELECT id FROM probe_snapshots WHERE device_id = ? AND probe = ? ORDER BY id DESC LIMIT ?))",
+        (device_id, probe, _stamp(now - _load(conn)["keep_days"] * 86400), device_id, probe, KEEP_MAX),
+    )
     conn.commit()
     return new_id
 
@@ -140,12 +162,23 @@ def snapshots(conn, device_id: int, limit: int = 20, with_data: bool = False, pr
     """The newest snapshots of one probe (default storage; probe=None for all of them)."""
     where, args = ("AND probe = ?", [probe]) if probe else ("", [])
     rows = conn.execute(f"SELECT id, probe, taken, ok, mode, error, data FROM probe_snapshots WHERE device_id = ? {where} ORDER BY taken DESC, id DESC LIMIT ?", (device_id, *args, limit)).fetchall()
-    return [{"id": r["id"], "probe": r["probe"], "taken": r["taken"], "ok": bool(r["ok"]), "mode": r["mode"], "error": r["error"], **({"data": json.loads(r["data"]) if r["data"] else None} if with_data else {})} for r in rows]
+    return [
+        {
+            "id": r["id"],
+            "probe": r["probe"],
+            "taken": r["taken"],
+            "ok": bool(r["ok"]),
+            "mode": r["mode"],
+            "error": r["error"],
+            **({"data": json.loads(r["data"]) if r["data"] else None} if with_data else {}),
+        }
+        for r in rows
+    ]
 
 
 def history(conn, device_id: int, probe: str, before: str, limit: int = 24, days: int = 21) -> list[dict[str, Any]]:
     """The earlier answers of one probe, oldest first, that tell what is normal: successful, older than `before`, within `days`, and not taken while a reading was over its limit."""
-    cutoff = _stamp(datetime.strptime(before, STAMP).replace(tzinfo=timezone.utc).timestamp() - days * 86400)
+    cutoff = _stamp(datetime.strptime(before, STAMP).replace(tzinfo=UTC).timestamp() - days * 86400)
     rows = conn.execute("SELECT data FROM probe_snapshots WHERE device_id = ? AND probe = ? AND ok = 1 AND reason != 'alarm' AND taken < ? AND taken >= ? ORDER BY taken DESC LIMIT ?",
                         (device_id, probe, before, cutoff, limit)).fetchall()
     return [json.loads(r["data"]) for r in reversed(rows) if r["data"]]
@@ -184,7 +217,11 @@ def describe(growth: dict[str, Any], limit: int = 3) -> list[str]:
     out = []
     for g in growth["growth"][:limit]:
         what = {"directory": "The directory", "file": "The file", "container log": "The log of the container", "container layer": "The data of the container"}.get(g["kind"], "")
-        out.append(f"{what} {g['path']} grew by {parse.nice_bytes(g['bytes'])}" + (f" to {parse.nice_bytes(g['now'])}" if g.get("now") else "") + (" (new)" if g.get("new") and g["kind"] == "file" else ""))
+        out.append(
+            f"{what} {g['path']} grew by {parse.nice_bytes(g['bytes'])}"
+            + (f" to {parse.nice_bytes(g['now'])}" if g.get("now") else "")
+            + (" (new)" if g.get("new") and g["kind"] == "file" else "")
+        )
     return out
 
 
@@ -194,11 +231,32 @@ _TIMEOUT = {"storage": 200.0, "network": 60.0}
 
 async def _linux(cred: credentials.Credential, address: str, port: int, known: str | None, probe: str) -> tuple[str, str, str | None]:
     """(output, mode, host key fingerprint): the locked-down script first; a host that has none gets the same script sent directly."""
-    out, status, fp = await ssh.run_command(address, port, cred.username, cred.password, cred.private_key, cred.passphrase, scripts.locked_command(probe), known, timeout=30.0 if probe != "storage" else 200.0,
-                                            certificate=cred.certificate)
+    out, status, fp = await ssh.run_command(
+        address,
+        port,
+        cred.username,
+        cred.password,
+        cred.private_key,
+        cred.passphrase,
+        scripts.locked_command(probe),
+        known,
+        timeout=30.0 if probe != "storage" else 200.0,
+        certificate=cred.certificate,
+    )
     if "##end" in out:                  # the host ran its own installed script (its version is in the answer)
         return out, "locked", fp
-    out, status, fp = await ssh.run_command(address, port, cred.username, cred.password, cred.private_key, cred.passphrase, scripts.LINUX_COMMANDS[probe], known, timeout=_TIMEOUT.get(probe, 60.0), certificate=cred.certificate)
+    out, status, fp = await ssh.run_command(
+        address,
+        port,
+        cred.username,
+        cred.password,
+        cred.private_key,
+        cred.passphrase,
+        scripts.LINUX_COMMANDS[probe],
+        known,
+        timeout=_TIMEOUT.get(probe, 60.0),
+        certificate=cred.certificate,
+    )
     return out, "direct", fp
 
 
@@ -260,8 +318,17 @@ async def run(conn, device_id: int, probe: str = "storage", reason: str = "manua
     started = time.time()
     mode, data, error, cred_info = None, None, None, None
     try:
-        if row["method"] == "winrm" and cfg["provider"] == "static":                  # a Windows host with no locked-down login: the stored WinRM login runs the script directly
-            session = winrm.Session(row["address"], row["port"], row["port"] != 5985, secret.get("username", ""), secret.get("password", ""), secret.get("auth", "ntlm"), bool(secret.get("verify_tls")), timeout=30)
+        if row["method"] == "winrm" and cfg["provider"] == "static":  # a Windows host with no locked-down login: the stored WinRM login runs the script directly
+            session = winrm.Session(
+                row["address"],
+                row["port"],
+                row["port"] != 5985,
+                secret.get("username", ""),
+                secret.get("password", ""),
+                secret.get("auth", "ntlm"),
+                bool(secret.get("verify_tls")),
+                timeout=30,
+            )
             try:
                 out, err, _code = await asyncio.to_thread(session.run_powershell, scripts.windows_script(probe), 180)
             except winrm.WinrmError as exc:
@@ -348,7 +415,7 @@ def due(conn, now: float | None = None) -> list[tuple[int, str]]:
             if last is None:
                 out.append((device_id, probe))
                 continue
-            age = now - datetime.strptime(last, STAMP).replace(tzinfo=timezone.utc).timestamp()
+            age = now - datetime.strptime(last, STAMP).replace(tzinfo=UTC).timestamp()
             every = (int(cfg.get("interval_h") or DEFAULT_INTERVAL_H) if probe == "storage" else BASELINE_H) * 3600
             if age >= every or (probe in alarm.get(device_id, ()) and age >= ALARM_GAP_S.get(probe, ALARM_GAP_DEFAULT_S)):
                 out.append((device_id, probe))
@@ -418,11 +485,8 @@ async def first_look(db_path: str, device_id: int, actor=None) -> dict[str, Any]
     _NO_READINGS.pop(device_id, None)
     result = await run_one(db_path, device_id, actor=actor, probe="changes", reason="manual")
     try:
-        conn = connect(db_path)
-        try:
+        with opened(db_path) as conn:
             row = hm.get_monitor(conn, device_id)
-        finally:
-            conn.close()
         if row is not None:
             await hm.run_monitor(db_path, row["id"])
     except Exception:  # noqa: BLE001 - the look above is what matters
@@ -448,11 +512,8 @@ async def loop(db_path: str, interval: float = 60.0) -> None:
 
     while True:
         try:
-            conn = connect(db_path)
-            try:
+            with opened(db_path) as conn:
                 pairs = due_with_reason(conn)
-            finally:
-                conn.close()
             if pairs:
                 await asyncio.gather(*(one(d, p, r) for d, p, r in pairs))
         except asyncio.CancelledError:

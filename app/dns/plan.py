@@ -14,15 +14,16 @@ Pure functions, no network and no database, so every rule can be tested. The rul
 
 from __future__ import annotations
 
-import re
-
 import ipaddress
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.dns import names
+from app.stamps import STAMP
+from app.stamps import fmt as _iso
 
 MARKER = "managed by Netlens"
 STATES = ("add", "update", "delete", "conflict", "wait", "self", "ok", "skip", "orphan")
@@ -109,13 +110,9 @@ def _parse(ts: str | None) -> datetime | None:
     if not ts:
         return None
     try:
-        return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return datetime.strptime(ts, STAMP).replace(tzinfo=UTC)
     except ValueError:
         return None
-
-
-def _iso(dt: datetime) -> str:
-    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _collision_echoes(ip: str, a_by_value: dict, by_name: dict, ours) -> list[str]:
@@ -154,7 +151,7 @@ def build_plan(devices: list[DnsDevice], snapshot: dict, settings: DnsSettings, 
     """The plan: one item per device (and per leftover record), plus bookkeeping for the caller to store."""
     records = snapshot["records"]
     zones = {z["name"]: z for z in snapshot["zones"]}
-    now_dt = _parse(now) or datetime.now(timezone.utc)
+    now_dt = _parse(now) or datetime.now(UTC)
 
     def ours(r) -> bool:
         return bool(r["managed"]) or (r["zone"], r["name"], r["type"], r["value"]) in tracked
@@ -184,7 +181,18 @@ def build_plan(devices: list[DnsDevice], snapshot: dict, settings: DnsSettings, 
     eligible: list[tuple[DnsDevice, str, str, str, bool]] = []     # device, zone, label, source, generated
     for d in sorted(devices, key=lambda x: x.id):
         def skip(reason: str, zone: str | None = None, state: str = "skip", label: str | None = None) -> None:
-            items.append({"id": f"d{d.id}", "device_id": d.id, "name": names.fqdn(label, zone) if label and zone else (label or ""), "zone": zone, "ip": d.ip, "state": state, "reason": reason, "changes": []})
+            items.append(
+                {
+                    "id": f"d{d.id}",
+                    "device_id": d.id,
+                    "name": names.fqdn(label, zone) if label and zone else (label or ""),
+                    "zone": zone,
+                    "ip": d.ip,
+                    "state": state,
+                    "reason": reason,
+                    "changes": [],
+                }
+            )
             first_missing[d.id] = None
 
         if not d.ip:
@@ -262,7 +270,10 @@ def build_plan(devices: list[DnsDevice], snapshot: dict, settings: DnsSettings, 
             done("conflict", f"{host} is a CNAME to {cname[0]['value']}, not an address record")
             continue
         if foreign and not any(r["value"] == d.ip for r in mine):
-            done("conflict", f"{host} already points to {', '.join(sorted({r['value'] for r in foreign}))} (a record Netlens did not create). It is left alone: choose another DNS name for this device or take the record over by hand")
+            done(
+                "conflict",
+                f"{host} already points to {', '.join(sorted({r['value'] for r in foreign}))} (a record Netlens did not create). It is left alone: choose another DNS name for this device or take the record over by hand",
+            )
             continue
         # this address already has a name from someone else (a Windows machine that registered itself under its own name)
         foreign_elsewhere = [r for r in other_names if not ours(r)]
@@ -356,7 +367,19 @@ def build_plan(devices: list[DnsDevice], snapshot: dict, settings: DnsSettings, 
             alias_item_id = f"{'s' if a.fqdn else 'c'}:{a.key}"
 
             def alias_item(state: str, reason: str, changes: list[dict] | None = None) -> None:
-                items.append({"id": alias_item_id, "device_id": None, "device": f"{a.what} {a.label}", "name": fq, "zone": zone, "ip": None, "state": state, "reason": reason, "changes": changes or []})
+                items.append(
+                    {
+                        "id": alias_item_id,
+                        "device_id": None,
+                        "device": f"{a.what} {a.label}",
+                        "name": fq,
+                        "zone": zone,
+                        "ip": None,
+                        "state": state,
+                        "reason": reason,
+                        "changes": changes or [],
+                    }
+                )
 
             def alias_change(action: str, value: str, old: str | None = None) -> dict:
                 return {"id": f"{alias_item_id}:{action}:CNAME:{fq}", "action": action, "zone": zone, "name": fq, "type": "CNAME", "value": value, "old_value": old, "comment": settings.marker}
@@ -396,12 +419,32 @@ def build_plan(devices: list[DnsDevice], snapshot: dict, settings: DnsSettings, 
         key = (r["zone"], r["name"], r["type"], r["value"])
         if r["type"] in ("A", "PTR", "CNAME") and ours(r) and key not in claimed:
             delete = settings.remove and zones.get(r["zone"], {}).get("writable")
-            items.append({
-                "id": f"o:{r['type']}:{r['name']}:{r['value']}", "device_id": None, "name": r["name"], "zone": r["zone"], "ip": r["value"] if r["type"] == "A" else None,
-                "state": "delete" if delete else "orphan",
-                "reason": "Netlens made this record, but no device wants it any more" + ("" if delete else " (removing records is off)"),
-                "changes": [{"id": f"o:delete:{r['type']}:{r['name']}:{r['value']}", "action": "delete", "zone": r["zone"], "name": r["name"], "type": r["type"], "value": r["value"], "old_value": None, "comment": settings.marker}] if delete else [],
-            })
+            items.append(
+                {
+                    "id": f"o:{r['type']}:{r['name']}:{r['value']}",
+                    "device_id": None,
+                    "name": r["name"],
+                    "zone": r["zone"],
+                    "ip": r["value"] if r["type"] == "A" else None,
+                    "state": "delete" if delete else "orphan",
+                    "reason": "Netlens made this record, but no device wants it any more"
+                    + ("" if delete else " (removing records is off)"),
+                    "changes": [
+                        {
+                            "id": f"o:delete:{r['type']}:{r['name']}:{r['value']}",
+                            "action": "delete",
+                            "zone": r["zone"],
+                            "name": r["name"],
+                            "type": r["type"],
+                            "value": r["value"],
+                            "old_value": None,
+                            "comment": settings.marker,
+                        }
+                    ]
+                    if delete
+                    else [],
+                }
+            )
 
     order = {s: i for i, s in enumerate(("conflict", "add", "update", "delete", "wait", "orphan", "skip", "self", "ok"))}
     items.sort(key=lambda i: (order[i["state"]], i["name"]))

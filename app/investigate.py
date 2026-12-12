@@ -16,13 +16,14 @@ import json
 import re
 import sqlite3
 import statistics
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app import incidents, insights, tsdb
 from app.notify import channels as ch
+from app.stamps import STAMP
+from app.stamps import parse as _ts
 
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 BEFORE = timedelta(hours=3)             # what happened before the first alert counts as "the lead-up"
 LOOKBACK = 48 * 3600                    # how far back a reading is examined
 MAX_DEVICES = 6
@@ -36,10 +37,6 @@ SYSTEM = ("You write a short report (at most six plain sentences) for the admini
           "Use only the facts in the JSON, in this order: what happened and to which device, the probable cause and the evidence for it, what was affected as a result, "
           "and, last and in one short sentence, whether the administrator was warned. Leave out the devices listed as unrelated. "
           "Invent no causes, times, numbers or devices; if the facts name no cause, say that none stands out.")
-
-
-def _ts(text: str) -> datetime:
-    return datetime.strptime(text, STAMP).replace(tzinfo=timezone.utc)
 
 
 def _clock(when: datetime) -> str:
@@ -91,7 +88,16 @@ def surge(points: list[list[float]]) -> dict[str, Any] | None:
     if peak[1] - base < 1e6 or peak[1] < 5 * max(base, 1.0):
         return {"kind": "steady", "first": round(base), "last": round(pts[-1][1]), "peak": round(peak[1])}
     onset = next(t for t, v in pts if v > base + (peak[1] - base) / 3)
-    return {"kind": "surge", "from_value": round(base), "to_value": round(peak[1]), "at": int(onset), "seconds": int(peak[0] - onset), "first": round(base), "last": round(pts[-1][1]), "peak": round(peak[1])}
+    return {
+        "kind": "surge",
+        "from_value": round(base),
+        "to_value": round(peak[1]),
+        "at": int(onset),
+        "seconds": int(peak[0] - onset),
+        "first": round(base),
+        "last": round(pts[-1][1]),
+        "peak": round(peak[1]),
+    }
 
 
 def _timeline(conn: sqlite3.Connection, device_id: int, since: str, until: str) -> list[dict[str, Any]]:
@@ -144,7 +150,16 @@ def _readings(conn: sqlite3.Connection, device_id: int, start: datetime, end: da
         if sh["kind"] in ("step", "surge") and not (start - timedelta(hours=4)).timestamp() <= sh["at"] <= (end + timedelta(hours=1)).timestamp():
             continue                                  # it moved, but at another time: not part of this story
         st = states.get((metric, label))
-        out.append({"metric": metric, "label": label, "level": st["level"] if st else "ok", "now": round(st["value"], 1) if st and st["value"] is not None else sh.get("last"), "unit": UNITS[metric], "shape": sh})
+        out.append(
+            {
+                "metric": metric,
+                "label": label,
+                "level": st["level"] if st else "ok",
+                "now": round(st["value"], 1) if st and st["value"] is not None else sh.get("last"),
+                "unit": UNITS[metric],
+                "shape": sh,
+            }
+        )
     return out[:8]
 
 
@@ -156,11 +171,24 @@ def _suspects(conn: sqlite3.Connection, device_ids: list[int], onset: datetime, 
     """What else was going on at the same time on the same machine: a scan, a (re)started container, a backup, a maintenance window."""
     out = []
     lo, hi = (onset - timedelta(minutes=45)).strftime(STAMP), (max(end, onset) + timedelta(hours=2)).strftime(STAMP)
-    guests = [dict(r) for r in conn.execute("SELECT plugin_id, name, host_device_id, device_id, details FROM hypervisor_guests WHERE host_device_id IN (%s)" % ",".join("?" * len(device_ids)), device_ids)] if device_ids else []
+    guests = (
+        [
+            dict(r)
+            for r in conn.execute(
+                "SELECT plugin_id, name, host_device_id, device_id, details FROM hypervisor_guests WHERE host_device_id IN (%s)"
+                % ",".join("?" * len(device_ids)),
+                device_ids,
+            )
+        ]
+        if device_ids
+        else []
+    )
     # a vulnerability scanner that reported during the incident; it runs here when its containers are guests of the affected machine
     for srv in conn.execute("SELECT plugin_id, server_id, name FROM vuln_servers"):
-        row = conn.execute("SELECT MIN(last_seen) a, MAX(last_seen) b, COUNT(*) n, COUNT(DISTINCT host_ip) hosts FROM vuln_findings WHERE plugin_id = ? AND server_id = ? AND last_seen >= ? AND last_seen <= ?",
-                           (srv["plugin_id"], srv["server_id"], lo, hi)).fetchone()
+        row = conn.execute(
+            "SELECT MIN(last_seen) a, MAX(last_seen) b, COUNT(*) n, COUNT(DISTINCT host_ip) hosts FROM vuln_findings WHERE plugin_id = ? AND server_id = ? AND last_seen >= ? AND last_seen <= ?",
+            (srv["plugin_id"], srv["server_id"], lo, hi),
+        ).fetchone()
         if not row or not row["n"]:
             continue
         here = [g for g in guests if srv["plugin_id"].lower() in g["name"].lower() or srv["name"].lower() in g["name"].lower()]
@@ -207,7 +235,7 @@ def _told(conn: sqlite3.Connection, kind: str, when: datetime) -> dict[str, Any]
 
 
 def investigate(conn: sqlite3.Connection, incident_id: int, now: datetime | None = None) -> dict[str, Any] | None:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     found = next((i for i in incidents.incidents(conn, 30, now=now) if i["id"] == incident_id), None)
     if found is None:
         return None
@@ -230,7 +258,7 @@ def investigate(conn: sqlite3.Connection, incident_id: int, now: datetime | None
         d["readings"] = _readings(conn, d["id"], start, end, now)
 
     # 2. what moved first: the earliest jump of a reading, and the machine that hosts the other one
-    onsets = {d["id"]: min((datetime.fromtimestamp(r["shape"]["at"], timezone.utc) for r in d["readings"] if r["shape"]["kind"] in ("step", "surge") and r["metric"] != "disk_pct"), default=None) for d in core}
+    onsets = {d["id"]: min((datetime.fromtimestamp(r["shape"]["at"], UTC) for r in d["readings"] if r["shape"]["kind"] in ("step", "surge") and r["metric"] != "disk_pct"), default=None) for d in core}
     onset = min((o for o in onsets.values() if o), default=None)
     findings: list[dict[str, str]] = []
     for d in core:
@@ -238,19 +266,38 @@ def investigate(conn: sqlite3.Connection, incident_id: int, now: datetime | None
             sh = rd["shape"]
             what = f"{WORDS.get(rd['metric'], rd['metric'])}{' on ' + rd['label'] if rd['label'] else ''} of {d['name']}"
             if sh["kind"] == "step":
-                at = datetime.fromtimestamp(sh["at"], timezone.utc)
-                findings.append({"level": "fact", "text": f"The {what} jumped from {sh['from_value']}{rd['unit']} to {sh['to_value']}{rd['unit']} in {_minutes(sh['seconds'])}, starting {_clock(at)}."})
+                at = datetime.fromtimestamp(sh["at"], UTC)
+                findings.append(
+                    {
+                        "level": "fact",
+                        "text": f"The {what} jumped from {sh['from_value']}{rd['unit']} to {sh['to_value']}{rd['unit']} in {_minutes(sh['seconds'])}, starting {_clock(at)}.",
+                    }
+                )
                 slope = sh.get("slope_before_per_day")
                 warned = conn.execute("SELECT 1 FROM events WHERE device_id = ? AND kind IN ('capacity_warning', 'capacity_critical') AND ts < ? LIMIT 1", (d["id"], found["start"])).fetchone()
                 if rd["metric"] == "disk_pct" and slope is not None and slope > 0.2:
                     days = (100 - sh["from_value"]) / slope
-                    findings.append({"level": "fact", "text": f"Before the jump it was growing about {slope} points a day" + (f", which would have filled it in about {days:.0f} days" if days < 60 else "") + "."
-                                     + (" The disk forecast did not warn: it fits a straight line through 30 days and smooths out a recent change." if days < 14 and not warned else "")})
-                first = conn.execute("SELECT MIN(ts) FROM events WHERE device_id = ? AND kind IN ('metric_warning', 'metric_critical', 'anomaly', 'capacity_warning', 'capacity_critical') AND ts >= ?", (d["id"], (at - timedelta(hours=1)).strftime(STAMP))).fetchone()[0]
+                    findings.append(
+                        {
+                            "level": "fact",
+                            "text": f"Before the jump it was growing about {slope} points a day"
+                            + (f", which would have filled it in about {days:.0f} days" if days < 60 else "")
+                            + "."
+                            + (
+                                " The disk forecast did not warn: it fits a straight line through 30 days and smooths out a recent change."
+                                if days < 14 and not warned
+                                else ""
+                            ),
+                        }
+                    )
+                first = conn.execute(
+                    "SELECT MIN(ts) FROM events WHERE device_id = ? AND kind IN ('metric_warning', 'metric_critical', 'anomaly', 'capacity_warning', 'capacity_critical') AND ts >= ?",
+                    (d["id"], (at - timedelta(hours=1)).strftime(STAMP)),
+                ).fetchone()[0]
                 if first and _ts(first) > at:
                     findings.append({"level": "fact", "text": f"The first alert about {d['name']} came {_minutes((_ts(first) - at).total_seconds())} after the jump began."})
             elif sh["kind"] == "surge":
-                at = datetime.fromtimestamp(sh["at"], timezone.utc)
+                at = datetime.fromtimestamp(sh["at"], UTC)
                 findings.append({"level": "fact", "text": f"The {what} rose from {_bits(sh['from_value'])} to {_bits(sh['to_value'])} from {_clock(at)}."})
             elif sh["kind"] == "climb":
                 findings.append({"level": "fact", "text": f"The {what} climbed from {sh['from_value']}{rd['unit']} to {sh['to_value']}{rd['unit']}, about {sh['per_day']} points a day."})
@@ -275,7 +322,12 @@ def investigate(conn: sqlite3.Connection, incident_id: int, now: datetime | None
             continue
         a, b = onsets.get(d["id"]), onsets.get(mine["id"])
         if a and b and a < b:
-            findings.append({"level": "cause", "text": f"{mine['name']} is the host of {d['name']} and its load followed {_minutes((b - a).total_seconds())} later: the problem started inside {d['name']} and shows through on {mine['name']}, not the other way round."})
+            findings.append(
+                {
+                    "level": "cause",
+                    "text": f"{mine['name']} is the host of {d['name']} and its load followed {_minutes((b - a).total_seconds())} later: the problem started inside {d['name']} and shows through on {mine['name']}, not the other way round.",
+                }
+            )
         elif a and not b:
             findings.append({"level": "cause", "text": f"{mine['name']} is the host of {d['name']}; its own alerts are the load of {d['name']} showing through, not a separate problem."})
         elif b and a and b < a:
@@ -291,16 +343,37 @@ def investigate(conn: sqlite3.Connection, incident_id: int, now: datetime | None
     for d in core:
         for t in sorted(d["timeline"], key=lambda t: -t["count"]):
             if t["kind"] in ("container_restarting", "container_unhealthy", "container_stopped") and t["count"] >= 2:
-                findings.append({"level": "cause", "text": f"Probable cause: {t['text'] or t['kind']} ({t['count']} alerts on {d['name']} between {_clock(_ts(t['ts']))} and {_clock(_ts(t['last']))}). A container in a restart loop is a common reason for a disk to fill or a host to slow down."})
+                findings.append(
+                    {
+                        "level": "cause",
+                        "text": f"Probable cause: {t['text'] or t['kind']} ({t['count']} alerts on {d['name']} between {_clock(_ts(t['ts']))} and {_clock(_ts(t['last']))}). A container in a restart loop is a common reason for a disk to fill or a host to slow down.",
+                    }
+                )
                 break
 
     # 4. what it did to the rest: services that failed meanwhile
     if onset:
-        down = [r for r in conn.execute("SELECT ts, detail FROM events WHERE kind = 'service_down' AND ts >= ? AND ts <= ? ORDER BY id", (onset.strftime(STAMP), (end + timedelta(minutes=30)).strftime(STAMP)))]
+        down = [
+            r
+            for r in conn.execute(
+                "SELECT ts, detail FROM events WHERE kind = 'service_down' AND ts >= ? AND ts <= ? ORDER BY id",
+                (onset.strftime(STAMP), (end + timedelta(minutes=30)).strftime(STAMP)),
+            )
+        ]
         if down:
-            findings.append({"level": "impact", "text": "Service checks that failed meanwhile: " + "; ".join(f"{(r['detail'] or '')[:70]} at {r['ts'][11:16]}" for r in down[:4]) + ". They may be a result of the overload."})
+            findings.append(
+                {
+                    "level": "impact",
+                    "text": "Service checks that failed meanwhile: "
+                    + "; ".join(f"{(r['detail'] or '')[:70]} at {r['ts'][11:16]}" for r in down[:4])
+                    + ". They may be a result of the overload.",
+                }
+            )
     for d in core:
-        slow = conn.execute("SELECT detail FROM events WHERE kind = 'anomaly' AND ts >= ? AND ts <= ? AND device_id != ? AND detail LIKE '%response time%' ORDER BY id LIMIT 1", ((onset or start).strftime(STAMP), until, d["id"])).fetchone()
+        slow = conn.execute(
+            "SELECT detail FROM events WHERE kind = 'anomaly' AND ts >= ? AND ts <= ? AND device_id != ? AND detail LIKE '%response time%' ORDER BY id LIMIT 1",
+            ((onset or start).strftime(STAMP), until, d["id"]),
+        ).fetchone()
         if slow:
             findings.append({"level": "impact", "text": f"Elsewhere: {slow['detail'][:140]}."})
             break
@@ -340,8 +413,18 @@ def investigate(conn: sqlite3.Connection, incident_id: int, now: datetime | None
         names_ok = False
     facts = {"title": title, "start": found["start"], "end": found["end"], "over": found["resolved"], "devices": names_core, "unrelated_devices": [u["name"] for u in unrelated],
              "findings": [(f.get("llm_text") or "A finding with names was withheld.") if f.get("private") and not names_ok else f["text"] for f in findings if f["level"] != "noise"][:12]}
-    return {"id": found["id"], "title": title, "start": found["start"], "end": found["end"], "resolved": found["resolved"], "devices": core, "unrelated": [{"id": u["id"], "name": u["name"], "why": u["why"]} for u in unrelated],
-            "notifications": told, "findings": findings, "facts": facts}
+    return {
+        "id": found["id"],
+        "title": title,
+        "start": found["start"],
+        "end": found["end"],
+        "resolved": found["resolved"],
+        "devices": core,
+        "unrelated": [{"id": u["id"], "name": u["name"], "why": u["why"]} for u in unrelated],
+        "notifications": told,
+        "findings": findings,
+        "facts": facts,
+    }
 
 
 def narrate(conn: sqlite3.Connection, report: dict, ask=None) -> str | None:

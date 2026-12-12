@@ -11,13 +11,16 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import logging
 import re
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.db import get_setting, utcnow
 from app.scanner.netinfo import run_ip
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 SETTING = "ipv6.enabled"
@@ -99,7 +102,7 @@ async def _echo(interface: str, nmap_path: str = "nmap", timeout: float = 25.0) 
         return
     try:
         await asyncio.wait_for(proc.wait(), timeout=timeout)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         try:
             proc.kill()
         except ProcessLookupError:
@@ -115,8 +118,6 @@ async def collect(ip_path: str = "ip", nmap_path: str = "nmap") -> list[dict[str
 
 def apply(conn: sqlite3.Connection, entries: list[dict[str, str]], now: str | None = None) -> dict[str, int]:
     """Attach the addresses to the devices with that MAC address; forget addresses not seen for KEEP_DAYS days."""
-    from datetime import datetime, timedelta, timezone
-
     now = now or utcnow()
     known = {r["mac"].lower(): r["id"] for r in conn.execute("SELECT id, mac FROM devices WHERE mac IS NOT NULL")}
     attached = unknown = 0
@@ -130,7 +131,7 @@ def apply(conn: sqlite3.Connection, entries: list[dict[str, str]], now: str | No
             "INSERT INTO device_ipv6 (device_id, ip, scope, first_seen, last_seen) VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT(device_id, ip) DO UPDATE SET last_seen = excluded.last_seen", (device_id, e["ip"], scope, now, now))
         attached += 1
-    cutoff = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = (datetime.strptime(now, STAMP).replace(tzinfo=UTC) - timedelta(days=KEEP_DAYS)).strftime(STAMP)
     conn.execute("DELETE FROM device_ipv6 WHERE last_seen < ?", (cutoff,))
     conn.commit()
     return {"attached": attached, "unknown": unknown}
@@ -160,8 +161,6 @@ async def after_scan(db_path: str) -> None:
 
 
 def set_status(conn: sqlite3.Connection, doc: dict[str, Any]) -> None:
-    import json
-
     from app.db import set_setting
 
     set_setting(conn, "ipv6.status", json.dumps(doc))

@@ -15,18 +15,16 @@ from __future__ import annotations
 import sqlite3
 from collections import Counter
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.db import utcnow
+from app.stamps import STAMP
+from app.stamps import parse as _ts
 
 TTL = timedelta(hours=1)          # an entry older than this is not used any more (the host may have gone, or got another address)
 MAX_IPS_PER_MAC = 8               # a MAC that answers for more addresses than this is a router or a NAT, not a host
 AUTO_TYPES = ("router", "switch")  # devices whose ARP table is read without being asked
-
-
-def _ts(text: str) -> datetime:
-    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
 def usable_mac(mac: str) -> bool:
@@ -50,14 +48,14 @@ def learn(conn: sqlite3.Connection, device_id: int | None, entries: list[tuple[s
             "ON CONFLICT(ip) DO UPDATE SET mac = excluded.mac, device_id = excluded.device_id, iface = excluded.iface, seen = excluded.seen, source = excluded.source",
             (ip, mac.lower(), device_id, iface, now, source))
         kept += 1
-    conn.execute("DELETE FROM arp_cache WHERE seen < ?", ((_ts(now) - 2 * TTL).strftime("%Y-%m-%dT%H:%M:%SZ"),))
+    conn.execute("DELETE FROM arp_cache WHERE seen < ?", ((_ts(now) - 2 * TTL).strftime(STAMP),))
     conn.commit()
     return kept
 
 
 def fresh(conn: sqlite3.Connection, now: str | None = None) -> dict[str, str]:
     """{ip: mac} of the entries that can be used now."""
-    limit = ((_ts(now) if now else datetime.now(timezone.utc)) - TTL).strftime("%Y-%m-%dT%H:%M:%SZ")
+    limit = ((_ts(now) if now else datetime.now(UTC)) - TTL).strftime(STAMP)
     rows = {r["ip"]: r["mac"] for r in conn.execute("SELECT ip, mac FROM arp_cache WHERE seen >= ?", (limit,))}
     crowd = Counter(rows.values())
     return {ip: mac for ip, mac in rows.items() if crowd[mac] <= MAX_IPS_PER_MAC}

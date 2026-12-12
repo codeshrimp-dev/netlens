@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import json
-import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app import credstore, tsdb
-from app.auth import identify
 from app.api.devices import get_conn
+from app.auth import identify
 from app.hostmetrics import service as hm
 from app.hostmetrics.snmp import GROUP_TITLES
 

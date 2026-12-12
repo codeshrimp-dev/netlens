@@ -11,24 +11,30 @@ from __future__ import annotations
 import json
 import random
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app import dbengine
 from app.db import get_setting, insert_id, set_setting
 from app.demo import network as net
-from app.demo.network import ALWAYS_ON, BY_KEY, DEVICES, DOMAIN, GROUPS, REVERSE_ZONE, chain, ip, mac
+from app.demo.network import (
+    ALWAYS_ON,
+    BY_KEY,
+    DEVICES,
+    DOMAIN,
+    GROUPS,
+    REVERSE_ZONE,
+    chain,
+    ip,
+    mac,
+)
+from app.stamps import STAMP, fmt  # noqa: F401 - STAMP is read from here by the live demo
 
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 HISTORY_DAYS = 30
 STEP = timedelta(minutes=30)
 KEEP = ("schema_version", "users", "sessions", "api_tokens")
 DEMO_USER, DEMO_PASSWORD = "demo", "netlens-demo"
 PLUGIN_DIR = Path(__file__).resolve().parent / "plugins"
-
-
-def fmt(moment: datetime) -> str:
-    return moment.strftime(STAMP)
 
 
 # ----------------------------------------------------------------------------- outages
@@ -192,20 +198,45 @@ def _other_events(ids, now, rng) -> list[tuple[str, int | None, str, str | None]
         if s.key in ("ph_ben", "tv_kids", "cam_attic", "p1"):
             out.append((at(rng.randint(2, 9), rng.randint(8, 20), rng.randint(0, 59)), ids[s.key], "device_new", f"{ip(s)} {s.vendor}"))
     out += [
-        (at(20, 8), ids["ph_anna"], "ip_changed", "192.168.42.201 -> 192.168.42.127"), (at(11, 21), ids["pc_guest"], "ip_changed", "192.168.42.188 -> 192.168.42.122"),
-        (at(6, 7), ids["tab_k"], "ip_changed", "192.168.42.230 -> 192.168.42.125"), (at(15, 12), ids["pve"], "os_changed", "Linux 6.5 (Proxmox VE) -> Linux 6.8 (Proxmox VE)"),
-        (at(8, 4), ids["rpi_docker"], "os_changed", "Linux 6.1 (Debian 12) -> Linux 6.6 (Debian 12)"), (at(12, 3, 31), ids["gw"], "os_changed", "Linux 5.4.0 -> Linux 5.4.1"),
-        (at(13, 15), ids["media"], "port_opened", "tcp/8096 (http, Jellyfin) opened"), (at(5, 9), ids["docker1"], "port_opened", "tcp/8222 (http, Vaultwarden) opened"),
-        (at(3, 16), ids["lab"], "port_unexpected", "tcp/5900 (vnc) opened on a device that had no open ports of this kind"), (at(10, 14), ids["printer"], "port_closed", "tcp/515 (printer) closed"),
-        (at(2, 18), ids["ph_ben"], "wifi_roamed", "mesh-attic -> mesh-basement (5 GHz)"), (at(2, 7), ids["tab_k"], "wifi_roamed", "mesh-basement -> mesh-guestroom (2.4 GHz)"),
-        (at(1, 19), ids["ph_anna"], "wifi_roamed", "mesh-basement -> mesh-guestroom (5 GHz)"), (at(7, 20), ids["pc_ben"], "wifi_roamed", "mesh-basement -> mesh-attic (5 GHz)"),
-        (at(9, 19, 31), None, "service_down", "Home Assistant (http://192.168.42.70:8123/) is down: timed out"), (at(9, 20, 12), None, "service_up", "Home Assistant (http://192.168.42.70:8123/) is up again"),
-        (at(4, 14, 5), None, "service_down", "Garden switch (tcp 192.168.42.12:80) is down: connection refused"), (at(4, 16, 3), None, "service_up", "Garden switch (tcp 192.168.42.12:80) is up again"),
-        (at(2, 5, 11), None, "service_down", "Public site (https://www.example.net/) is down: HTTP 502"), (at(2, 5, 20), None, "service_up", "Public site (https://www.example.net/) is up again"),
+        (at(20, 8), ids["ph_anna"], "ip_changed", "192.168.42.201 -> 192.168.42.127"),
+        (at(11, 21), ids["pc_guest"], "ip_changed", "192.168.42.188 -> 192.168.42.122"),
+        (at(6, 7), ids["tab_k"], "ip_changed", "192.168.42.230 -> 192.168.42.125"),
+        (at(15, 12), ids["pve"], "os_changed", "Linux 6.5 (Proxmox VE) -> Linux 6.8 (Proxmox VE)"),
+        (at(8, 4), ids["rpi_docker"], "os_changed", "Linux 6.1 (Debian 12) -> Linux 6.6 (Debian 12)"),
+        (at(12, 3, 31), ids["gw"], "os_changed", "Linux 5.4.0 -> Linux 5.4.1"),
+        (at(13, 15), ids["media"], "port_opened", "tcp/8096 (http, Jellyfin) opened"),
+        (at(5, 9), ids["docker1"], "port_opened", "tcp/8222 (http, Vaultwarden) opened"),
+        (
+            at(3, 16),
+            ids["lab"],
+            "port_unexpected",
+            "tcp/5900 (vnc) opened on a device that had no open ports of this kind",
+        ),
+        (at(10, 14), ids["printer"], "port_closed", "tcp/515 (printer) closed"),
+        (at(2, 18), ids["ph_ben"], "wifi_roamed", "mesh-attic -> mesh-basement (5 GHz)"),
+        (at(2, 7), ids["tab_k"], "wifi_roamed", "mesh-basement -> mesh-guestroom (2.4 GHz)"),
+        (at(1, 19), ids["ph_anna"], "wifi_roamed", "mesh-basement -> mesh-guestroom (5 GHz)"),
+        (at(7, 20), ids["pc_ben"], "wifi_roamed", "mesh-basement -> mesh-attic (5 GHz)"),
+        (at(9, 19, 31), None, "service_down", "Home Assistant (http://192.168.42.70:8123/) is down: timed out"),
+        (at(9, 20, 12), None, "service_up", "Home Assistant (http://192.168.42.70:8123/) is up again"),
+        (at(4, 14, 5), None, "service_down", "Garden switch (tcp 192.168.42.12:80) is down: connection refused"),
+        (at(4, 16, 3), None, "service_up", "Garden switch (tcp 192.168.42.12:80) is up again"),
+        (at(2, 5, 11), None, "service_down", "Public site (https://www.example.net/) is down: HTTP 502"),
+        (at(2, 5, 20), None, "service_up", "Public site (https://www.example.net/) is up again"),
         (at(1, 11), ids["rpi_docker"], "container_restarting", "esphome on rpi-docker keeps restarting (7 restarts)"),
         (at(3, 2, 14), ids["docker1"], "container_stopped", "watchtower on docker-lxc1 stopped (exit code 0)"),
-        (at(5, 8), ids["pve"], "guest_update_available", "An update is available for the virtual machine media-vm on pve-nuc (jellyfin 10.9.11)"),
-        (at(1, 6), None, "cert_expiring", "The certificate cloud.example.net expires in 6 days (used by cloud.example.net)"),
+        (
+            at(5, 8),
+            ids["pve"],
+            "guest_update_available",
+            "An update is available for the virtual machine media-vm on pve-nuc (jellyfin 10.9.11)",
+        ),
+        (
+            at(1, 6),
+            None,
+            "cert_expiring",
+            "The certificate cloud.example.net expires in 6 days (used by cloud.example.net)",
+        ),
         (at(2, 9), None, "dns_registered", "Registered 4 names in DNS (3 added, 1 updated)"),
         (at(6, 3, 12), None, "login_failed", "5 wrong passwords in 60 seconds from 203.0.113.45"),
         (at(14, 6), None, "dhcp_rogue", "A new DHCP server answered: 192.168.42.99 (not one of the known servers)"),
@@ -293,7 +324,19 @@ def _install_plugins(conn, data_dir: Path, ids, now) -> None:
         config.update({k: v for k, v in overrides.items() if k in config})
         set_setting(conn, f"plugin.{plugin_id}", json.dumps({"enabled": True, "config": config}))
         set_setting(conn, f"plugin.{plugin_id}.status", json.dumps({"ts": ts, "ok": True, **status}))
-        set_setting(conn, f"plugin.{plugin_id}.install", json.dumps({"source": source, "version": plugin.manifest["version"], "sha256": "0" * 64, "level": None, "installed": fmt(now - timedelta(days=21))}))
+        set_setting(
+            conn,
+            f"plugin.{plugin_id}.install",
+            json.dumps(
+                {
+                    "source": source,
+                    "version": plugin.manifest["version"],
+                    "sha256": "0" * 64,
+                    "level": None,
+                    "installed": fmt(now - timedelta(days=21)),
+                }
+            ),
+        )
 
     set_setting(conn, "storagemap.enabled", "1")          # the demo shows the (experimental) storage map; its data is made up
     dest = data_dir / "plugins"
@@ -302,23 +345,88 @@ def _install_plugins(conn, data_dir: Path, ids, now) -> None:
         if target.exists():
             shutil.rmtree(target)
         shutil.copytree(PLUGIN_DIR / plugin_id, target)
-    state("proxmox", dest / "proxmox", {"servers": [{"id": "s1", "host": f"https://{net.SUBNET}.30:8006", "token_id": "netlens@pve!demo", "token_secret": "demo-secret", "username": "", "password": ""}], "verify_tls": False},
-          {"hosts": 1, "hosts_matched": 1, "guests": 7, "guests_matched": 7, "links": 7})
-    state("asus", dest / "asus", {"url": f"https://{net.SUBNET}.1:8443", "username": "netlens", "password": "demo-password", "verify_tls": False}, {"nodes": 4, "clients": 17, "links": 17, "samples": 10, "roams": 4})
-    state("docker", dest / "docker", {"servers": [{"id": "s1", "host": f"http://{net.SUBNET}.33:2375", "lan": ""}, {"id": "s2", "host": f"http://{net.SUBNET}.71:2375", "lan": ""}], "check_image_updates": True},
-          {"hosts": 2, "hosts_matched": 2, "guests": 22, "guests_matched": 0, "links": 0})
-    state("truenas", dest / "truenas", {"servers": [{"id": "s1", "host": f"https://{net.SUBNET}.31", "api_key": "demo-key"}]}, {"hosts": 1, "hosts_matched": 1, "guests": 3, "guests_matched": 0, "links": 0})
-    state("hyperv", dest / "hyperv", {"servers": [{"id": "s1", "host": f"{net.SUBNET}.41", "username": "netlens", "password": "demo-password", "lan": ""}]}, {"hosts": 1, "hosts_matched": 1, "guests": 1, "guests_matched": 1, "links": 1})
+    state(
+        "proxmox",
+        dest / "proxmox",
+        {
+            "servers": [
+                {
+                    "id": "s1",
+                    "host": f"https://{net.SUBNET}.30:8006",
+                    "token_id": "netlens@pve!demo",
+                    "token_secret": "demo-secret",
+                    "username": "",
+                    "password": "",
+                }
+            ],
+            "verify_tls": False,
+        },
+        {"hosts": 1, "hosts_matched": 1, "guests": 7, "guests_matched": 7, "links": 7},
+    )
+    state(
+        "asus",
+        dest / "asus",
+        {
+            "url": f"https://{net.SUBNET}.1:8443",
+            "username": "netlens",
+            "password": "demo-password",
+            "verify_tls": False,
+        },
+        {"nodes": 4, "clients": 17, "links": 17, "samples": 10, "roams": 4},
+    )
+    state(
+        "docker",
+        dest / "docker",
+        {
+            "servers": [
+                {"id": "s1", "host": f"http://{net.SUBNET}.33:2375", "lan": ""},
+                {"id": "s2", "host": f"http://{net.SUBNET}.71:2375", "lan": ""},
+            ],
+            "check_image_updates": True,
+        },
+        {"hosts": 2, "hosts_matched": 2, "guests": 22, "guests_matched": 0, "links": 0},
+    )
+    state(
+        "truenas",
+        dest / "truenas",
+        {"servers": [{"id": "s1", "host": f"https://{net.SUBNET}.31", "api_key": "demo-key"}]},
+        {"hosts": 1, "hosts_matched": 1, "guests": 3, "guests_matched": 0, "links": 0},
+    )
+    state(
+        "hyperv",
+        dest / "hyperv",
+        {
+            "servers": [
+                {"id": "s1", "host": f"{net.SUBNET}.41", "username": "netlens", "password": "demo-password", "lan": ""}
+            ]
+        },
+        {"hosts": 1, "hosts_matched": 1, "guests": 1, "guests_matched": 1, "links": 1},
+    )
     state("npm", dest / "npm", {"servers": [{"id": "s1", "host": f"http://{net.SUBNET}.73:81", "email": "netlens@home.example.net", "password": "demo-password", "lan": ""}], "create_checks": False},
           {"proxies": 1, "sites": 12, "sites_matched": 12, "certificates": 4, "expiring": 1, "checks": 0, "alerts": 1, "warnings": 0})
-    state("snmp", dest / "snmp", {"servers": [{"id": "s1", "host": f"{net.SUBNET}.10", "community": "public"}, {"id": "s2", "host": f"{net.SUBNET}.11", "community": "public"}, {"id": "s3", "host": f"{net.SUBNET}.12", "community": "public"}]},
-          {"switches": 3, "hosts": 3, "links": 6})
+    state(
+        "snmp",
+        dest / "snmp",
+        {
+            "servers": [
+                {"id": "s1", "host": f"{net.SUBNET}.10", "community": "public"},
+                {"id": "s2", "host": f"{net.SUBNET}.11", "community": "public"},
+                {"id": "s3", "host": f"{net.SUBNET}.12", "community": "public"},
+            ]
+        },
+        {"switches": 3, "hosts": 3, "links": 6},
+    )
     state("pbs", dest / "pbs", {"servers": [{"id": "s1", "host": f"https://{net.SUBNET}.32:8007", "token_id": "netlens@pbs!demo", "secret": "demo-secret", "fingerprint": ""}], "verify_tls": False},
           {"servers": 1, "stores": 1, "targets": 8, "problems": 2})
     state("greenbone", dest / "greenbone", {"servers": [{"id": "s1", "host": f"{net.SUBNET}.34", "username": "netlens", "password": "demo-password", "fingerprint": ""}]},
           {"servers": 1, "findings": 9, "matched": 9})
     state("homeassistant", dest / "homeassistant", {"url": f"http://{net.SUBNET}.70:8123", "token": "demo-token"}, {"servers": 1, "devices": 12})
-    state("technitium", dest / "technitium", {"servers": [{"id": "s1", "host": f"http://{net.SUBNET}.74:5380", "token": "demo-token"}]}, {"zones": 2, "records": 0, "managed": 0, "planned": 0, "conflicts": 0})
+    state(
+        "technitium",
+        dest / "technitium",
+        {"servers": [{"id": "s1", "host": f"http://{net.SUBNET}.74:5380", "token": "demo-token"}]},
+        {"zones": 2, "records": 0, "managed": 0, "planned": 0, "conflicts": 0},
+    )
 
 
 def _guests(conn, ids, now) -> None:
@@ -337,27 +445,75 @@ def _guests(conn, ids, now) -> None:
         ("106", "testvm", "qemu", 2, 2048, 20, "l26", "stopped")):
         s = BY_KEY[key]
         extra = {"update_available": True, "version": "10.9.11"} if key == "media" else {}
-        guest("proxmox", gid, s.name, kind, "pve-nuc", status, key, "pve", [mac(s)], [ip(s)], started=started if status == "running" else None, os=os_, cpus=cpus, memory_mb=mem, disk_gb=disk, autostart=key != "testvm", **extra)
+        guest(
+            "proxmox",
+            gid,
+            s.name,
+            kind,
+            "pve-nuc",
+            status,
+            key,
+            "pve",
+            [mac(s)],
+            [ip(s)],
+            started=started if status == "running" else None,
+            os=os_,
+            cpus=cpus,
+            memory_mb=mem,
+            disk_gb=disk,
+            autostart=key != "testvm",
+            **extra,
+        )
     s = BY_KEY["hvlab"]
     guest("hyperv", "6f1c9a3e-0000-4000-8000-00000000a001", s.name, "vm", "forge-hv", "running", "hvlab", "hv", [mac(s)], [ip(s)], started=started, cpus=2, memory_mb=4096, disk_gb=80, autostart=True)
     # containers: (host key, name, image, status, health, restarts, update available, published ports)
     containers = [
-        ("rpi_docker", "mosquitto", "eclipse-mosquitto:2", "running", None, 0, False, [(1883, 1883)]), ("rpi_docker", "zigbee2mqtt", "koenkk/zigbee2mqtt:1.40", "running", None, 0, True, [(8080, 8081)]),
-        ("rpi_docker", "esphome", "esphome/esphome:2024.9", "restarting", "unhealthy", 7, False, [(6052, 6052)]), ("rpi_docker", "node-red", "nodered/node-red:3.1", "running", "healthy", 0, False, [(1880, 1880)]),
-        ("rpi_docker", "watchtower", "containrrr/watchtower:1.7", "exited", None, 0, False, []), ("rpi_docker", "portainer-agent", "portainer/agent:2.21", "running", None, 0, True, [(9001, 9001)]),
-        ("docker1", "grafana", "grafana/grafana:11.2", "running", "healthy", 0, False, [(3000, 3000)]), ("docker1", "prometheus", "prom/prometheus:v2.54", "running", "healthy", 0, False, [(9090, 9090)]),
-        ("docker1", "loki", "grafana/loki:3.1", "running", None, 0, False, [(3100, 3100)]), ("docker1", "vaultwarden", "vaultwarden/server:1.32", "running", "healthy", 0, True, [(80, 8222)]),
-        ("docker1", "uptime-kuma", "louislam/uptime-kuma:1", "running", "healthy", 0, False, [(3001, 3001)]), ("docker1", "paperless", "paperlessngx/paperless-ngx:2.12", "running", "healthy", 1, False, [(8000, 8000)]),
-        ("docker1", "immich-server", "ghcr.io/immich-app/immich-server:v1.116", "running", "healthy", 0, True, [(2283, 2283)]), ("docker1", "immich-db", "tensorchord/pgvecto-rs:pg14", "running", "healthy", 0, False, []),
-        ("docker1", "homepage", "ghcr.io/gethomepage/homepage:v0.9", "running", None, 0, False, [(3000, 3002)]), ("docker1", "netlens", "ghcr.io/codeshrimp-dev/netlens:latest", "running", "healthy", 0, False, [(8080, 8080)]),
-        ("docker1", "whoami", "traefik/whoami:v1.10", "running", None, 0, False, [(80, 8088)]), ("docker1", "dozzle", "amir20/dozzle:v8", "running", None, 0, False, [(8080, 8888)]),
-        ("docker1", "ntfy", "binwiederhier/ntfy:v2", "running", "healthy", 0, False, [(80, 8089)]), ("docker1", "changedetection", "dgtlmoon/changedetection.io:0.47", "running", None, 0, True, [(5000, 5000)]),
-        ("docker1", "frigate", "ghcr.io/blakeblackshear/frigate:0.14", "running", "healthy", 0, False, [(5000, 5001)]), ("docker1", "mealie", "hkotel/mealie:v1.12", "running", "healthy", 0, False, [(9000, 9925)]),
+        ("rpi_docker", "mosquitto", "eclipse-mosquitto:2", "running", None, 0, False, [(1883, 1883)]),
+        ("rpi_docker", "zigbee2mqtt", "koenkk/zigbee2mqtt:1.40", "running", None, 0, True, [(8080, 8081)]),
+        ("rpi_docker", "esphome", "esphome/esphome:2024.9", "restarting", "unhealthy", 7, False, [(6052, 6052)]),
+        ("rpi_docker", "node-red", "nodered/node-red:3.1", "running", "healthy", 0, False, [(1880, 1880)]),
+        ("rpi_docker", "watchtower", "containrrr/watchtower:1.7", "exited", None, 0, False, []),
+        ("rpi_docker", "portainer-agent", "portainer/agent:2.21", "running", None, 0, True, [(9001, 9001)]),
+        ("docker1", "grafana", "grafana/grafana:11.2", "running", "healthy", 0, False, [(3000, 3000)]),
+        ("docker1", "prometheus", "prom/prometheus:v2.54", "running", "healthy", 0, False, [(9090, 9090)]),
+        ("docker1", "loki", "grafana/loki:3.1", "running", None, 0, False, [(3100, 3100)]),
+        ("docker1", "vaultwarden", "vaultwarden/server:1.32", "running", "healthy", 0, True, [(80, 8222)]),
+        ("docker1", "uptime-kuma", "louislam/uptime-kuma:1", "running", "healthy", 0, False, [(3001, 3001)]),
+        ("docker1", "paperless", "paperlessngx/paperless-ngx:2.12", "running", "healthy", 1, False, [(8000, 8000)]),
+        (
+            "docker1",
+            "immich-server",
+            "ghcr.io/immich-app/immich-server:v1.116",
+            "running",
+            "healthy",
+            0,
+            True,
+            [(2283, 2283)],
+        ),
+        ("docker1", "immich-db", "tensorchord/pgvecto-rs:pg14", "running", "healthy", 0, False, []),
+        ("docker1", "homepage", "ghcr.io/gethomepage/homepage:v0.9", "running", None, 0, False, [(3000, 3002)]),
+        ("docker1", "netlens", "ghcr.io/codeshrimp-dev/netlens:latest", "running", "healthy", 0, False, [(8080, 8080)]),
+        ("docker1", "whoami", "traefik/whoami:v1.10", "running", None, 0, False, [(80, 8088)]),
+        ("docker1", "dozzle", "amir20/dozzle:v8", "running", None, 0, False, [(8080, 8888)]),
+        ("docker1", "ntfy", "binwiederhier/ntfy:v2", "running", "healthy", 0, False, [(80, 8089)]),
+        ("docker1", "changedetection", "dgtlmoon/changedetection.io:0.47", "running", None, 0, True, [(5000, 5000)]),
+        ("docker1", "frigate", "ghcr.io/blakeblackshear/frigate:0.14", "running", "healthy", 0, False, [(5000, 5001)]),
+        ("docker1", "mealie", "hkotel/mealie:v1.12", "running", "healthy", 0, False, [(9000, 9925)]),
     ]
     for host_key, name, image, status, health, restarts, update, ports in containers:
         host = BY_KEY[host_key]
-        details = {"image": image, "image_created": fmt(now - timedelta(days=40)), "health": health, "restarts": restarts, "started": started if status != "exited" else None,
-                   "network_driver": "bridge", "update_available": update, "image_checked": True, "restarting": status == "restarting", "ports": [{"container_port": c, "host_port": h, "proto": "tcp", "bind": "0.0.0.0"} for c, h in ports]}
+        details = {
+            "image": image,
+            "image_created": fmt(now - timedelta(days=40)),
+            "health": health,
+            "restarts": restarts,
+            "started": started if status != "exited" else None,
+            "network_driver": "bridge",
+            "update_available": update,
+            "image_checked": True,
+            "restarting": status == "restarting",
+            "ports": [{"container_port": c, "host_port": h, "proto": "tcp", "bind": "0.0.0.0"} for c, h in ports],
+        }
         details = {k: v for k, v in details.items() if v not in (None, "")}
         guest("docker", f"{ip(host)}:2375/{name}", name, "container", host.name, status, None, host_key, [], [], **details)
     for gid, name, status in (("instance:jellyfin", "jellyfin", "running"), ("instance:nextcloud", "nextcloud", "running"), ("instance:syncthing", "syncthing", "stopped")):
@@ -425,7 +581,14 @@ def _dns(conn, ids, now) -> None:
         s = BY_KEY[key]
         snapshot_records.append({"zone": zone, "name": f"{s.name}.{zone}", "type": "A", "value": ip(s), "ttl": 1200, "managed": False, "comment": ""})
     snapshot_records.append({"zone": zone, "name": f"nas.{zone}", "type": "CNAME", "value": f"truenas.{zone}", "ttl": 3600, "managed": False, "comment": ""})
-    snapshot = {"zones": [{"name": zone, "kind": "forward", "writable": True}, {"name": REVERSE_ZONE, "kind": "reverse", "writable": True}], "records": snapshot_records, "server": f"dns-lxc1 ({net.SUBNET}.74)"}
+    snapshot = {
+        "zones": [
+            {"name": zone, "kind": "forward", "writable": True},
+            {"name": REVERSE_ZONE, "kind": "reverse", "writable": True},
+        ],
+        "records": snapshot_records,
+        "server": f"dns-lxc1 ({net.SUBNET}.74)",
+    }
     set_setting(conn, "plugin.technitium.data", json.dumps(snapshot))
     managed = sum(1 for r in snapshot_records if r["managed"])
     set_setting(conn, "plugin.technitium.status", json.dumps({"ts": ts, "ok": True, "zones": 2, "records": len(snapshot_records), "managed": managed, "planned": 0, "conflicts": 0}))
@@ -460,13 +623,40 @@ def _speedtests(conn, now: datetime, rng: random.Random) -> None:
         up = rng.gauss(46 if slow else 48, 2.5)
         latency = rng.gauss(14 if slow else 10, 1.5)
         jitter = abs(rng.gauss(1.8, 0.7))
-        ok = i != 41                                              # one test that could not reach the server
-        rows.append((fmt(when), "internet", "Cloudflare", round(down, 1) if ok else None, round(up, 1) if ok else None, round(latency, 1) if ok else None, round(jitter, 2) if ok else None,
-                     1 if ok else 0, None if ok else "Could not reach the test server. Is the internet connection up?", json.dumps({"server": "Brussels", "server_code": "BRU", "isp": "Example Telecom", "country": "BE"}) if ok else "{}"))
+        ok = i != 41  # one test that could not reach the server
+        rows.append(
+            (
+                fmt(when),
+                "internet",
+                "Cloudflare",
+                round(down, 1) if ok else None,
+                round(up, 1) if ok else None,
+                round(latency, 1) if ok else None,
+                round(jitter, 2) if ok else None,
+                1 if ok else 0,
+                None if ok else "Could not reach the test server. Is the internet connection up?",
+                json.dumps({"server": "Brussels", "server_code": "BRU", "isp": "Example Telecom", "country": "BE"})
+                if ok
+                else "{}",
+            )
+        )
     runs = [("pc_anna", "iperf-in", 931, 936), ("pve", "iperf-in", 941, 940), ("nas", "iperf-in", 938, 939), ("pc_anna", "iperf-in", 929, 935), ("pve", "iperf-in", 940, 941)]
     for n, (key, kind, up, down) in enumerate(runs):
         when = now - timedelta(days=1 + n * 5, hours=n)
-        rows.append((fmt(when), kind, ip(BY_KEY[key]), round(down + rng.uniform(-6, 4), 1), round(up + rng.uniform(-6, 4), 1), None, None, 1, None, json.dumps({"streams": 4, "seconds": 10, "retransmits": rng.randint(0, 12)})))
+        rows.append(
+            (
+                fmt(when),
+                kind,
+                ip(BY_KEY[key]),
+                round(down + rng.uniform(-6, 4), 1),
+                round(up + rng.uniform(-6, 4), 1),
+                None,
+                None,
+                1,
+                None,
+                json.dumps({"streams": 4, "seconds": 10, "retransmits": rng.randint(0, 12)}),
+            )
+        )
     for n, (target, up, down) in enumerate((("192.168.42.31:5201", 912, 931), ("192.168.42.30:5201", 927, 934))):
         rows.append((fmt(now - timedelta(days=3 + n * 9)), "iperf-out", target, down, up, None, None, 1, None, json.dumps({"streams": 4, "seconds": 10, "direction": "both"})))
     for n, (label, down, up, lat) in enumerate((("Wi-Fi, kitchen tablet", 312.4, 188.9, 6.2), ("Wi-Fi, Anna's phone", 402.7, 251.3, 5.1), ("Wired, desk-anna", 934.5, 921.0, 1.1))):
@@ -475,7 +665,7 @@ def _speedtests(conn, now: datetime, rng: random.Random) -> None:
 
 
 def seed(conn, data_dir: Path, now: datetime | None = None) -> dict:
-    now = (now or datetime.now(timezone.utc)).replace(microsecond=0)
+    now = (now or datetime.now(UTC)).replace(microsecond=0)
     rng = random.Random(20261012)
     _wipe(conn)
     _ensure_user(conn)
@@ -511,7 +701,10 @@ def seed(conn, data_dir: Path, now: datetime | None = None) -> dict:
     from app.plugins.contract import validate_output
 
     dns_service.make_plan(conn, "technitium", validate_output("dns", json.loads(get_setting(conn, "plugin.technitium.data"))), fmt(now), persist=True)
-    conn.execute("INSERT INTO share_links (token, name, mode, show_ips, show_macs, created, views) VALUES (?, 'Status page', 'status', 0, 0, ?, 12)", ("demo-status-page-token-0123456789abcdef", fmt(now - timedelta(days=5))))
+    conn.execute(
+        "INSERT INTO share_links (token, name, mode, show_ips, show_macs, created, views) VALUES (?, 'Status page', 'status', 0, 0, ?, 12)",
+        ("demo-status-page-token-0123456789abcdef", fmt(now - timedelta(days=5))),
+    )
     conn.commit()
     from app import tsdb
     from app.demo import health

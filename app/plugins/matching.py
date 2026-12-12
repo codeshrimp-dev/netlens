@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Optional
 
-
-def norm_mac(mac: Optional[str]) -> Optional[str]:
+def norm_mac(mac: str | None) -> str | None:
     if not mac:
         return None
     return mac.lower().replace("-", ":").strip()
@@ -17,7 +15,7 @@ def match_hypervisor(output: dict, devices: list[dict]) -> dict:
     A host is found by its IP (then MAC); a guest by MAC first, then by IP. A device is never claimed twice and
     a host is never taken for a guest.
     """
-    hosts: dict[str, Optional[int]] = {}
+    hosts: dict[str, int | None] = {}
     host_device_ids: set[int] = set()
 
     for host in output.get("hosts", []):
@@ -37,7 +35,7 @@ def match_hypervisor(output: dict, devices: list[dict]) -> dict:
     guests = output.get("guests", [])
     ordered = sorted(guests, key=lambda g: (len(g["id"]), g["id"]))
     claimed: set[int] = set()
-    matched: dict[str, Optional[int]] = {}
+    matched: dict[str, int | None] = {}
 
     for guest in ordered:  # pass 1: MAC
         guest_macs = {norm_mac(m) for m in guest.get("macs", []) if norm_mac(m)}
@@ -85,7 +83,7 @@ def topology_links(output: dict, by_mac: dict[str, int], by_ip: dict[str, int]) 
     nodes = output.get("nodes", [])
     gateway = next((n for n in nodes if n["role"] == "gateway"), None)
 
-    def device_of_node(node: dict) -> Optional[int]:
+    def device_of_node(node: dict) -> int | None:
         for mac in node["macs"]:
             if mac in by_mac:
                 return by_mac[mac]

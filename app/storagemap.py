@@ -18,12 +18,12 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app import tsdb
+from app.stamps import STAMP
 
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 SPAN = 30 * 86400                 # growth is the change over at most the last 30 days (never projected from a shorter history)
 FRESH_MONITOR = 3 * 3600          # a disk reading older than this is not shown
 BACKUP_FRESH = 3 * 86400          # a backup older than this does not count as "backed up"
@@ -70,7 +70,7 @@ def content_of(name: str) -> str:
 
 def _epoch(stamp: str | None) -> float | None:
     try:
-        return datetime.strptime(stamp, STAMP).replace(tzinfo=timezone.utc).timestamp() if stamp else None
+        return datetime.strptime(stamp, STAMP).replace(tzinfo=UTC).timestamp() if stamp else None
     except ValueError:
         return None
 
@@ -168,8 +168,19 @@ def _remainder(parent: dict[str, Any], name: str = "Other") -> None:
     """Space of the parent that its children do not account for, as one block (a pool's data outside its shares, files directly in a folder)."""
     rest = parent["size"] - sum(c["size"] for c in parent["children"])
     if parent["children"] and rest > parent["size"] * MIN_LEAF:
-        parent["children"].append(_node(parent["id"] + "/~", name, "rest", rest, content=content_of(parent.get("path") or parent["name"]) if parent["kind"] != "disk" else "other", backup=parent["backup"], source=parent["source"],
-                                        device_id=parent["device_id"], private=parent["private"]))
+        parent["children"].append(
+            _node(
+                parent["id"] + "/~",
+                name,
+                "rest",
+                rest,
+                content=content_of(parent.get("path") or parent["name"]) if parent["kind"] != "disk" else "other",
+                backup=parent["backup"],
+                source=parent["source"],
+                device_id=parent["device_id"],
+                private=parent["private"],
+            )
+        )
 
 
 def _plugin_devices(ctx: _Ctx) -> dict[str, dict[str, Any]]:
@@ -321,7 +332,7 @@ def _host_devices(ctx: _Ctx, have: dict[str, dict[str, Any]]) -> None:
         snap = probes.latest_ok(ctx.conn, device_id) if device_id in probed else None
         if snap:
             back = _epoch(snap["taken"]) - SPAN if _epoch(snap["taken"]) else None
-            old = probes.latest_ok(ctx.conn, device_id, after=datetime.fromtimestamp(back, timezone.utc).strftime(STAMP)) if back else None
+            old = probes.latest_ok(ctx.conn, device_id, after=datetime.fromtimestamp(back, UTC).strftime(STAMP)) if back else None
             old = old if old and old["id"] != snap["id"] else None
             dev["children"] = _probe_tree(ctx, key, device_id, snap, old, mons, backup)
             dev["source"] = "Storage inspection (host probe)"
@@ -375,7 +386,7 @@ def build(conn, now: float | None = None) -> dict[str, Any]:
     root = _node("net", "Network", "network", 0, children=[d for d in devices.values() if d["children"]])
     _sum_up(root)
     _content_up(root)
-    return {"root": root, "summary": _summary(root), "worth_a_look": _worth(root), "largest": _largest(root), "taken": datetime.fromtimestamp(ctx.now, timezone.utc).strftime(STAMP)}
+    return {"root": root, "summary": _summary(root), "worth_a_look": _worth(root), "largest": _largest(root), "taken": datetime.fromtimestamp(ctx.now, UTC).strftime(STAMP)}
 
 
 def _walk(node: dict[str, Any], path: tuple = ()):
@@ -422,8 +433,20 @@ def _largest(root: dict[str, Any], limit: int = 12) -> list[dict[str, Any]]:
         if n["kind"] not in ("volume", "folder", "store") or any(c["kind"] == "folder" for c in n["children"]):
             continue
         dev = next((p for p in path if p["kind"] == "device"), None)
-        out.append({"id": n["id"], "name": n.get("path") or n["name"], "device": dev["name"] if dev else "", "device_id": n["device_id"], "size": n["size"], "growth": n["growth"], "growth_days": n["growth_days"],
-                    "backup": n["backup"], "content": n["content"], "private": n["private"]})
+        out.append(
+            {
+                "id": n["id"],
+                "name": n.get("path") or n["name"],
+                "device": dev["name"] if dev else "",
+                "device_id": n["device_id"],
+                "size": n["size"],
+                "growth": n["growth"],
+                "growth_days": n["growth_days"],
+                "backup": n["backup"],
+                "content": n["content"],
+                "private": n["private"],
+            }
+        )
     out.sort(key=lambda x: -x["size"])
     return out[:limit]
 
@@ -483,13 +506,47 @@ def for_model(conn, names: bool, now: float | None = None) -> dict[str, Any]:
 
     devices = []
     for d in root["children"][:15]:
-        devices.append({"device": d["name"], "used": nice(d["size"]), "capacity": nice(d["total"]) if d["total"] else None, "growth": f"{nice(d['growth'])} in {_span(d['growth_days'])}" if d["growth"] is not None else None,
-                        "backup": (d["backup"] or {}).get("text"),
-                        "parts": [{"name": c["name"], "kind": c["kind"], "used": nice(c["size"]), "capacity": nice(c["total"]) if c["total"] else None,
-                                   "full_in_days": c["days_to_full"], "content": CONTENT_TITLES.get(c["content"] or "other")} for c in d["children"][:6]]})
-    return {"used": nice(s["used"]), "capacity": nice(s["total"]) if s["total"] else None, "growth": f"{nice(s['growth'])} in {_span(s['growth_days'])}" if s["growth"] is not None else None,
-            "first_to_fill": s["first_full"], "without_backup": nice(s["no_backup"]), "by_content": [{"what": c["title"], "size": nice(c["size"])} for c in s["by_content"]],
-            "devices": devices, "largest": [{"name": label(x), "device": x["device"], "size": nice(x["size"]), "growth": f"{nice(x['growth'])} in {_span(x['growth_days'])}" if x["growth"] is not None else None,
-                                            "backup": (x["backup"] or {}).get("state")} for x in data["largest"][:8]],
-            "worth_a_look": [w["text"] if names or not w.get("private") else "A folder grew fast (name withheld)." for w in data["worth_a_look"]],
-            "note": "Sizes come from the storage plugins, the health monitors and the host probes. Space inside a virtual machine is also counted in its host's pool."}
+        devices.append(
+            {
+                "device": d["name"],
+                "used": nice(d["size"]),
+                "capacity": nice(d["total"]) if d["total"] else None,
+                "growth": f"{nice(d['growth'])} in {_span(d['growth_days'])}" if d["growth"] is not None else None,
+                "backup": (d["backup"] or {}).get("text"),
+                "parts": [
+                    {
+                        "name": c["name"],
+                        "kind": c["kind"],
+                        "used": nice(c["size"]),
+                        "capacity": nice(c["total"]) if c["total"] else None,
+                        "full_in_days": c["days_to_full"],
+                        "content": CONTENT_TITLES.get(c["content"] or "other"),
+                    }
+                    for c in d["children"][:6]
+                ],
+            }
+        )
+    return {
+        "used": nice(s["used"]),
+        "capacity": nice(s["total"]) if s["total"] else None,
+        "growth": f"{nice(s['growth'])} in {_span(s['growth_days'])}" if s["growth"] is not None else None,
+        "first_to_fill": s["first_full"],
+        "without_backup": nice(s["no_backup"]),
+        "by_content": [{"what": c["title"], "size": nice(c["size"])} for c in s["by_content"]],
+        "devices": devices,
+        "largest": [
+            {
+                "name": label(x),
+                "device": x["device"],
+                "size": nice(x["size"]),
+                "growth": f"{nice(x['growth'])} in {_span(x['growth_days'])}" if x["growth"] is not None else None,
+                "backup": (x["backup"] or {}).get("state"),
+            }
+            for x in data["largest"][:8]
+        ],
+        "worth_a_look": [
+            w["text"] if names or not w.get("private") else "A folder grew fast (name withheld)."
+            for w in data["worth_a_look"]
+        ],
+        "note": "Sizes come from the storage plugins, the health monitors and the host probes. Space inside a virtual machine is also counted in its host's pool.",
+    }

@@ -1,13 +1,18 @@
+from sqlite3 import Connection
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlite3 import Connection
 
 from app.api.devices import get_conn
-from app.db import connect
+from app.db import opened
 from app.scanner.orchestrator import ScanBusy
-from app.scanner.scans import elapsed_seconds, list_scans, running_scan, typical_duration
+from app.scanner.scans import (
+    elapsed_seconds,
+    list_scans,
+    running_scan,
+    typical_duration,
+)
 
 router = APIRouter(prefix="/api", tags=["scans"])
 
@@ -75,10 +80,7 @@ async def diagnose_scans(request: Request) -> dict[str, Any]:
     from app.scanner.diagnose import diagnose
 
     last = None
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         row = conn.execute("SELECT error FROM scans WHERE status = 'failed' ORDER BY id DESC LIMIT 1").fetchone()
         last = row["error"] if row else None
-    finally:
-        conn.close()
     return diagnose(last or "")

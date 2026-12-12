@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -7,6 +8,7 @@ from app import sites, tsdb
 from app.api.devices import get_conn
 from app.db import insert_id, utcnow
 from app.services import CheckError, describe, record_result, run_check, validate_check
+from app.stamps import STAMP
 from app.stats import _ago
 
 router = APIRouter(prefix="/api", tags=["services"])
@@ -59,9 +61,19 @@ def _present(conn, c: dict[str, Any], days: dict[int, Any] | None = None, names:
 
 @router.get("/service-checks")
 def list_checks(device_id: int | None = None, conn=Depends(get_conn)) -> list[dict]:
-    rows = conn.execute("SELECT * FROM service_checks" + (" WHERE device_id = ?" if device_id is not None else "") + " ORDER BY LOWER(name), id", (device_id,) if device_id is not None else ()).fetchall()
+    rows = conn.execute(
+        "SELECT * FROM service_checks"
+        + (" WHERE device_id = ?" if device_id is not None else "")
+        + " ORDER BY LOWER(name), id",
+        (device_id,) if device_id is not None else (),
+    ).fetchall()
     days = {r["check_id"]: (r["u"], r["n"]) for r in conn.execute("SELECT check_id, SUM(up) AS u, COUNT(*) AS n FROM service_results WHERE ts >= ? GROUP BY check_id", (_ago(utcnow(), hours=24),))}
-    names = {r["id"]: r["n"] for r in conn.execute("SELECT id, COALESCE(custom_name, hostname, primary_ip) AS n FROM devices WHERE id IN (SELECT device_id FROM service_checks WHERE device_id IS NOT NULL)")}
+    names = {
+        r["id"]: r["n"]
+        for r in conn.execute(
+            "SELECT id, COALESCE(custom_name, hostname, primary_ip) AS n FROM devices WHERE id IN (SELECT device_id FROM service_checks WHERE device_id IS NOT NULL)"
+        )
+    }
     return [_present(conn, dict(r), days, names) for r in rows]
 
 
@@ -154,18 +166,16 @@ async def run_now(check_id: int, conn=Depends(get_conn)) -> dict:
 def slices(conn, check_id: int, hours: int, bars: int) -> list[dict]:
     """The results of the last `hours` hours in `bars` equal slices of time (oldest first), for bars like the uptime page: a slice says how many checks
     it holds and how many of them failed, so the bar can show how much of that time was lost."""
-    from datetime import datetime, timedelta, timezone
-
     from app import dbengine
 
-    end = datetime.now(timezone.utc).replace(microsecond=0)
+    end = datetime.now(UTC).replace(microsecond=0)
     start = end - timedelta(hours=hours)
     span = hours * 3600
     sql = ("SELECT b, COUNT(*) AS n, SUM(up) AS ups, AVG(ms) AS rtt, MAX(ms) AS rtt_max, MIN(ts) AS first, MAX(ts) AS last FROM ("
            "SELECT ts, up, ms, CASE WHEN x > ? THEN ? ELSE x END AS b FROM ("
            f"SELECT ts, up, ms, (({dbengine.epoch_sql('ts')} - ?) * ?) / ? AS x FROM service_results WHERE check_id = ? AND ts >= ? AND ts <= ?"
            ") AS s1) AS s2 GROUP BY b ORDER BY b")
-    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    stamp = STAMP
     out = []
     for r in conn.execute(sql, (bars - 1, bars - 1, int(start.timestamp()), bars, span, check_id, start.strftime(stamp), end.strftime(stamp))):
         down = r["n"] - (r["ups"] or 0)

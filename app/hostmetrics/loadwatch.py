@@ -17,10 +17,12 @@ from __future__ import annotations
 import fnmatch
 import re
 import statistics
-from datetime import datetime, timezone
+import time
+from datetime import UTC, datetime
 from typing import Any
 
 from app.db import get_setting, set_setting
+from app.stamps import STAMP
 
 KEY = "hostmetrics.explain_load"
 GAP_S = 600                  # below the limit for this long: the busy period is over
@@ -207,9 +209,10 @@ def note(conn, episode_id: int, text: str) -> None:
 
 def recent(conn, device_id: int, days: int = 14, now_ts: float | None = None) -> list[dict[str, Any]]:
     """The busy periods of a device (newest first), for its page: when, how long, how high, what, and whether Netlens explained it."""
-    import time
-
     since = int((now_ts if now_ts is not None else time.time()) - days * 86400)
-    rows = conn.execute("SELECT e.* FROM load_episodes e JOIN host_monitors m ON m.id = e.monitor_id WHERE m.device_id = ? AND e.start_ts >= ? ORDER BY e.start_ts DESC LIMIT 30", (device_id, since)).fetchall()
-    return [{"start": datetime.fromtimestamp(r["start_ts"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "minutes": max(0, ((r["end_ts"] or r["last_ts"]) - r["start_ts"]) // 60),
+    rows = conn.execute(
+        "SELECT e.* FROM load_episodes e JOIN host_monitors m ON m.id = e.monitor_id WHERE m.device_id = ? AND e.start_ts >= ? ORDER BY e.start_ts DESC LIMIT 30",
+        (device_id, since),
+    ).fetchall()
+    return [{"start": datetime.fromtimestamp(r["start_ts"], UTC).strftime(STAMP), "minutes": max(0, ((r["end_ts"] or r["last_ts"]) - r["start_ts"]) // 60),
              "peak": round(r["peak"]), "process": normal(r["process"]) if r["process"] else None, "explained": r["explained"], "open": r["end_ts"] is None} for r in rows]

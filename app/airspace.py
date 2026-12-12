@@ -6,11 +6,13 @@ works out how crowded each radio's channel is, and says so when a clearly quiete
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timedelta
 
 from app.db import utcnow
 from app.hierarchy import device_name
 from app.plugins.enrich import device_lookup
 from app.plugins.matching import norm_mac
+from app.stamps import STAMP
 
 FORGET_DAYS = 7                       # a neighbour not heard for this long is dropped
 HEARD = -85                           # weaker than this is not counted as a neighbour that matters
@@ -94,8 +96,6 @@ def advise(radio: dict, neighbours: list[dict]) -> dict:
 
 def record(conn: sqlite3.Connection, plugin_id: str, data: dict, now: str | None = None) -> dict:
     """Store the radios and neighbours that the nodes of a topology plugin report. A node that reports no neighbour list this time keeps what was stored."""
-    from datetime import datetime, timedelta
-
     now = now or utcnow()
     by_mac, by_ip = device_lookup(conn)
     radios = neighbours = 0
@@ -117,7 +117,7 @@ def record(conn: sqlite3.Connection, plugin_id: str, data: dict, now: str | None
                     "width_mhz = excluded.width_mhz, security = excluded.security, last_seen = excluded.last_seen, plugin_id = excluded.plugin_id",
                     (device_id, n["bssid"], plugin_id, n["ssid"], n["band"] or band_of_channel(n["channel"]), n["channel"], n["signal_dbm"], n["width_mhz"], n["security"], now, now))
                 neighbours += 1
-    old = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=FORGET_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old = (datetime.strptime(now, STAMP) - timedelta(days=FORGET_DAYS)).strftime(STAMP)
     conn.execute("DELETE FROM wifi_neighbours WHERE last_seen < ?", (old,))
     conn.commit()
     return {"radios": radios, "neighbours": neighbours}
@@ -125,10 +125,8 @@ def record(conn: sqlite3.Connection, plugin_id: str, data: dict, now: str | None
 
 def scan_due(conn: sqlite3.Connection, plugin_id: str, minutes: int = 30, now: str | None = None) -> bool:
     """True when this plugin has not stored a neighbour list within `minutes` (an active scan briefly interrupts the radio, so it is not repeated at every sync)."""
-    from datetime import datetime, timedelta
-
     now = now or utcnow()
-    since = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (datetime.strptime(now, STAMP) - timedelta(minutes=minutes)).strftime(STAMP)
     return conn.execute("SELECT 1 FROM wifi_neighbours WHERE plugin_id = ? AND last_seen >= ? LIMIT 1", (plugin_id, since)).fetchone() is None
 
 
@@ -149,7 +147,13 @@ def _own_macs(conn: sqlite3.Connection) -> set[str]:
 def for_device(conn: sqlite3.Connection, device_id: int) -> dict:
     """The radios of one access point with their advice, and the networks it hears (strongest first)."""
     radios = [dict(r) for r in conn.execute("SELECT * FROM wifi_radios WHERE device_id = ? ORDER BY band, name", (device_id,))]
-    heard = [dict(r) for r in conn.execute("SELECT bssid, ssid, band, channel, signal_dbm, width_mhz, security, last_seen FROM wifi_neighbours WHERE device_id = ? ORDER BY signal_dbm DESC", (device_id,))]
+    heard = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT bssid, ssid, band, channel, signal_dbm, width_mhz, security, last_seen FROM wifi_neighbours WHERE device_id = ? ORDER BY signal_dbm DESC",
+            (device_id,),
+        )
+    ]
     return _assemble(radios, heard, _own_macs(conn))
 
 

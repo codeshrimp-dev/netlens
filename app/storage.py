@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.db import add_event
+from app.stamps import STAMP
 
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 FULL_WARN, FULL_CRITICAL = 85.0, 95.0          # percent of a pool that is used
 RANK = {"ok": 0, "unknown": 0, "warning": 1, "critical": 2}
 TABLES = ("storage_systems", "storage_controllers", "storage_pools", "storage_volumes", "storage_disks", "storage_alerts")
@@ -35,7 +35,7 @@ def _disk_health(state: str) -> str:
 
 def apply_storage(conn: sqlite3.Connection, plugin_id: str, data: dict, config: dict | None = None, now: datetime | None = None) -> dict:
     """Store a storage plugin's output, match it to devices and write the events for what changed. Returns the summary."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     stamp = now.strftime(STAMP)
     first = conn.execute("SELECT 1 FROM storage_systems WHERE plugin_id = ? LIMIT 1", (plugin_id,)).fetchone() is None
     before = {
@@ -61,8 +61,24 @@ def apply_storage(conn: sqlite3.Connection, plugin_id: str, data: dict, config: 
     for s in data["systems"]:
         device_id = by_ip.get(s["ip"])
         system_device[s["id"]] = device_id
-        conn.execute("INSERT INTO storage_systems (plugin_id, system_id, name, ip, vendor, model, version, serial, online, health, device_id, warnings, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                     (plugin_id, s["id"], s["name"], s["ip"], s["vendor"], s["model"], s["version"], s["serial"], int(s["online"]), s["health"], device_id, json.dumps(s["warnings"]), stamp))
+        conn.execute(
+            "INSERT INTO storage_systems (plugin_id, system_id, name, ip, vendor, model, version, serial, online, health, device_id, warnings, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                plugin_id,
+                s["id"],
+                s["name"],
+                s["ip"],
+                s["vendor"],
+                s["model"],
+                s["version"],
+                s["serial"],
+                int(s["online"]),
+                s["health"],
+                device_id,
+                json.dumps(s["warnings"]),
+                stamp,
+            ),
+        )
         old = before["system"].get(s["id"])
         if old is not None:
             health = "critical" if not s["online"] else s["health"]
@@ -106,7 +122,10 @@ def apply_storage(conn: sqlite3.Connection, plugin_id: str, data: dict, config: 
         elif RANK[_disk_health(d["state"])] == 0 and RANK[_disk_health(old)] > 0:
             event("storage_recovered", f"{who}: healthy again", subject, device_id)
     for a in data["alerts"]:
-        conn.execute("INSERT INTO storage_alerts (plugin_id, alert_id, system_id, severity, text, at) VALUES (?, ?, ?, ?, ?, ?)", (plugin_id, a["id"], a["system_id"], a["severity"], a["text"], a["at"]))
+        conn.execute(
+            "INSERT INTO storage_alerts (plugin_id, alert_id, system_id, severity, text, at) VALUES (?, ?, ?, ?, ?, ?)",
+            (plugin_id, a["id"], a["system_id"], a["severity"], a["text"], a["at"]),
+        )
         if a["severity"] == "critical" and a["id"] not in before["alert"] and a["text"]:
             event("storage_degraded", f"{names.get(a['system_id'], a['system_id'])}: {a['text']}", f"storagealert:{plugin_id}:{a['id']}", system_device.get(a["system_id"]))
     conn.commit()
@@ -201,9 +220,23 @@ def for_device(conn: sqlite3.Connection, device_id: int) -> dict | None:
     mine = []
     for sys in conn.execute("SELECT * FROM storage_systems ORDER BY LOWER(name)"):
         if (sys["plugin_id"], sys["system_id"]) in system_ids:
-            mine.append({"name": sys["name"], "vendor": sys["vendor"], "model": sys["model"], "version": sys["version"], "health": "critical" if not sys["online"] else sys["health"],
-                         "pools": conn.execute("SELECT COUNT(*) FROM storage_pools WHERE plugin_id = ? AND system_id = ?", (sys["plugin_id"], sys["system_id"])).fetchone()[0],
-                         "failed_disks": conn.execute("SELECT COUNT(*) FROM storage_disks WHERE plugin_id = ? AND system_id = ? AND state = 'failed'", (sys["plugin_id"], sys["system_id"])).fetchone()[0]})
+            mine.append(
+                {
+                    "name": sys["name"],
+                    "vendor": sys["vendor"],
+                    "model": sys["model"],
+                    "version": sys["version"],
+                    "health": "critical" if not sys["online"] else sys["health"],
+                    "pools": conn.execute(
+                        "SELECT COUNT(*) FROM storage_pools WHERE plugin_id = ? AND system_id = ?",
+                        (sys["plugin_id"], sys["system_id"]),
+                    ).fetchone()[0],
+                    "failed_disks": conn.execute(
+                        "SELECT COUNT(*) FROM storage_disks WHERE plugin_id = ? AND system_id = ? AND state = 'failed'",
+                        (sys["plugin_id"], sys["system_id"]),
+                    ).fetchone()[0],
+                }
+            )
     uses = []
     for v in conn.execute("SELECT v.*, s.name AS system_name FROM storage_volumes v LEFT JOIN storage_systems s ON s.plugin_id = v.plugin_id AND s.system_id = v.system_id WHERE v.clients != '[]'"):
         if any(c.get("device_id") == device_id for c in json.loads(v["clients"] or "[]")):

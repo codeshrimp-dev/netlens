@@ -79,8 +79,13 @@ async def diagnose(conn: sqlite3.Connection, network_id: int, runner=None, ip_ru
     name = row["name"] or row["cidr"]
     on_link = route["found"] and not route["gateway"]
     if not route["found"]:
-        found.append(_finding("bad", "There is no route to this network",
-                              f"The host Netlens runs on has no route to {row['cidr']}. Add a route (a static route, or the VPN tunnel that leads there) on this host or its router; then the scan can reach it."))
+        found.append(
+            _finding(
+                "bad",
+                "There is no route to this network",
+                f"The host Netlens runs on has no route to {row['cidr']}. Add a route (a static route, or the VPN tunnel that leads there) on this host or its router; then the scan can reach it.",
+            )
+        )
     elif route["gateway"]:
         found.append(_finding("info", f"The way there goes through {route['gateway']}", f"Traffic to {row['cidr']} leaves through {route['dev'] or 'a network card'} towards {route['gateway']}."))
         if gateway_up is False:
@@ -97,9 +102,19 @@ async def diagnose(conn: sqlite3.Connection, network_id: int, runner=None, ip_ru
     else:
         if route["found"] and gateway_up is not False:
             if on_link:
-                found.append(_finding("bad", "Nothing answers on a directly connected network",
-                                      "The network is on a network card of this host, but no device answers ARP. The VLAN may not be carried to this host (a trunk or tagging problem on the switch port), the cable or the switch port may be down, or the devices are off."))
+                found.append(
+                    _finding(
+                        "bad",
+                        "Nothing answers on a directly connected network",
+                        "The network is on a network card of this host, but no device answers ARP. The VLAN may not be carried to this host (a trunk or tagging problem on the switch port), the cable or the switch port may be down, or the devices are off.",
+                    )
+                )
             else:
-                found.append(_finding("bad", "A route exists, the gateway answers, but none of the known devices does",
-                                      "The traffic probably does not get through: a firewall rule on the way (allow ping and TCP from the Netlens host towards this network), a tunnel that is up but not carrying this network, or the devices are off."))
+                found.append(
+                    _finding(
+                        "bad",
+                        "A route exists, the gateway answers, but none of the known devices does",
+                        "The traffic probably does not get through: a firewall rule on the way (allow ping and TCP from the Netlens host towards this network), a tunnel that is up but not carrying this network, or the devices are off.",
+                    )
+                )
     return {"network": {"id": row["id"], "cidr": row["cidr"], "label": name}, "route": {**route, "to": target, "gateway_answers": gateway_up}, "probes": probes, "findings": found}

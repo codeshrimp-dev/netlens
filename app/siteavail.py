@@ -8,7 +8,7 @@ which the site did not report at all (its Netlens or its connection was down) is
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app import reports, tsdb
@@ -48,12 +48,12 @@ def silent_seconds(conn: sqlite3.Connection, probe_id: int, start: datetime, end
         return 0
     label = f"{row['customer']} / {row['name']}" if row["customer"] else row["name"]
     like = label.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    a, b = start.strftime(STAMP), end.strftime(STAMP)
+    b = end.strftime(STAMP)
     events = conn.execute("SELECT ts, kind FROM events WHERE kind IN ('probe_offline', 'probe_online') AND detail LIKE ? ESCAPE '\\' AND ts < ? ORDER BY id",
                           (like + " %", b)).fetchall()
     total, since = 0.0, None
     for e in events:
-        t = datetime.strptime(e["ts"], STAMP).replace(tzinfo=timezone.utc)
+        t = datetime.strptime(e["ts"], STAMP).replace(tzinfo=UTC)
         if e["kind"] == "probe_offline":
             since = since or t
         elif since is not None:
@@ -66,7 +66,7 @@ def silent_seconds(conn: sqlite3.Connection, probe_id: int, start: datetime, end
 
 def availability(conn: sqlite3.Connection, probe_id: int, month: str, scope: str = "all", with_services: bool = True, now: datetime | None = None) -> dict[str, Any]:
     start, end = reports.month_bounds(month)
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     s0, s1, n = int(start.timestamp()), int(min(end, now).timestamp()), int(now.timestamp())
     store = tsdb.for_conn(conn)
     devices, services = [], []
@@ -97,7 +97,7 @@ def availability(conn: sqlite3.Connection, probe_id: int, month: str, scope: str
 
 def months(conn: sqlite3.Connection, probe_id: int, now: datetime | None = None, count: int = 12) -> list[str]:
     """This month and the earlier ones back to the day the site was added."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     row = conn.execute("SELECT created FROM probes WHERE id = ?", (probe_id,)).fetchone()
     first = (row["created"] or now.strftime(STAMP))[:7] if row else now.strftime(STAMP)[:7]
     out, y, m = [], now.year, now.month

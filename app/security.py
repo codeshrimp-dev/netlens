@@ -1,6 +1,5 @@
 import json
-import re
-from typing import Any, Callable, Optional
+from typing import Any
 
 from starlette.types import ASGIApp, Receive, Scope, Send
 

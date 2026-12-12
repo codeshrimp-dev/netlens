@@ -20,19 +20,31 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import json as _json
 import logging
 import sqlite3
 import urllib.error
 import urllib.parse
+import urllib.parse as _up
 import urllib.request
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 from app import licence, vault
-from app.db import add_event, ago, get_setting, insert_id, main_file, set_setting, utcnow
+from app.db import (
+    add_event,
+    ago,
+    get_setting,
+    insert_id,
+    main_file,
+    set_setting,
+    utcnow,
+)
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 ACTIONS = ("wake", "webhook", "ssh", "vm")
 POWER = {"reset": "hard reset", "reboot": "clean restart", "shutdown": "clean shutdown", "start": "start"}
 MODES = ("suggest", "ask", "auto", "engineer")
@@ -127,8 +139,18 @@ def clean_rule(conn: sqlite3.Connection, data: dict, current: dict | None = None
         if "\n" in command or "\r" in command:
             raise RuleError("one command on one line (use && or a script on the device for more)")
         out = {"type": "ssh", "command": command}
-    return {"name": name, "enabled": bool(data.get("enabled", cur.get("enabled", True))), "kinds": kinds, "device_id": device_id, "match_text": _text(data.get("match_text", cur.get("match_text")), "the text", 100),
-            "action": out, "secret": secret, "mode": mode, "cooldown_min": cooldown, "max_per_day": per_day}
+    return {
+        "name": name,
+        "enabled": bool(data.get("enabled", cur.get("enabled", True))),
+        "kinds": kinds,
+        "device_id": device_id,
+        "match_text": _text(data.get("match_text", cur.get("match_text")), "the text", 100),
+        "action": out,
+        "secret": secret,
+        "mode": mode,
+        "cooldown_min": cooldown,
+        "max_per_day": per_day,
+    }
 
 
 def _row_to_rule(conn: sqlite3.Connection, row: sqlite3.Row, with_secret: bool = False) -> dict:
@@ -193,9 +215,6 @@ def _device(conn: sqlite3.Connection, device_id: int | None) -> sqlite3.Row | No
 def _fill(text: str, device: sqlite3.Row | None, run: dict, mode: str = "text") -> str:
     """Put the device and the event into a template. What goes in comes from the network (a device chooses its own host name), so it is escaped for where it lands:
     `url` percent-encodes it (a name like "x/../admin?y=" cannot change the address), `json` escapes it for a JSON string, `text` leaves it alone."""
-    import json as _json
-    import urllib.parse as _up
-
     def esc(value: str) -> str:
         value = str(value or "")
         if mode == "url":
@@ -274,8 +293,6 @@ POWER_RUNNER = None        # replaced by tests: (plugin, "power", config, payloa
 
 def run_vm(conn: sqlite3.Connection, rule: dict, run: dict) -> str:
     """Reset, restart, shut down or start the virtual machine this device is, through the hypervisor plugin that reported it."""
-    from pathlib import Path
-
     from app.plugins.registry import discover
     from app.plugins.runner import run_subprocess
     from app.plugins.service import get_state
@@ -303,7 +320,7 @@ def execute(conn: sqlite3.Connection, run_id: int, runners: dict | None = None, 
     """Perform the action of a run (blocking: call it in a thread) and record the result."""
     run = _run(conn, run_id)
     rule = get_rule(conn, run["rule_id"], with_secret=True) if run["rule_id"] else None
-    stamp = (now or datetime.now(timezone.utc)).strftime(STAMP)
+    stamp = (now or datetime.now(UTC)).strftime(STAMP)
     if rule is None:
         conn.execute("UPDATE remediation_runs SET state = 'failed', result = ?, finished = ? WHERE id = ?", ("the rule was removed", stamp, run_id))
         conn.commit()
@@ -391,7 +408,7 @@ def matches(rule: dict, event: dict) -> bool:
 
 def plan(conn: sqlite3.Connection, now: datetime | None = None) -> list[int]:
     """Look at the events since the last time and open runs for the rules that match (nothing is executed here). Returns the ids of runs to execute now."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     stamp = now.strftime(STAMP)
     top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
     cursor = get_setting(conn, CURSOR)
@@ -441,7 +458,7 @@ def decide(conn: sqlite3.Connection, run_id: int, approve: bool, who: str, now: 
         raise RuleError("this run was already decided")
     if approve and not licence.allows(conn, "remediation", now):
         raise RuleError("auto-remediation needs a licence (Settings → Licence)")
-    stamp = (now or datetime.now(timezone.utc)).strftime(STAMP)
+    stamp = (now or datetime.now(UTC)).strftime(STAMP)
     conn.execute("UPDATE remediation_runs SET decided_by = ?, decided_at = ?, state = ? WHERE id = ?", (who, stamp, "pending" if approve else "denied", run_id))
     conn.commit()
     return execute(conn, run_id, runners, now) if approve else _run(conn, run_id)
@@ -449,7 +466,7 @@ def decide(conn: sqlite3.Connection, run_id: int, approve: bool, who: str, now: 
 
 def check_recovery(conn: sqlite3.Connection, now: datetime | None = None) -> int:
     """Note which successful runs were followed by the matching recovery event, and announce it."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     horizon = (now - RECOVERY_WINDOW).strftime(STAMP)
     count = 0
     for run in conn.execute("SELECT * FROM remediation_runs WHERE state = 'ok' AND recovered IS NULL AND finished >= ? AND kind IS NOT NULL AND device_id IS NOT NULL", (horizon,)).fetchall():

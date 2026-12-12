@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from app.plugins.contract import ContractError, validate_manifest
+from app.plugins.contract import validate_manifest
 
 BUILTIN_DIR = Path(__file__).resolve().parent / "builtin"
 MAX_ZIP_BYTES = 2 * 1024 * 1024

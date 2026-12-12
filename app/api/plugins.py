@@ -1,24 +1,22 @@
+import json
+import logging
+import re
+import ssl
 from pathlib import Path
-
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-import json
-import logging
-import re
-
-from app.db import connect, get_setting, set_setting, utcnow
-from app.plugins import autoupdate
+from app.db import get_setting, opened, set_setting, utcnow
+from app.plugins import autoupdate, registry, runner
 from app.plugins import index_install as inst
-from app.plugins import registry
-from app.plugins.categories import category_of, listing as category_listing
-from app.plugins.index import category_map
-from app.plugins.contract import API_VERSION, ContractError, KINDS, clean_config, missing_required
+from app.plugins.categories import category_of
+from app.plugins.categories import listing as category_listing
+from app.plugins.contract import API_VERSION, KINDS, ContractError, missing_required
 from app.plugins.example import build_example_zip
+from app.plugins.index import category_map
 from app.plugins.registry import InstallError
-from app.plugins import runner
 from app.plugins.runner import PluginRunError
 from app.plugins.service import (
     PluginService,
@@ -27,8 +25,8 @@ from app.plugins.service import (
     forget_plugin,
     get_state,
     install_state,
-    missing_plugins,
     merge_config,
+    missing_plugins,
     public_state,
     save_state,
 )
@@ -92,8 +90,6 @@ def load_extra_ca(conn) -> str:
 
 def clean_ca(text: str) -> str:
     """The certificates of a PEM text, one after the other, or HTTPException 422 when something in it is not a certificate."""
-    import ssl
-
     blocks = PEM_BLOCK.findall(text or "")
     if (text or "").strip() and not blocks:
         raise HTTPException(status_code=422, detail="that is not a PEM certificate (it starts with -----BEGIN CERTIFICATE-----)")
@@ -119,17 +115,13 @@ def _settings_answer(conn) -> dict:
 @router.get("/plugin-settings")
 def get_plugin_settings(request: Request) -> dict:
     """How many failed syncs in a row make a plugin a problem (dashboard, problem count), and the extra certificate authorities plugins trust."""
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return _settings_answer(conn)
-    finally:
-        conn.close()
 
 
 @router.put("/plugin-settings")
 def put_plugin_settings(request: Request, body: PluginSettings) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         if body.failure_grace is None and body.ca_certs is None:
             raise HTTPException(status_code=422, detail="nothing to change")
         pem = clean_ca(body.ca_certs) if body.ca_certs is not None else None
@@ -142,8 +134,6 @@ def put_plugin_settings(request: Request, body: PluginSettings) -> dict:
         conn.commit()
         load_extra_ca(conn)
         return _settings_answer(conn)
-    finally:
-        conn.close()
 
 
 @router.get("/plugin-runs")
@@ -151,8 +141,7 @@ def plugin_runs(request: Request, limit: int = 60) -> list[dict]:
     """The enabled plugins as monitored things, like the service checks: the outcome of the recent syncs, the share of good ones in 24 hours and how long a sync takes."""
     from app.plugins import runs
 
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         out = []
         for p in _service(request).plugins().values():
             if p.manifest is None:
@@ -168,22 +157,17 @@ def plugin_runs(request: Request, limit: int = 60) -> list[dict]:
                         "last_detail": (last["detail"] if last and not last["up"] else ""), "uptime_24h": runs.uptime_24h(conn, p.id), "beats": beats})
         out.sort(key=lambda r: r["name"].lower())
         return out
-    finally:
-        conn.close()
 
 
 @router.get("/plugins")
 def list_plugins(request: Request) -> dict:
     service = _service(request)
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         plugins = service.plugins()
         categories = category_map(conn)
         auto = autoupdate.enabled_map(conn)
         items = [_summary(conn, p, categories, auto) for p in plugins.values()]
         missing = missing_plugins(conn, plugins)
-    finally:
-        conn.close()
     return {"plugins": items, "missing": missing, "api_version": API_VERSION, "kinds": list(KINDS), "categories": category_listing(), "isolation": runner.isolation()}
 
 
@@ -209,11 +193,8 @@ def plugin_example() -> Response:
 def get_plugin(request: Request, plugin_id: str) -> dict:
     service = _service(request)
     plugin = _plugin(service, plugin_id)
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return public_state(conn, plugin)
-    finally:
-        conn.close()
 
 
 class PluginBody(BaseModel):
@@ -237,8 +218,7 @@ def _merged(plugin, conn, body: PluginBody) -> dict:
 async def put_plugin(request: Request, plugin_id: str, body: PluginBody) -> dict:
     service = _service(request)
     plugin = _plugin(service, plugin_id)
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         config = _merged(plugin, conn, body)
         enabled = get_state(conn, plugin)["enabled"] if body.enabled is None else body.enabled
         if enabled:
@@ -249,15 +229,10 @@ async def put_plugin(request: Request, plugin_id: str, body: PluginBody) -> dict
         save_state(conn, plugin.id, enabled, config)
         if was_enabled and not enabled:
             clear_plugin_data(conn, plugin.id)  # its links and guests leave the map; the settings stay
-    finally:
-        conn.close()
     if enabled:
         await service.sync(plugin.id)  # saving is the user's "try again" after a refused login
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return public_state(conn, plugin)
-    finally:
-        conn.close()
 
 
 @router.post("/plugins/{plugin_id}/test")
@@ -265,11 +240,8 @@ async def test_plugin(request: Request, plugin_id: str, body: PluginBody) -> dic
     """Try the values in the form (saved secrets are used when none is typed). Saves nothing."""
     service = _service(request)
     plugin = _plugin(service, plugin_id)
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         config = _merged(plugin, conn, body)
-    finally:
-        conn.close()
     missing = missing_required(plugin.manifest, config)
     if missing:
         raise HTTPException(status_code=422, detail="fill in: " + ", ".join(missing))
@@ -288,11 +260,8 @@ async def diagnose_plugin(request: Request, plugin_id: str, body: PluginBody) ->
     plugin = _plugin(service, plugin_id)
     if not plugin.manifest.get("diagnose"):
         raise HTTPException(status_code=404, detail="this plugin has no diagnostic")
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         config = _merged(plugin, conn, body)
-    finally:
-        conn.close()
     missing = missing_required(plugin.manifest, config)
     if missing:
         raise HTTPException(status_code=422, detail="fill in: " + ", ".join(missing))
@@ -333,14 +302,11 @@ async def upload_plugin(request: Request, replace: bool = False) -> dict:
         raise HTTPException(status_code=500, detail=f"could not store the plugin: {exc}")
     manifest = result["manifest"]
     # a freshly uploaded plugin is always off until the user turns it on
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         if not result["replaced"]:
             install_state(conn, manifest, result["sha256"])
         inst.remember_zip(request.app.state.settings.data_dir, manifest["id"], manifest["version"], bytes(data))
         set_setting(conn, f"plugin.{manifest['id']}.install", json.dumps({"source": "upload", "version": manifest["version"], "sha256": result["sha256"], "level": None, "installed": utcnow()}))
-    finally:
-        conn.close()
     return {"id": manifest["id"], "name": manifest["name"], "version": manifest["version"], "kind": manifest["kind"],
             "sha256": result["sha256"], "replaced": result["replaced"]}
 
@@ -351,11 +317,8 @@ def delete_plugin(request: Request, plugin_id: str) -> dict:
     plugin = _plugin(service, plugin_id)
     if plugin.builtin:
         raise HTTPException(status_code=400, detail="built-in plugins cannot be removed; turn them off instead")
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         forget_plugin(conn, plugin_id)
-    finally:
-        conn.close()
     try:
         registry.uninstall(request.app.state.settings.data_dir, plugin_id)
     except InstallError as exc:

@@ -11,14 +11,14 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.db import get_setting, set_setting
+from app.stamps import STAMP
 
 KEY, SWITCH = "ask.misses", "ask.log"
 MAX_ITEMS, KEEP_DAYS, MAX_TEXT = 200, 90, 200
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 # the words of an answer that gives up (the language model words it in many ways)
 GAVE_UP = re.compile(r"does not tell|do not tell|doesn'?t tell|cannot answer|can'?t (answer|show|say|tell|give)|does not (say|contain|show|give|list|record|have|include|hold)|"
                      r"no (data|information|measurement|record|reading)s? (about|on|for|of)|not (stored|recorded|available|tracked|measured)|only (gives|has|shows) (the )?(current|totals?)", re.I)
@@ -50,7 +50,7 @@ def record(conn: sqlite3.Connection, question: str, result: dict[str, Any], now:
     try:
         if not enabled(conn) or not is_miss(result):
             return False
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         text = " ".join((question or "").split())[:MAX_TEXT]
         if not text:
             return False

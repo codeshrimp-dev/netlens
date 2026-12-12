@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app import audit, totp, users
 from app.auth import client_ip, identify
-from app.db import connect
+from app.db import opened
 
 router = APIRouter(prefix="/api", tags=["totp"])
 
@@ -49,50 +49,38 @@ def _check_password(request: Request, db, principal, password: str):
 
 
 def _audit(request: Request, principal, text: str) -> None:
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         audit.record_by(db, principal, client_ip(request), request.method, request.url.path, 200, text)
-    finally:
-        db.close()
 
 
 @router.get("/me/totp")
 def totp_status(request: Request) -> dict:
     principal = _me(request)
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         return totp.status(db, principal.user_id)
-    finally:
-        db.close()
 
 
 @router.post("/me/totp/begin")
 def totp_begin(request: Request, body: PasswordBody) -> dict:
     """Make a new secret (not active until a code confirms it). The secret is shown here and nowhere else, ever."""
     principal = _me(request)
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         _check_password(request, db, principal, body.password)
         try:
             secret, uri = totp.begin(db, principal.user_id)
         except totp.TotpError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
-    finally:
-        db.close()
     return {"secret": secret, "uri": uri, "issuer": "Netlens", "digits": totp.DIGITS, "period": totp.STEP}
 
 
 @router.post("/me/totp/confirm")
 def totp_confirm(request: Request, body: CodeBody) -> dict:
     principal = _me(request)
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         try:
             codes = totp.confirm(db, principal.user_id, body.code)
         except totp.TotpError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
-    finally:
-        db.close()
     _audit(request, principal, "Switched on the second factor (authenticator app)")
     return {"recovery_codes": codes}
 
@@ -100,14 +88,11 @@ def totp_confirm(request: Request, body: CodeBody) -> dict:
 @router.post("/me/totp/disable")
 def totp_disable(request: Request, body: PasswordCodeBody) -> dict:
     principal = _me(request)
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         _check_password(request, db, principal, body.password)
         if totp.check_second_factor(db, principal.user_id, body.code) is None:
             raise HTTPException(status_code=403, detail="the code is wrong")
         totp.remove(db, principal.user_id)
-    finally:
-        db.close()
     _audit(request, principal, "Switched off the second factor")
     return {"enabled": False}
 
@@ -116,13 +101,10 @@ def totp_disable(request: Request, body: PasswordCodeBody) -> dict:
 def totp_recovery(request: Request, body: PasswordCodeBody) -> dict:
     """Ten new recovery codes; the old ones stop working."""
     principal = _me(request)
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         _check_password(request, db, principal, body.password)
         if totp.check_second_factor(db, principal.user_id, body.code) is None:
             raise HTTPException(status_code=403, detail="the code is wrong")
         codes = totp.new_recovery_codes(db, principal.user_id)
-    finally:
-        db.close()
     _audit(request, principal, "Made new recovery codes for the second factor")
     return {"recovery_codes": codes}

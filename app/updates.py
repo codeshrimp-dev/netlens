@@ -12,6 +12,7 @@ from datetime import datetime
 
 from app.db import get_setting, set_setting, utcnow
 from app.plugins.index import PluginIndexError, http_get, is_newer, version_tuple
+from app.stamps import STAMP
 from app.version import VERSION
 
 IMAGE = "codeshrimp-dev/netlens"
@@ -88,7 +89,7 @@ def check(conn, *, force: bool = False, getter=http_get, now: str | None = None,
     if cache and cache.get("current") not in (None, current) or cache and is_newer(current, cache["latest"]):
         force = True
     if cache and not force and cache.get("checked"):
-        age = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - datetime.strptime(cache["checked"], "%Y-%m-%dT%H:%M:%SZ")).total_seconds()
+        age = (datetime.strptime(now, STAMP) - datetime.strptime(cache["checked"], STAMP)).total_seconds()
         if 0 <= age < TTL_SECONDS:
             return result
     try:
@@ -117,7 +118,7 @@ def moved_notice(conn, *, getter=http_get, now: str | None = None) -> dict | Non
     now = now or utcnow()
     if not state.get("ready"):
         if state.get("checked"):
-            age = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - datetime.strptime(state["checked"], "%Y-%m-%dT%H:%M:%SZ")).total_seconds()
+            age = (datetime.strptime(now, STAMP) - datetime.strptime(state["checked"], STAMP)).total_seconds()
             if 0 <= age < TTL_SECONDS:
                 return None
         try:

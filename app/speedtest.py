@@ -11,9 +11,10 @@ import statistics
 import subprocess
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app.db import get_setting, insert_id, set_setting, utcnow
+from app.stamps import STAMP
 
 KINDS = ("internet", "iperf-in", "iperf-out", "browser")
 KEEP_DAYS = 365
@@ -81,7 +82,7 @@ def record(conn, kind: str, target: str = "", *, down=None, up=None, latency=Non
 
 
 def prune(conn, now: str | None = None) -> None:
-    cutoff = (datetime.strptime(now or utcnow(), "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = (datetime.strptime(now or utcnow(), STAMP) - timedelta(days=KEEP_DAYS)).strftime(STAMP)
     conn.execute("DELETE FROM speedtests WHERE ts < ?", (cutoff,))
     conn.execute("DELETE FROM speedtests WHERE id NOT IN (SELECT id FROM speedtests ORDER BY id DESC LIMIT ?)", (KEEP_ROWS,))
     conn.commit()
@@ -311,8 +312,8 @@ def due(conn, now: str | None = None) -> bool:
     last = conn.execute("SELECT ts FROM speedtests WHERE kind = 'internet' ORDER BY id DESC LIMIT 1").fetchone()
     if last is None:
         return True
-    then = datetime.strptime(last["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    current = datetime.strptime(now or utcnow(), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    then = datetime.strptime(last["ts"], STAMP).replace(tzinfo=UTC)
+    current = datetime.strptime(now or utcnow(), STAMP).replace(tzinfo=UTC)
     return current - then >= timedelta(hours=s["every_hours"]) - timedelta(minutes=5)
 
 
@@ -322,7 +323,7 @@ PROGRESS = Progress()  # one test at a time (a speed test needs the whole line);
 def _age(ts: str | None, now: str) -> int | None:
     if not ts:
         return None
-    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    fmt = STAMP
     return int((datetime.strptime(now, fmt) - datetime.strptime(ts, fmt)).total_seconds())
 
 
@@ -336,8 +337,8 @@ def _slim(row: dict | None, now: str) -> dict | None:
 def summary(conn, now: str | None = None) -> dict:
     """The speed block of the statistics summary (Home Assistant) and the metrics. `total` is the number of internet tests kept."""
     now = now or utcnow()
-    week = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    day = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    week = (datetime.strptime(now, STAMP) - timedelta(days=7)).strftime(STAMP)
+    day = (datetime.strptime(now, STAMP) - timedelta(days=1)).strftime(STAMP)
     avg = conn.execute("SELECT AVG(down_mbps) AS d, AVG(up_mbps) AS u, COUNT(*) AS n FROM speedtests WHERE kind = 'internet' AND ok = 1 AND ts >= ?", (week,)).fetchone()
     newest = conn.execute("SELECT ok FROM speedtests WHERE kind = 'internet' ORDER BY id DESC LIMIT 1").fetchone()
     return {
@@ -354,7 +355,7 @@ def summary(conn, now: str | None = None) -> dict:
 
 def stats(conn, now: str, days: float) -> dict:
     """For the Statistics page: the internet tests of the chosen window with their spread, plus the latest iperf3 and browser tests."""
-    since = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (datetime.strptime(now, STAMP) - timedelta(days=days)).strftime(STAMP)
     rows = [r for r in reversed(history(conn, "internet", 2000)) if r["ts"] >= since]
     good = [r for r in rows if r["ok"]]
 

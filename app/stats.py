@@ -7,23 +7,36 @@ uptime checks (which are pruned after 90 days).
 
 from __future__ import annotations
 
-import re
+import functools
 import itertools
-
 import json
 import os
+import re
 import sqlite3
-import functools
 import statistics
 import threading
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta, timezone
-from typing import Any
+from datetime import UTC, datetime, timedelta
 
-from app import checkstats, containers, guestbackups, inventory, linkgroups, networks, remediation, sites, speedtest, storage
-from app import licence as _licence, vulns as _vulns
-from app.db import Error as db_Error, get_setting, utcnow
+from app import (
+    checkstats,
+    containers,
+    guestbackups,
+    inventory,
+    linkgroups,
+    networks,
+    remediation,
+    sites,
+    speedtest,
+    storage,
+)
+from app import licence as _licence
+from app import vulns as _vulns
+from app.db import Error as db_Error
+from app.db import get_setting, utcnow
 from app.hierarchy import children_map, load_hierarchy
+from app.stamps import STAMP
+from app.stamps import fmt as _fmt
 from app.version import VERSION
 
 SUMMARY_API = 1
@@ -39,14 +52,10 @@ TYPE = "COALESCE(NULLIF(d.type_override, ''), NULLIF(d.device_type, ''), 'unknow
 # ----------------------------------------------------------------------------- time helpers
 def _parse(ts: str) -> datetime:
     try:
-        return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return datetime.strptime(ts, STAMP).replace(tzinfo=UTC)
     except ValueError:
         # stamps written by older versions (the backup schedule) carry microseconds and "+00:00"
-        return datetime.fromisoformat(ts).astimezone(timezone.utc)
-
-
-def _fmt(dt: datetime) -> str:
-    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.fromisoformat(ts).astimezone(UTC)
 
 
 def _ago(now: str, *, days: float = 0, hours: float = 0) -> str:
@@ -318,7 +327,6 @@ def _availability(conn, now: str) -> dict:
 def _identification(conn) -> dict:
     """How well Netlens knows its devices: what is still unknown, hidden behind a private address, or decided by hand."""
     from app.scanner import vendor as vendor_db
-
     from app.scanner.options import saved_gentle_types
 
     kinds = Counter()
@@ -762,17 +770,47 @@ def summary(conn: sqlite3.Connection, now: str | None = None, scan_running: bool
         score_block["trend"] = None
     return {
         "api": SUMMARY_API,
-        "update": {"current": upd["current"], "latest": upd["latest"], "available": upd["available"], "plugin_updates": plugin_updates, "plugin_problems": plugin_problems},
+        "update": {
+            "current": upd["current"],
+            "latest": upd["latest"],
+            "available": upd["available"],
+            "plugin_updates": plugin_updates,
+            "plugin_problems": plugin_problems,
+        },
         "version": VERSION,
         "generated": now,
-        "devices": {**{k: overview[k] for k in ("total", "online", "offline", "new_24h", "new_7d", "stale_30d", "unknown")}, "flapping": flapping_devices(conn, now), "always_on": conn.execute("SELECT COUNT(*) FROM devices WHERE always_on = 1").fetchone()[0]},
+        "devices": {
+            **{k: overview[k] for k in ("total", "online", "offline", "new_24h", "new_7d", "stale_30d", "unknown")},
+            "flapping": flapping_devices(conn, now),
+            "always_on": conn.execute("SELECT COUNT(*) FROM devices WHERE always_on = 1").fetchone()[0],
+        },
         "identification": _identification(conn),
         "backup": {k: backups[k] for k in ("enabled", "last_at", "last_ok", "last_error", "age_s")},
         "netchecks": _netchecks(conn),
         "dns": _dns(conn),
-        "containers": {**{k: container_numbers[k] for k in ("total", "running", "stopped", "restarting", "unhealthy", "exposed", "hosts")},
-                       "to_check": [{k: x.get(k) for k in ("name", "host", "problem", "host_device_id")} for x in container_numbers["problems"][:8]]},
-        "guests": {k: guest_numbers[k] for k in ("total", "running", "stopped", "hosts", "by_kind", "update_available", "image_updates", "old_images")},
+        "containers": {
+            **{
+                k: container_numbers[k]
+                for k in ("total", "running", "stopped", "restarting", "unhealthy", "exposed", "hosts")
+            },
+            "to_check": [
+                {k: x.get(k) for k in ("name", "host", "problem", "host_device_id")}
+                for x in container_numbers["problems"][:8]
+            ],
+        },
+        "guests": {
+            k: guest_numbers[k]
+            for k in (
+                "total",
+                "running",
+                "stopped",
+                "hosts",
+                "by_kind",
+                "update_available",
+                "image_updates",
+                "old_images",
+            )
+        },
         "sites": sites.summary(conn),
         "guest_backups": guestbackups.summary(conn),
         "storage": storage.summary(conn),
@@ -785,13 +823,21 @@ def summary(conn: sqlite3.Connection, now: str | None = None, scan_running: bool
         "score": score_block,
         "remote_sites": _remote_sites(conn),
         "speed": speedtest.summary(conn, now),
-        "passive": None if passive is None else {k: passive.get(k) for k in ("enabled", "running", "frames", "applied")},
+        "passive": None
+        if passive is None
+        else {k: passive.get(k) for k in ("enabled", "running", "frames", "applied")},
         "wifi": {k: wifi[k] for k in ("clients", "weak", "avg_rssi")},
-        "uptime": {"24h": _pct(day["u"] or 0, day["n"]), "7d": _pct(week["u"] or 0, week["n"]), "30d": _pct(month["u"] or 0, month["n"])},
+        "uptime": {
+            "24h": _pct(day["u"] or 0, day["n"]),
+            "7d": _pct(week["u"] or 0, week["n"]),
+            "30d": _pct(month["u"] or 0, month["n"]),
+        },
         "core": core_numbers(conn, now),
         "ports": {"open": conn.execute("SELECT COUNT(*) FROM ports WHERE state = 'open'").fetchone()[0]},
-        "events": {"24h": conn.execute("SELECT COUNT(*) FROM events WHERE ts >= ?", (_ago(now, hours=24),)).fetchone()[0],
-                   "last_id": conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]},
+        "events": {
+            "24h": conn.execute("SELECT COUNT(*) FROM events WHERE ts >= ?", (_ago(now, hours=24),)).fetchone()[0],
+            "last_id": conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0],
+        },
         "scans": {"running": scan_running, "last": last_info, "last_ok_age_s": age, "failed_24h": failed_24h},
         "services": {"total": services["total"], "up": services["up"], "down": services["down"]},
         "plugins": plugins,

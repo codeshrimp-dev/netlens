@@ -3,12 +3,11 @@ knows about that plugin. A plugin never runs code for a card. Every enabled plug
 
 from __future__ import annotations
 
-import json
 import re
 import sqlite3
 from typing import Any
 
-from app.plugins.contract import ContractError, _dict, _fail, _list, _text
+from app.plugins.contract import _dict, _fail, _list, _text
 
 SOURCES = {  # what a row may count, and the columns it may filter on
     "guests": ("hypervisor_guests", ("kind", "status", "host_name")),
@@ -111,12 +110,28 @@ def resolve(conn: sqlite3.Connection, manifest: dict, status: dict | None) -> li
     if manifest["kind"] == "hypervisor":
         total = _count(conn, plugin_id, "guests", {})
         if total:
-            base += [{"label": "Guests", "value": total, "format": "number", "tone": None}, {"label": "Running", "value": _count(conn, plugin_id, "guests", {"status": ["running"]}), "format": "number", "tone": None}]
+            base += [
+                {"label": "Guests", "value": total, "format": "number", "tone": None},
+                {
+                    "label": "Running",
+                    "value": _count(conn, plugin_id, "guests", {"status": ["running"]}),
+                    "format": "number",
+                    "tone": None,
+                },
+            ]
     if manifest["kind"] == "backup":
         total = _count(conn, plugin_id, "targets", {})
         if total:
-            base += [{"label": "Backed up", "value": total, "format": "number", "tone": None},
-                     {"label": "Failed or late", "value": _count(conn, plugin_id, "targets", {"last_state": ["failed"]}) + _count(conn, plugin_id, "targets", {"stale": [1]}), "format": "number", "tone": "warn"}]
+            base += [
+                {"label": "Backed up", "value": total, "format": "number", "tone": None},
+                {
+                    "label": "Failed or late",
+                    "value": _count(conn, plugin_id, "targets", {"last_state": ["failed"]})
+                    + _count(conn, plugin_id, "targets", {"stale": [1]}),
+                    "format": "number",
+                    "tone": "warn",
+                },
+            ]
     if manifest["kind"] == "inventory":
         total = conn.execute("SELECT COUNT(*) FROM inventory_devices WHERE plugin_id = ?", (plugin_id,)).fetchone()[0]
         if total:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import socket as _socket
 import urllib.parse
 import urllib.request
 
@@ -114,8 +115,6 @@ RESOLVER_BLOCKED = frozenset({"169.254.169.254", "169.254.170.2", "100.100.100.2
 
 def guard_resolver() -> None:
     """Make socket.getaddrinfo drop the metadata-service addresses (call once per process)."""
-    import socket as _socket
-
     real = _socket.getaddrinfo
     if getattr(real, "_netlens_guard", False):
         return

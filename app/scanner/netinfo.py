@@ -2,7 +2,6 @@
 
 import asyncio
 import ipaddress
-from typing import Optional
 
 from app.config import is_scannable_range
 
@@ -59,7 +58,7 @@ def parse_ip_addr(text: str) -> list[str]:
     return sorted(networks)
 
 
-def parse_default_gateway(text: str) -> Optional[str]:
+def parse_default_gateway(text: str) -> str | None:
     """Parse output of `ip -4 route show default`.
 
     Returns the gateway IP of the first default route, or None.
@@ -114,7 +113,7 @@ async def run_ip(args: list[str], ip_path: str = "ip", timeout: float = 5.0) -> 
 
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         try:
             proc.kill()
         except Exception:
@@ -133,7 +132,7 @@ async def detect_ranges(ip_path: str = "ip") -> list[str]:
     return parse_ip_addr(text)
 
 
-async def detect_gateway(ip_path: str = "ip") -> Optional[str]:
+async def detect_gateway(ip_path: str = "ip") -> str | None:
     """Detect default gateway from routing table."""
     text = await run_ip(["-4", "route", "show", "default"], ip_path)
     return parse_default_gateway(text)

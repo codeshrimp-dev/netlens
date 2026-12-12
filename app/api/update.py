@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 from app import updates
 from app.auth import require_admin
-from app.db import connect
+from app.db import opened
 
 router = APIRouter(prefix="/api", tags=["update"])
 
@@ -15,11 +15,8 @@ def _getter(request: Request):
 
 
 def _check(request: Request, force: bool) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return updates.check(conn, force=force, getter=_getter(request))
-    finally:
-        conn.close()
 
 
 @router.get("/update")
@@ -34,20 +31,14 @@ class UpdateSettings(BaseModel):
 
 @router.put("/update")
 def put_update(request: Request, body: UpdateSettings) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         updates.set_enabled(conn, body.enabled)
         return updates.status(conn)
-    finally:
-        conn.close()
 
 
 def _moved(request: Request) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return {"notice": updates.moved_notice(conn, getter=_getter(request))}
-    finally:
-        conn.close()
 
 
 @router.get("/moved")
@@ -60,9 +51,6 @@ async def get_moved(request: Request) -> dict:
 @router.post("/moved/seen")
 def post_moved_seen(request: Request) -> dict:
     require_admin(request)
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         updates.dismiss_moved(conn)
         return {"ok": True}
-    finally:
-        conn.close()

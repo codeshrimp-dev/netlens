@@ -9,9 +9,10 @@ import zlib
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from app import probes as probes_mod, relay
+from app import probes as probes_mod
+from app import relay
 from app.auth import LoginLimiter, client_ip
-from app.db import connect
+from app.db import opened
 
 router = APIRouter(prefix="/api", tags=["remote-sites"])
 push_router = APIRouter(tags=["remote-sites"])
@@ -26,8 +27,7 @@ def _probe(request: Request):
         raise HTTPException(status_code=429, detail="too many attempts")
     header = request.headers.get("authorization", "")
     token = header[7:].strip() if header.lower().startswith("bearer ") else ""
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         probe = probes_mod.find_by_token(conn, token) if token else None
         if probe is None or not probe["enabled"]:
             limiter.record_failure(host)
@@ -35,8 +35,6 @@ def _probe(request: Request):
         if probe["id"] in probes_mod.locked_ids(conn):
             raise HTTPException(status_code=402, detail="this site is frozen until a licence key is added")
         return dict(probe)
-    finally:
-        conn.close()
 
 
 @push_router.get("/api/probe/relay")
@@ -69,16 +67,13 @@ async def answer(request_id: str, request: Request) -> dict:
 @router.get("/site-view/{probe_id}/{path:path}")
 async def view(probe_id: int, path: str, request: Request) -> Response:
     """One read of a remote site's own API, answered by that site (administrators only; the site must have allowed it)."""
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         row = conn.execute("SELECT * FROM probes WHERE id = ?", (probe_id,)).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="remote site not found")
         if probe_id in probes_mod.locked_ids(conn):
             raise HTTPException(status_code=402, detail="this site is frozen: there is no licence for this many remote sites")
         summary = json.loads(row["summary"] or "{}")
-    finally:
-        conn.close()
     if not summary.get("accepts_view"):
         raise HTTPException(status_code=403, detail="this site does not allow viewing from here: tick “Let the central Netlens show this site” in its Settings > Report to a central Netlens")
     target = "/" + path + (f"?{request.url.query}" if request.url.query else "")

@@ -11,17 +11,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import secrets
 import time
-from typing import Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
+from fastapi import APIRouter, HTTPException, Request, WebSocket
 from pydantic import BaseModel
 
 from app import audit, credstore
 from app.auth import admin_policy, client_ip, identify, require_admin
-from app.db import connect, get_setting, set_setting
+from app.db import connect, get_setting, opened, set_setting
 from app.remote import guac
 from app.terminal.access import classify
 from app.terminal.policy import target_allowed
@@ -60,9 +60,7 @@ def services_of(ports: list[dict]) -> list[dict]:
     return [{"proto": k, "port": found[k], "label": LABEL[k]} for k in ("ssh", "telnet", "rdp", "vnc") if k in found]
 
 
-def guacd_address(request_or_app) -> tuple[str, int] | None:
-    import os
-
+def guacd_address() -> tuple[str, int] | None:
     value = os.environ.get("NETLENS_GUACD", "127.0.0.1:4822").strip()
     if not value or value.lower() == "off":
         return None
@@ -76,7 +74,7 @@ def guacd_address(request_or_app) -> tuple[str, int] | None:
 
 
 async def helper_status() -> dict:
-    address = guacd_address(None)
+    address = guacd_address()
     if address is None:
         return {"configured": False, "address": "", "reachable": False, "error": "switched off (NETLENS_GUACD)"}
     text = f"{address[0]}:{address[1]}"
@@ -84,7 +82,7 @@ async def helper_status() -> dict:
         conn = await guac.Connection.open(address[0], address[1], timeout=1.5)
         conn.close()
         return {"configured": True, "address": text, "reachable": True, "error": None}
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return {"configured": True, "address": text, "reachable": False, "error": "no answer (timed out)"}
     except OSError as exc:
         reason = "the name is not known (is the guacd container running on the same Docker network?)" if "Name or service" in str(exc) or "nodename" in str(exc) else "connection refused"
@@ -107,8 +105,7 @@ def _gate(request: Request) -> tuple[bool, str]:
 async def get_remote(request: Request) -> dict:
     require_admin(request)
     available, why = _gate(request)
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         ports: dict[int, list[dict]] = {}
         for r in conn.execute("SELECT device_id, proto, port, state, service FROM ports WHERE state LIKE 'open%'").fetchall():
             ports.setdefault(r["device_id"], []).append(dict(r))
@@ -126,8 +123,6 @@ async def get_remote(request: Request) -> dict:
                 bound = _binding(saved, who, d["id"], s["proto"])
                 entry = credstore.peek(conn, who, bound["credential_id"]) if bound else None
                 s["saved"] = {"username": entry.get("username", ""), "domain": entry.get("domain", ""), "name": entry["name"]} if entry else None
-    finally:
-        conn.close()
     return {"available": available, "why": why, "helper": await helper_status(), "devices": devices}
 
 
@@ -146,8 +141,17 @@ def _saved(conn) -> dict:
             device_id, _, proto = key.rpartition(":")
             row = conn.execute("SELECT COALESCE(custom_name, hostname, primary_ip) AS name FROM devices WHERE id = ?", (device_id,)).fetchone()
             try:
-                cred_id = credstore.adopt(conn, f"{proto.upper()} {row['name'] if row else device_id}", "login",
-                                          {"username": entry.get("username", ""), "password": entry.get("password") or "-", "domain": entry.get("domain", "")}, f"moved from the saved {proto.upper()} logins")
+                cred_id = credstore.adopt(
+                    conn,
+                    f"{proto.upper()} {row['name'] if row else device_id}",
+                    "login",
+                    {
+                        "username": entry.get("username", ""),
+                        "password": entry.get("password") or "-",
+                        "domain": entry.get("domain", ""),
+                    },
+                    f"moved from the saved {proto.upper()} logins",
+                )
             except credstore.CredentialError:
                 continue
             data[key] = {"credential_id": cred_id}
@@ -174,8 +178,7 @@ def _save(conn, data: dict) -> None:
 @router.delete("/remote/{device_id}/saved/{proto}")
 def forget_credentials(request: Request, device_id: int, proto: str) -> dict:
     require_admin(request)
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         data = _saved(conn)
         who = _username(request)
         key = f"{who}|{device_id}:{proto}" if f"{who}|{device_id}:{proto}" in data else f"{device_id}:{proto}"
@@ -183,14 +186,12 @@ def forget_credentials(request: Request, device_id: int, proto: str) -> dict:
             raise HTTPException(status_code=404, detail="nothing saved")
         _save(conn, data)                         # only the link to this device goes; the login stays in the credential store (Settings → Credentials)
         return {"forgotten": True}
-    finally:
-        conn.close()
 
 
 # ---------------------------------------------------------------- a session: a ticket first, then the WebSocket
 class SessionBody(BaseModel):
     proto: str
-    port: Optional[int] = None
+    port: int | None = None
     username: str = ""
     password: str = ""
     domain: str = ""
@@ -229,8 +230,7 @@ async def open_session(request: Request, device_id: int, body: SessionBody) -> d
     helper = await helper_status()
     if not helper["reachable"]:
         raise HTTPException(status_code=503, detail=f"the remote desktop helper (guacd) cannot be reached: {helper['error']}")
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         device = conn.execute("SELECT id, primary_ip, COALESCE(custom_name, hostname, primary_ip) AS name FROM devices WHERE id = ?", (device_id,)).fetchone()
         if device is None:
             raise HTTPException(status_code=404, detail="device not found")
@@ -255,8 +255,6 @@ async def open_session(request: Request, device_id: int, body: SessionBody) -> d
                 raise HTTPException(status_code=404, detail="no such stored login for this device")
             audit.record_by(conn, getattr(request.state, "user", None) or identify(request), client_ip(request), "POST", request.url.path, 200,
                             f"Opened {body.proto.upper()} to {device['name']} with the stored login \"{creds['name']}\"")
-    finally:
-        conn.close()
     for key, limit in (("username", 256), ("password", 1024), ("domain", 256)):
         if len(creds.get(key, "")) > limit:
             raise HTTPException(status_code=422, detail=f"{key} is too long")
@@ -309,7 +307,6 @@ async def remote_ws(websocket: WebSocket, ticket: str = "") -> None:
     if not settings.terminal_enabled or settings.demo or not allowed:
         await websocket.close(code=1008)
         return
-    from fastapi import HTTPException
 
     try:
         admin_policy(websocket, principal)                                  # allowed networks and step-up, like every administrator request
@@ -327,7 +324,7 @@ async def remote_ws(websocket: WebSocket, ticket: str = "") -> None:
     if websocket.app.state.terminal_sessions >= MAX_SESSIONS:
         await _error(websocket, "Too many remote sessions are open.", "513")
         return
-    address = guacd_address(websocket.app)
+    address = guacd_address()
     if address is None:
         await _error(websocket, "The remote desktop helper is switched off.")
         return
@@ -338,27 +335,34 @@ async def remote_ws(websocket: WebSocket, ticket: str = "") -> None:
             conn = await guac.Connection.open(address[0], address[1])
             session_id = await guac.handshake(conn, GUAC_PROTOCOL[session["proto"]], _params(session["proto"], session["ip"], session["port"], session["creds"]),
                                               session["width"], session["height"], session["dpi"], session["timezone"])
-        except (OSError, asyncio.TimeoutError, guac.ProtocolError) as exc:
+        except (TimeoutError, OSError, guac.ProtocolError) as exc:
             log.info("remote session to %s failed: %s", session["ip"], exc)
             await _error(websocket, f"Could not connect: {exc}" if str(exc) else "Could not connect", "519")
             return
         log.info("remote session opened: %s -> %s %s:%s", session["user"], session["proto"], session["ip"], session["port"])
         if session["remember"]:
-            db = connect(websocket.app.state.db_path)
-            try:
+            with opened(websocket.app.state.db_path) as db:
                 data = _saved(db)
                 who = session["user"] or ""
                 label = f"{session['proto'].upper()} {session['name']}"
                 try:
-                    made = credstore.create(db, who, label, "login", {"username": session["creds"].get("username", ""), "password": session["creds"].get("password") or "-", "domain": session["creds"].get("domain", "")})
+                    made = credstore.create(
+                        db,
+                        who,
+                        label,
+                        "login",
+                        {
+                            "username": session["creds"].get("username", ""),
+                            "password": session["creds"].get("password") or "-",
+                            "domain": session["creds"].get("domain", ""),
+                        },
+                    )
                 except credstore.CredentialError:
                     made = None
                 if made:
                     data[f"{who}|{session['device_id']}:{session['proto']}"] = {"credential_id": made["id"]}
                     _save(db, data)
                     audit.record(db, who, "admin", "", "POST", "/api/remote/ws", 200, f"Stored the login \"{made['name']}\" in the credential store (remembered from a remote session)")
-            finally:
-                db.close()
         session["creds"] = None
         await websocket.send_text(guac.tunnel_ready(session_id))
         await _relay(websocket, conn, getattr(websocket.app.state, "terminal_idle_timeout", 900.0))
@@ -372,7 +376,7 @@ async def remote_ws(websocket: WebSocket, ticket: str = "") -> None:
             pass
 
 
-async def _relay(websocket: WebSocket, conn: "guac.Connection", idle_timeout: float) -> None:
+async def _relay(websocket: WebSocket, conn: guac.Connection, idle_timeout: float) -> None:
     async def to_browser() -> None:
         while True:
             batch = await conn.read()
@@ -386,7 +390,7 @@ async def _relay(websocket: WebSocket, conn: "guac.Connection", idle_timeout: fl
         while True:
             try:
                 msg = await asyncio.wait_for(websocket.receive(), timeout=30.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 if time.monotonic() - last_input > idle_timeout:
                     await websocket.send_text(guac.encode("error", "Disconnected: no activity for a while.", "520"))
                     return

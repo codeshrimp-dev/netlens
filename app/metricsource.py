@@ -12,12 +12,13 @@ two sources must not write the same readings.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app import tsdb
 from app.db import utcnow
 from app.plugins.enrich import device_lookup, norm_mac
+from app.stamps import STAMP
 
 DEFAULT_INTERVAL_S = 300
 
@@ -38,7 +39,7 @@ def apply_metrics(conn: sqlite3.Connection, plugin_id: str, data: dict, config: 
     from app.hostmetrics import service as hm
 
     now = utcnow()
-    stamp = int(datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
+    stamp = int(datetime.strptime(now, STAMP).replace(tzinfo=UTC).timestamp())
     by_mac, by_ip = device_lookup(conn)
     by_name = _names(conn)
     store = tsdb.for_conn(conn)

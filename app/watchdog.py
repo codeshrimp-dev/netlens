@@ -6,8 +6,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import resource
 import time
+from collections import Counter
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -60,9 +62,6 @@ def problem(db_path: str | Path) -> str | None:
 
 def describe_files() -> str:
     """What the open descriptors are (files by name, sockets, pipes), most common first: the first thing to know when they leak."""
-    import re
-    from collections import Counter
-
     kinds: Counter = Counter()
     for name in os.listdir("/proc/self/fd"):
         try:

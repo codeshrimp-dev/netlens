@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from datetime import UTC, date, datetime, timedelta
 
 from app.db import add_event, utcnow
 from app.plugins.matching import norm_mac
@@ -187,16 +189,15 @@ def record_wifi(conn: sqlite3.Connection, data: dict, now: str | None = None) ->
     node_name = {m: n.get("name") or n["mac"] for n in data.get("nodes", []) for m in n["macs"]}
     gateway = next((n for n in data.get("nodes", []) if n["role"] == "gateway"), None)
     samples = roams = 0
-    from datetime import datetime, timedelta, timezone
 
-    cutoff_roam = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) - timedelta(hours=ROAM_WINDOW_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff_roam = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC) - timedelta(hours=ROAM_WINDOW_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for client in data.get("clients", []):
         if client.get("medium") != "wifi":
             continue
         device_id = by_mac.get(client["mac"]) or by_ip.get(client.get("ip") or "")
         if device_id is None:
             continue
-        node = node_name.get(client.get("node_mac") or (gateway or {}).get("mac"), None)
+        node = node_name.get(client.get("node_mac") or (gateway or {}).get("mac"))
         previous = conn.execute("SELECT ts, node FROM wifi_samples WHERE device_id = ? ORDER BY id DESC LIMIT 1", (device_id,)).fetchone()
         if previous and previous["node"] and node and previous["node"] != node and previous["ts"] >= cutoff_roam:
             add_event(conn, "wifi_roamed", f"{previous['node']} -> {node}" + (f" ({client['band']})" if client.get("band") else ""), device_id=device_id, now=now)
@@ -206,7 +207,7 @@ def record_wifi(conn: sqlite3.Connection, data: dict, now: str | None = None) ->
             (device_id, now, node, client.get("band"), client.get("rssi"), client.get("tx_mbps"), client.get("rx_mbps")),
         )
         samples += 1
-    old = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) - timedelta(days=WIFI_RETENTION_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC) - timedelta(days=WIFI_RETENTION_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn.execute("DELETE FROM wifi_samples WHERE ts < ?", (old,))
     conn.commit()
     return {"samples": samples, "roams": roams}
@@ -227,14 +228,12 @@ def _counter_delta(new, old):
 
 def _record_port_series(conn, device_id, node_name, ports, before, now):
     """Packets per second, errors per second and link state of every port as time series (they show up as graphs under Ports on the switch's page)."""
-    from datetime import datetime, timezone
-
     from app import tsdb
 
     store = tsdb.for_conn(conn)
     if store is None:
         return
-    stamp = lambda text: int(datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
+    stamp = lambda text: int(datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp())
     points = []
     for port in ports:
         label = f"Port {port['port']}" + (f" {port['name']}" if port.get("name") else "")
@@ -268,8 +267,6 @@ def _record_port_series(conn, device_id, node_name, ports, before, now):
 def record_switch_ports(conn: sqlite3.Connection, plugin_id: str, data: dict, now: str | None = None) -> int:
     """Store the ports a topology node reports (a switch without SNMP): the latest state, one counter sample per sync, and a
     `link_down` / `link_up` event when a port changed state since the previous sync. Returns the number of ports recorded."""
-    from datetime import datetime, timedelta, timezone
-
     now = now or utcnow()
     by_mac, by_ip = device_lookup(conn)
     recorded = 0
@@ -284,7 +281,14 @@ def record_switch_ports(conn: sqlite3.Connection, plugin_id: str, data: dict, no
             number, up = port["port"], 1 if port["up"] else 0
             label = f"port {number}" + (f" ({port['name']})" if port.get("name") else "")
             if number in before and before[number]["up"] != up:
-                add_event(conn, "link_up" if up else "link_down", f"{node.get('name') or node['mac']}: {label}" + (f" at {port['speed_mbps']:g} Mbit/s" if up and port.get("speed_mbps") else ""), device_id=device_id, now=now)
+                add_event(
+                    conn,
+                    "link_up" if up else "link_down",
+                    f"{node.get('name') or node['mac']}: {label}"
+                    + (f" at {port['speed_mbps']:g} Mbit/s" if up and port.get("speed_mbps") else ""),
+                    device_id=device_id,
+                    now=now,
+                )
             counters = (port.get("tx_packets"), port.get("rx_packets"), port.get("tx_errors"), port.get("rx_errors"))
             conn.execute(
                 """
@@ -295,7 +299,20 @@ def record_switch_ports(conn: sqlite3.Connection, plugin_id: str, data: dict, no
                     tx_errors = excluded.tx_errors, rx_errors = excluded.rx_errors, tx_bytes = excluded.tx_bytes, rx_bytes = excluded.rx_bytes,
                     updated = excluded.updated
                 """,
-                (device_id, number, plugin_id, port.get("name"), 1 if port["enabled"] else 0, up, port.get("speed_mbps"), port.get("duplex"), *counters, port.get("tx_bytes"), port.get("rx_bytes"), now),
+                (
+                    device_id,
+                    number,
+                    plugin_id,
+                    port.get("name"),
+                    1 if port["enabled"] else 0,
+                    up,
+                    port.get("speed_mbps"),
+                    port.get("duplex"),
+                    *counters,
+                    port.get("tx_bytes"),
+                    port.get("rx_bytes"),
+                    now,
+                ),
             )
             conn.execute(
                 "INSERT INTO switch_port_samples (device_id, port, ts, up, speed_mbps, tx_packets, rx_packets, tx_errors, rx_errors) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -305,7 +322,7 @@ def record_switch_ports(conn: sqlite3.Connection, plugin_id: str, data: dict, no
         gone = [n for n in before if n not in {p["port"] for p in ports}]
         for number in gone:
             conn.execute("DELETE FROM switch_ports WHERE device_id = ? AND port = ?", (device_id, number))
-    old = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) - timedelta(days=PORT_RETENTION_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old = (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC) - timedelta(days=PORT_RETENTION_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     conn.execute("DELETE FROM switch_port_samples WHERE ts < ?", (old,))
     conn.commit()
     return recorded
@@ -317,8 +334,6 @@ USAGE_RETENTION_DAYS = 400
 def record_usage(conn: sqlite3.Connection, plugin_id: str, data: dict, now: str | None = None) -> int:
     """Store the traffic per application and per device a router reports for a day (the figure is the total so far, so the latest one replaces the
     earlier ones). Devices are found by MAC; traffic of a device Netlens does not know is left out. Returns the number of application rows written."""
-    from datetime import datetime, timedelta
-
     from app import usagecat
 
     now = now or utcnow()
@@ -361,8 +376,6 @@ def record_client_counters(conn: sqlite3.Connection, plugin_id: str, data: dict,
     """Traffic per device and day from the byte counters a router keeps per client: the growth since the previous sync is added to today's figure.
     A counter that went back (the device re-joined, the router restarted) starts again from its new value. The first sight of a device only stores the counter.
     Only devices Netlens knows are counted; this runs only while the traffic statistics are switched on. Returns the number of devices that grew."""
-    from datetime import datetime, timedelta
-
     now = now or utcnow()
     day = now[:10]
     by_mac, by_ip = device_lookup(conn)
@@ -399,9 +412,6 @@ LICENCE_WARN_DAYS = 30
 def record_firewall(conn: sqlite3.Connection, plugin_id: str, data: dict, now: str | None = None) -> int:
     """Store what a firewall node reports (version, high availability, VPN tunnels, licences) and raise events when it changes between two syncs:
     `firewall_ha` (the state changed, for example a failover), `vpn_down` / `vpn_up` (a tunnel), `firewall_licence` (a licence ends within 30 days, once per end date)."""
-    import json
-    from datetime import date, datetime
-
     now = now or utcnow()
     by_mac, by_ip = device_lookup(conn)
     today = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").date()
@@ -449,14 +459,11 @@ def record_node_health(conn: sqlite3.Connection, plugin_id: str, data: dict, now
     """What a router plugin says about its nodes' own health: processor, memory, temperature and uptime become readings of the device (graphs, limits, the Health page,
     like a monitored device), and a firmware update that is waiting is told once as an event. Figures that count up (processor time) arrive as used/total; the growth
     since the previous sync is the percentage. A device that has a health monitor of its own is left to that monitor. Returns {"devices", "readings", "firmware"}."""
-    import json
-    from datetime import datetime, timezone
-
     from app.db import get_setting, set_setting
     from app.hostmetrics import service as hm
 
     now = now or utcnow()
-    stamp = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    stamp = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
     by_mac, by_ip = device_lookup(conn)
     key = f"plugin.{plugin_id}.counters"
     try:
@@ -484,8 +491,10 @@ def record_node_health(conn: sqlite3.Connection, plugin_id: str, data: dict, now
         if points and (row is None or row["method"] == "plugin"):
             hm.record(conn, device_id, points, stamp)
             if row is None:
-                conn.execute("INSERT INTO host_monitors (device_id, method, address, port, credential, interval_s, groups, alerts, enabled, created, source) VALUES (?, 'plugin', ?, 0, '', 900, '[]', 1, 1, ?, ?)",
-                             (device_id, node.get("ip") or "", now, plugin_id))
+                conn.execute(
+                    "INSERT INTO host_monitors (device_id, method, address, port, credential, interval_s, groups, alerts, enabled, created, source) VALUES (?, 'plugin', ?, 0, '', 900, '[]', 1, 1, ?, ?)",
+                    (device_id, node.get("ip") or "", now, plugin_id),
+                )
                 row = hm.get_monitor(conn, device_id)
             conn.execute("UPDATE host_monitors SET last_ts = ?, last_ok = 1, last_error = NULL, since = COALESCE(since, ?) WHERE id = ?", (now, now, row["id"]))
             if row["alerts"]:

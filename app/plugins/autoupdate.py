@@ -12,11 +12,10 @@ newer version that fixes it (if there is one) and the Netlens version to go back
 
 from __future__ import annotations
 
-from typing import Any
-
 import json
 import logging
 from pathlib import Path
+from typing import Any
 
 from app.db import add_event, get_setting, set_setting, utcnow
 from app.plugins import index as idx

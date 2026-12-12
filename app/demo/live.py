@@ -11,10 +11,10 @@ import asyncio
 import json
 import logging
 import random
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from app.db import add_event, connect, get_setting, set_setting
+from app.db import add_event, get_setting, opened, set_setting
 from app.demo import network as net
 from app.demo.network import BY_KEY, DEVICES, chain, ip
 from app.demo.seed import SERVICE_CHECKS, STAMP, fmt, seed
@@ -30,7 +30,7 @@ class Sim:
     def __init__(self, seed_value: int | None = None) -> None:
         self.rng = random.Random(seed_value)
         self.down: dict[str, datetime] = {}      # device key -> when it comes back
-        self.last_prune = datetime.min.replace(tzinfo=timezone.utc)
+        self.last_prune = datetime.min.replace(tzinfo=UTC)
 
 
 def _scheduled_up(spec: net.Spec, now: datetime) -> bool:
@@ -50,7 +50,7 @@ def reset_due(conn, mode: str, now: datetime) -> bool:
     if mode == "off":
         return False
     try:
-        seeded = datetime.strptime(get_setting(conn, "demo.seeded") or "", STAMP).replace(tzinfo=timezone.utc)
+        seeded = datetime.strptime(get_setting(conn, "demo.seeded") or "", STAMP).replace(tzinfo=UTC)
     except ValueError:
         return True
     return seeded.strftime("%Y%m%d%H" if mode == "hourly" else "%Y%m%d") != now.strftime("%Y%m%d%H" if mode == "hourly" else "%Y%m%d")
@@ -131,7 +131,7 @@ def tick(conn, sim: Sim, now: datetime) -> None:
                          (ids[s.name], stamp, BY_KEY[s.parent].name.replace("mesh-", "").title(), s.band, rng.randint(-78, -45), round(rng.uniform(30, 280), 1), round(rng.uniform(1, 60), 1)))
     # the scheduled internet speed test, every six hours
     last = conn.execute("SELECT ts FROM speedtests WHERE kind = 'internet' ORDER BY id DESC LIMIT 1").fetchone()
-    if last is None or (now - datetime.strptime(last["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)) >= timedelta(hours=6):
+    if last is None or (now - datetime.strptime(last["ts"], STAMP).replace(tzinfo=UTC)) >= timedelta(hours=6):
         conn.execute("INSERT INTO speedtests (ts, kind, target, down_mbps, up_mbps, latency_ms, jitter_ms, ok, detail) VALUES (?, 'internet', 'Cloudflare', ?, ?, ?, ?, 1, ?)",
                      (stamp, round(rng.gauss(485, 25), 1), round(rng.gauss(48, 2.5), 1), round(rng.gauss(10, 1.5), 1), round(abs(rng.gauss(1.8, 0.7)), 2),
                       json.dumps({"server": "Brussels", "server_code": "BRU", "isp": "Example Telecom", "country": "BE"})))
@@ -161,9 +161,8 @@ def tick(conn, sim: Sim, now: datetime) -> None:
 
 
 def step(db_path: str, data_dir: Path, mode: str, sim: Sim, now: datetime | None = None) -> None:
-    now = (now or datetime.now(timezone.utc)).replace(microsecond=0)
-    conn = connect(db_path)
-    try:
+    now = (now or datetime.now(UTC)).replace(microsecond=0)
+    with opened(db_path) as conn:
         if reset_due(conn, mode, now):
             seed(conn, data_dir, now)
             sim.down.clear()
@@ -175,8 +174,6 @@ def step(db_path: str, data_dir: Path, mode: str, sim: Sim, now: datetime | None
             series = tsdb.for_conn(conn)
             if series is not None:
                 series.maintain()
-    finally:
-        conn.close()
 
 
 async def demo_loop(db_path: str, data_dir: Path, mode: str) -> None:

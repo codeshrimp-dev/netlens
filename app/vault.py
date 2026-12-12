@@ -15,12 +15,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import logging
 import os
 import re
 import secrets
 import sqlite3
 import threading
+import time
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -50,7 +52,21 @@ def external_key() -> str:
 _AAD = b"netlens-secret-v1"
 _PLUGIN_CONFIG = re.compile(r"^plugin\.[A-Za-z0-9_-]+$")          # a plugin's saved configuration (not its .status, .data ...)
 _PROBE_CONFIG = re.compile(r"^probe\.config\.\d+$")              # what the central Netlens will have a remote site check (holds logins)
-SECRET_KEYS = frozenset({"notify.channels", "remote.credentials", "central.link", "engineer.api_key", "oidc.client_secret", "cvecheck.api_key", "hostprobe.settings", "hostprobe.ca", "credstore.entries", "ingest.ca", "ingest.server"})
+SECRET_KEYS = frozenset(
+    {
+        "notify.channels",
+        "remote.credentials",
+        "central.link",
+        "engineer.api_key",
+        "oidc.client_secret",
+        "cvecheck.api_key",
+        "hostprobe.settings",
+        "hostprobe.ca",
+        "credstore.entries",
+        "ingest.ca",
+        "ingest.server",
+    }
+)
 
 _lock = threading.Lock()
 _keys: dict[str, bytes] = {}
@@ -226,8 +242,6 @@ def has_recovery(conn: sqlite3.Connection) -> bool:
 def set_recovery(conn: sqlite3.Connection, passphrase: str) -> None:
     """Keep the current key in the database wrapped with this passphrase. The passphrase itself is not stored, so the backup alone is
     not enough to read the passwords, but a restore on a new machine can get the key back by entering it."""
-    import json
-
     salt, nonce = secrets.token_bytes(16), secrets.token_bytes(12)
     wrapped = AESGCM(_kek(passphrase, salt)).encrypt(nonce, _key(conn), _RECOVERY_AAD)
     value = json.dumps({"v": 1, "salt": base64.b64encode(salt).decode(), "wrapped": base64.b64encode(nonce + wrapped).decode()})
@@ -236,8 +250,6 @@ def set_recovery(conn: sqlite3.Connection, passphrase: str) -> None:
 
 
 def recover(conn: sqlite3.Connection, passphrase: str) -> bytes:
-    import json
-
     row = conn.execute("SELECT value FROM settings WHERE key = ?", (RECOVERY_KEY,)).fetchone()
     if row is None:
         raise VaultError("this database has no recovery passphrase")
@@ -290,8 +302,6 @@ PRE_ENCRYPTION_KEEP_DAYS = 7
 def remove_plaintext_copy(conn: sqlite3.Connection, now: float | None = None) -> bool:
     """The copy made before the first encryption (netlens.db.pre-encryption) holds the passwords as plain text. It is a safety net for the first days only: once every secret in the
     database is encrypted and the copy is older than a week, it is deleted, so no plain-text password stays on the disk. Returns True when it was removed."""
-    import time
-
     path = _db_file(conn)
     if not path:
         return False

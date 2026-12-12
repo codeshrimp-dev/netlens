@@ -10,11 +10,10 @@ import json
 import logging
 from pathlib import Path
 
-from app.db import add_event, get_setting, set_setting, utcnow
+from app.db import add_event, get_setting, set_setting
 from app.plugins import index as idx
 from app.plugins import index_install as inst
-from app.plugins import registry
-from app.plugins import service
+from app.plugins import registry, service
 from app.version import VERSION
 
 log = logging.getLogger(__name__)
@@ -67,7 +66,12 @@ def run(conn, data_dir: Path | str, *, getter=None, netlens_version: str = VERSI
             _failed(conn, pid, str(exc))
             done.append({"id": pid, "error": str(exc)})
             continue
-        add_event(conn, "plugin_updated", f"{entry['name']} is no longer built into Netlens: version {release['version']} was installed from the Plugin store, with your settings", subject=f"plugin:{pid}")
+        add_event(
+            conn,
+            "plugin_updated",
+            f"{entry['name']} is no longer built into Netlens: version {release['version']} was installed from the Plugin store, with your settings",
+            subject=f"plugin:{pid}",
+        )
         done.append({"id": pid, "version": release["version"]})
     return done
 
@@ -76,5 +80,9 @@ def _failed(conn, pid: str, reason: str) -> None:
     key = f"plugin.{pid}.moved_error"
     if get_setting(conn, key) != reason:
         set_setting(conn, key, reason)
-        add_event(conn, "plugin_update_failed",
-                  f"{pid} is no longer built into Netlens and could not be installed from the Plugin store ({reason}); install it from Settings → Plugin store, your settings are kept", subject=f"plugin:{pid}")
+        add_event(
+            conn,
+            "plugin_update_failed",
+            f"{pid} is no longer built into Netlens and could not be installed from the Plugin store ({reason}); install it from Settings → Plugin store, your settings are kept",
+            subject=f"plugin:{pid}",
+        )

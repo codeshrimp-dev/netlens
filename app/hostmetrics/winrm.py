@@ -15,7 +15,6 @@ import hmac
 import http.client
 import os
 import re
-import socket
 import ssl
 import struct
 import time
@@ -217,8 +216,10 @@ class Session:
                     raise WinrmError(f"{self.id} closed the connection: {exc}")
                 continue
             except ssl.SSLError as exc:
-                raise WinrmError(f"cannot make a secure connection to {self.id}: {exc.reason or exc}. Check that the HTTPS listener exists (port 5986); a self-signed certificate is fine when 'Verify TLS certificate' is off")
-            except socket.timeout:
+                raise WinrmError(
+                    f"cannot make a secure connection to {self.id}: {exc.reason or exc}. Check that the HTTPS listener exists (port 5986); a self-signed certificate is fine when 'Verify TLS certificate' is off"
+                )
+            except TimeoutError:
                 raise WinrmError(f"{self.id} did not answer within {self.timeout:g} seconds")
             except OSError as exc:
                 raise WinrmError(f"cannot reach {self.id}: {exc.strerror or exc}")
@@ -235,7 +236,9 @@ class Session:
                 fault = _fault_text(root)
                 if fault:
                     if "(code 5)" in fault or "access is denied" in fault.lower():
-                        raise AuthRefused(f"{self.id} says access is denied: the account must be a member of the local group 'Remote Management Users' (on Windows in another language it has another name), and WinRM must let that group open a shell")
+                        raise AuthRefused(
+                            f"{self.id} says access is denied: the account must be a member of the local group 'Remote Management Users' (on Windows in another language it has another name), and WinRM must let that group open a shell"
+                        )
                     raise WinrmError(f"{self.id} reported: {fault[:300]}")
                 return root
             raise WinrmError(f"{self.id} answered HTTP {status}" + (" (the WinRM service is probably not listening on this port or protocol)" if status in (404, 405) else ""))
@@ -248,7 +251,9 @@ class Session:
         if self.negotiated:
             return self._send(data)
         if not self.https:
-            raise WinrmError("NTLM needs https (port 5986): over plain http Windows wants the messages sealed, which Netlens cannot do. Use https, or switch the login to Basic if the server allows unencrypted Basic")
+            raise WinrmError(
+                "NTLM needs https (port 5986): over plain http Windows wants the messages sealed, which Netlens cannot do. Use https, or switch the login to Basic if the server allows unencrypted Basic"
+            )
         match = status = response = None
         for scheme in ("Negotiate", "NTLM"):         # Windows takes the NTLM message under either name
             if scheme == "NTLM":

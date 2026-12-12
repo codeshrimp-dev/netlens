@@ -13,6 +13,7 @@ Safety rails, because this is a door that the identity provider opens by itself:
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 import secrets
@@ -21,7 +22,7 @@ import time
 from typing import Any
 
 from app import users
-from app.db import get_setting, insert_id, set_setting, utcnow
+from app.db import get_setting, set_setting, utcnow
 
 KEY = "scim.config"
 USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User"
@@ -61,8 +62,6 @@ def public(conn: sqlite3.Connection) -> dict[str, Any]:
 
 
 def configure(conn: sqlite3.Connection, data: dict[str, Any]) -> dict[str, Any]:
-    import ipaddress
-
     cfg = get(conn)
     if "enabled" in data:
         if not isinstance(data["enabled"], bool):
@@ -101,8 +100,6 @@ def revoke_token(conn: sqlite3.Connection) -> None:
 
 
 def authenticate(conn: sqlite3.Connection, bearer: str | None, ip: str) -> bool:
-    import ipaddress
-
     cfg = get(conn)
     if not cfg["enabled"] or not cfg["token_hash"] or not bearer:
         return False
@@ -125,8 +122,16 @@ def authenticate(conn: sqlite3.Connection, bearer: str | None, ip: str) -> bool:
 # ----------------------------------------------------------------------------- resources
 def resource(row) -> dict[str, Any]:
     emails = [{"value": row["scim_email"], "primary": True}] if row["scim_email"] else []
-    return {"schemas": [USER_SCHEMA], "id": str(row["id"]), "externalId": row["scim_external"] or None, "userName": row["scim_user_name"] or row["username"], "displayName": row["scim_display"] or None,
-            "emails": emails, "active": not row["disabled"], "meta": {"resourceType": "User", "created": row["created"]}}
+    return {
+        "schemas": [USER_SCHEMA],
+        "id": str(row["id"]),
+        "externalId": row["scim_external"] or None,
+        "userName": row["scim_user_name"] or row["username"],
+        "displayName": row["scim_display"] or None,
+        "emails": emails,
+        "active": not row["disabled"],
+        "meta": {"resourceType": "User", "created": row["created"]},
+    }
 
 
 def _managed(conn: sqlite3.Connection, user_id: str):

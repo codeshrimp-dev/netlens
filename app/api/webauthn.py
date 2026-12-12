@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from app import audit, licence, totp, users, webauthn
 from app.api.totp import _check_password, _me
 from app.auth import client_ip
-from app.db import connect
+from app.db import opened
 
 router = APIRouter(prefix="/api", tags=["webauthn"])
 
@@ -88,19 +88,15 @@ def prove(request: Request, db, user_id: int, credential: dict, kind: str, key: 
 @router.get("/me/webauthn")
 def my_keys(request: Request) -> dict[str, Any]:
     principal = _me(request)
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         return {"keys": webauthn.listing(db, principal.user_id), "allowed": licence.allows(db, "privileged"), "rp_id": _rp_id(request), "max": webauthn.MAX_KEYS}
-    finally:
-        db.close()
 
 
 @router.post("/me/webauthn/begin")
 def begin(request: Request, body: BeginBody) -> dict[str, Any]:
     """Start adding a key: the password again, then the options for `navigator.credentials.create`."""
     principal = _me(request)
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         if not licence.allows(db, "privileged"):
             raise HTTPException(status_code=402, detail="security keys and passkeys are part of the Enterprise edition (or the free trial)")
         _check_password(request, db, principal, body.password)
@@ -112,16 +108,13 @@ def begin(request: Request, body: BeginBody) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="the host name of this request is missing")
         challenge = _store(request).issue(f"reg:{principal.user_id}", principal.user_id, "register")
         return webauthn.creation_options(principal.user_id, principal.username, [k["credential_id"] for k in keys], rp_id, challenge)
-    finally:
-        db.close()
 
 
 @router.post("/me/webauthn/finish")
 def finish(request: Request, body: FinishBody) -> dict[str, Any]:
     principal = _me(request)
     rp_id, origin = _verify_context(request)
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         if not licence.allows(db, "privileged"):
             raise HTTPException(status_code=402, detail="security keys and passkeys are part of the Enterprise edition (or the free trial)")
         try:
@@ -134,15 +127,12 @@ def finish(request: Request, body: FinishBody) -> dict[str, Any]:
         codes = totp.new_recovery_codes(db, principal.user_id) if first_factor else []          # the way back in if the key is lost
         audit.record_by(db, principal, client_ip(request), "POST", request.url.path, 200, f"Added a security key ({' '.join(body.name.split())[:40] or 'Security key'})")
         return {"keys": webauthn.listing(db, principal.user_id), "recovery_codes": codes}
-    finally:
-        db.close()
 
 
 @router.post("/me/webauthn/remove")
 def remove(request: Request, body: RemoveBody) -> dict[str, Any]:
     principal = _me(request)
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         _check_password(request, db, principal, body.password)
         if not webauthn.remove_key(db, principal.user_id, body.id):
             raise HTTPException(status_code=404, detail="no such key")
@@ -152,8 +142,6 @@ def remove(request: Request, body: RemoveBody) -> dict[str, Any]:
             db.commit()
         audit.record_by(db, principal, client_ip(request), "POST", request.url.path, 200, "Removed a security key")
         return {"keys": webauthn.listing(db, principal.user_id)}
-    finally:
-        db.close()
 
 
 class LoginOptionsBody(BaseModel):
@@ -167,11 +155,8 @@ async def login_options_again(request: Request, body: LoginOptionsBody) -> dict:
     item = _challenges(request).get(body.challenge)
     if item is None:
         raise HTTPException(status_code=401, detail="this sign-in has expired: enter the password again")
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         options = login_options(request, db, item["user_id"], body.challenge)
-    finally:
-        db.close()
     if options is None:
         raise HTTPException(status_code=400, detail="security keys cannot be used on this page (they need https)")
     return options
@@ -179,7 +164,14 @@ async def login_options_again(request: Request, body: LoginOptionsBody) -> dict:
 
 async def login_webauthn(request: Request, body: LoginKeyBody) -> JSONResponse:
     """The second step of a sign-in with a security key: the single-use login challenge, and what the key signed."""
-    from app.api.auth import _alarm, _alarm_kind, _audit, _challenges, _clean, _session_cookie
+    from app.api.auth import (
+        _alarm,
+        _alarm_kind,
+        _audit,
+        _challenges,
+        _clean,
+        _session_cookie,
+    )
 
     limiter, user_limiter, host = request.app.state.login_limiter, request.app.state.user_limiter, client_ip(request)
     challenges = _challenges(request)
@@ -190,8 +182,7 @@ async def login_webauthn(request: Request, body: LoginKeyBody) -> JSONResponse:
     if not limiter.allowed(host) or not user_limiter.allowed(user_key):
         raise HTTPException(status_code=429, detail="too many attempts")
     name = _clean(item["username"])
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         row = users.get_user(db, item["user_id"])
         problem = None
         cookie = None
@@ -203,8 +194,6 @@ async def login_webauthn(request: Request, body: LoginKeyBody) -> JSONResponse:
                 cookie = users.start_session(db, item["user_id"], host, request.headers.get("user-agent", ""), "webauthn")
             except HTTPException as exc:
                 problem = str(exc.detail)
-    finally:
-        db.close()
     if cookie is None:
         limiter.record_failure(host)
         user_limiter.record_failure(user_key)

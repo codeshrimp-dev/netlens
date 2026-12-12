@@ -8,12 +8,18 @@ this one is listed under the port that leads there.
 
 from __future__ import annotations
 
-import re
 import json
+import re
 import sqlite3
 from typing import Any
 
-from app.hierarchy import ancestors, children_map, descendants, device_name, load_hierarchy
+from app.hierarchy import (
+    ancestors,
+    children_map,
+    descendants,
+    device_name,
+    load_hierarchy,
+)
 from app.plugins.matching import norm_mac
 
 MAX_BEHIND = 200      # devices listed behind one port; the rest is only counted

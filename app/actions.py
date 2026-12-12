@@ -6,7 +6,7 @@ import re
 import socket
 
 from app.scanner.nmap_parser import parse_nmap_xml
-from app.scanner.nmap_runner import ScanError, _is_valid_target
+from app.scanner.nmap_runner import _is_valid_target
 
 MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 WOL_PORTS = (9, 7)
@@ -72,7 +72,7 @@ async def nmap_output(args: list[str], timeout: float, runner=None) -> str:
         raise ActionError(f"nmap is not available: {exc}")
     try:
         stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         process.kill()
         raise ActionError("timed out")
     except asyncio.CancelledError:

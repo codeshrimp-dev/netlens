@@ -18,8 +18,13 @@ from typing import Any
 from app import pam
 from app.pam import PamError, http
 
-_FIELDS = {"username": ("username", "user-name", "login"), "password": ("password",), "private_key": ("private-key", "privatekey", "private-key-pem"), "passphrase": ("private-key-passphrase", "passphrase"),
-           "domain": ("domain",)}
+_FIELDS = {
+    "username": ("username", "user-name", "login"),
+    "password": ("password",),
+    "private_key": ("private-key", "privatekey", "private-key-pem"),
+    "passphrase": ("private-key-passphrase", "passphrase"),
+    "domain": ("domain",),
+}
 
 
 class SecretServer:
@@ -43,10 +48,16 @@ class SecretServer:
 
     @staticmethod
     def public(entry: dict) -> dict:
-        return {"secret_id_ref": entry.get("secret_id_ref", ""), "app_user": entry.get("app_user", ""), "app_domain": entry.get("app_domain", ""), "has_ca": bool(entry.get("ca_cert")), "auth": "application user"}
+        return {
+            "secret_id_ref": entry.get("secret_id_ref", ""),
+            "app_user": entry.get("app_user", ""),
+            "app_domain": entry.get("app_domain", ""),
+            "has_ca": bool(entry.get("ca_cert")),
+            "auth": "application user",
+        }
 
     @staticmethod
-    def fetch(entry: dict, ctx: "pam.Context") -> "pam.Fetched":
+    def fetch(entry: dict, ctx: pam.Context) -> pam.Fetched:
         base = http.base_url(entry.get("url"), "the address of Secret Server")
         ca = str(entry.get("ca_cert") or "")
         form = {"grant_type": "password", "username": str(entry["app_user"]), "password": str(entry["app_password"])}

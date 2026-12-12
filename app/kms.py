@@ -21,7 +21,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-from app import pam
 from app.pam import PamError, http
 
 WRAPPED_FILE = "secret.key.kms"
@@ -81,7 +80,7 @@ class _Session:
         self.headers = {"X-Vault-Namespace": cfg["namespace"]} if cfg["namespace"] else {}
         self.token, self.revoke = cfg["token"], False
 
-    def __enter__(self) -> "_Session":
+    def __enter__(self) -> _Session:
         if not self.token:
             status, answer = self._call("POST", "/v1/auth/approle/login", {"role_id": self.cfg["role_id"], "secret_id": self.cfg["secret_id"]}, auth=False)
             self.token = ((answer or {}).get("auth") or {}).get("client_token") if status == 200 and isinstance(answer, dict) else ""

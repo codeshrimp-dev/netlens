@@ -10,8 +10,23 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app import aireport, anomaly, asklog, causes, visuals, relevance, ask, forecast, identify, incidents, insights, investigate, modelcheck, postmortem
-from app import engineer
+from app import (
+    aireport,
+    anomaly,
+    ask,
+    asklog,
+    causes,
+    engineer,
+    forecast,
+    identify,
+    incidents,
+    insights,
+    investigate,
+    modelcheck,
+    postmortem,
+    relevance,
+    visuals,
+)
 from app.api.devices import get_conn
 
 router = APIRouter(prefix="/api", tags=["insights"])
@@ -41,7 +56,25 @@ def _overview(conn, include_all: bool = False) -> dict[str, Any]:
     out: dict[str, Any] = {"status": state, "presets": [{"id": p["id"], "text": p["text"]} for p in ask.PRESETS]}
     if not state["allowed"]:
         return out
-    out["incidents"] = [{k: i[k] for k in ("id", "start", "end", "title", "summary", "devices", "device_count", "device_ids", "cause", "resolved", "ongoing")} for i in incidents.incidents(conn, 7, only=keep)[:30]]
+    out["incidents"] = [
+        {
+            k: i[k]
+            for k in (
+                "id",
+                "start",
+                "end",
+                "title",
+                "summary",
+                "devices",
+                "device_count",
+                "device_ids",
+                "cause",
+                "resolved",
+                "ongoing",
+            )
+        }
+        for i in incidents.incidents(conn, 7, only=keep)[:30]
+    ]
     out["anomalies"] = _cached(conn, "anomalies", lambda: [{**a, "text": anomaly.describe(a)} for a in anomaly.scan(conn)])
     out["anomalies"] = [a for a in out["anomalies"] if keep is None or a.get("device_id") is None or a["device_id"] in keep][:30]
     out["predictions"] = {"disks": [f for f in forecast.cached(conn) if f["days_to_full"] is not None][:20], "memory": forecast.memory_trends(conn)[:20]}

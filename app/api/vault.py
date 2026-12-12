@@ -1,5 +1,7 @@
 """The key that protects the stored passwords: its state, and a way to keep a copy of it and to put it back after a restore."""
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
@@ -41,8 +43,6 @@ class RecoveryBody(BaseModel):
 
 
 def _install(conn, raw: bytes) -> dict:
-    from pathlib import Path
-
     path = Path(vault._db_file(conn)).parent / vault.KEY_FILE
     path.write_text(vault.encode_key(raw) + "\n")
     path.chmod(0o600)
@@ -119,7 +119,6 @@ def kms_finish(body: FinishBody, request: Request, conn=Depends(get_conn)) -> di
         raise HTTPException(status_code=409, detail="the master key is not held by a key service")
     if not body.confirm:
         raise HTTPException(status_code=422, detail="confirm that you know the plain-text key can no longer be recovered from this server")
-    from pathlib import Path
 
     path = vault._db_file(conn)
     key_file = Path(path).parent / vault.KEY_FILE

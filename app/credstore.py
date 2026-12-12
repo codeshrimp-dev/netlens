@@ -7,9 +7,11 @@ never returned by the API: you can replace it or delete the entry, not read it. 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 import sqlite3
+import time
 from typing import Any
 
 from app import dbengine
@@ -60,9 +62,26 @@ def _visible(entry: dict[str, Any], user: str) -> bool:
 
 def public(entry: dict[str, Any], user: str) -> dict[str, Any]:
     """What the API may show: never a secret, only whether one is set."""
-    return {"id": entry["id"], "name": entry["name"], "kind": entry["kind"], "owner": entry["owner"], "shared": bool(entry.get("shared")), "mine": entry["owner"] == user,
-            "username": entry.get("username", ""), "domain": entry.get("domain", ""), "has_secret": any(entry.get(f) for f in SECRET_FIELDS),
-            "created": entry.get("created"), "updated": entry.get("updated"), "last_used": entry.get("last_used"), "used_for": entry.get("used_for", ""), "refused": _pam_refused(entry)} | _pam_public(entry) | _route_public(entry)
+    return (
+        {
+            "id": entry["id"],
+            "name": entry["name"],
+            "kind": entry["kind"],
+            "owner": entry["owner"],
+            "shared": bool(entry.get("shared")),
+            "mine": entry["owner"] == user,
+            "username": entry.get("username", ""),
+            "domain": entry.get("domain", ""),
+            "has_secret": any(entry.get(f) for f in SECRET_FIELDS),
+            "created": entry.get("created"),
+            "updated": entry.get("updated"),
+            "last_used": entry.get("last_used"),
+            "used_for": entry.get("used_for", ""),
+            "refused": _pam_refused(entry),
+        }
+        | _pam_public(entry)
+        | _route_public(entry)
+    )
 
 
 def _pam_refused(entry: dict[str, Any]) -> str:
@@ -245,8 +264,6 @@ _AUDITED: dict[tuple[str, str], float] = {}
 
 
 def _due(cred_id: str, purpose: str, every_s: float = 3600.0) -> bool:
-    import time
-
     now, key = time.time(), (cred_id, purpose[:60])
     if now - _AUDITED.get(key, 0.0) < every_s:
         return False
@@ -289,8 +306,6 @@ def pam_problems(conn: sqlite3.Connection) -> list[dict[str, str]]:
 
 async def resolve_async(conn: sqlite3.Connection, user: str, cred_id: str, used_for: str = "", reason: str = "", device: str = "") -> dict[str, Any]:
     """`resolve` for code that runs on the event loop. A login in the PAM is a network call, so it runs in a thread with a connection of its own; the others are as before."""
-    import asyncio
-
     entry = _load(conn).get(cred_id)
     path = dbengine.database_path(conn)
     if entry is None or entry.get("kind") != "pam" or not path:

@@ -24,6 +24,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from app.stamps import STAMP
+
 DIR_NAME = "tls"
 CERT_FILE, KEY_FILE = "server.crt", "server.key"
 
@@ -81,7 +83,7 @@ def make_self_signed(data_dir: Path, names: list[str], days: int = 825) -> dict[
     if not 1 <= days <= 3650:
         raise TlsError("the certificate may last 1 to 3650 days")
     key = ec.generate_private_key(ec.SECP256R1())
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = datetime.datetime.now(datetime.UTC)
     first = str(names[0]).strip()
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, first[:64]), x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Netlens (self-signed)")])
     cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key()).serial_number(x509.random_serial_number())
@@ -109,7 +111,7 @@ def install(data_dir: Path, cert_pem: str, key_pem: str) -> dict[str, Any]:
     pub = lambda k: k.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)       # noqa: E731
     if pub(chain[0].public_key()) != pub(key.public_key()):
         raise TlsError("the key does not belong to the first certificate in the file (the server certificate must come first, then the chain)")
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = datetime.datetime.now(datetime.UTC)
     if chain[0].not_valid_after_utc < now:
         raise TlsError("that certificate has already expired")
     _write(data_dir, cert_pem.strip().encode() + b"\n", key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
@@ -139,7 +141,7 @@ def info(data_dir: Path, running: bool | None = None) -> dict[str, Any]:
         san = []
     end = cert.not_valid_after_utc
     return {"configured": True, "valid": True, "source": source(data_dir), "subject": cert.subject.rfc4514_string(), "issuer": cert.issuer.rfc4514_string(), "names": san,
-            "expires": end.strftime("%Y-%m-%dT%H:%M:%SZ"), "days_left": (end - datetime.datetime.now(datetime.timezone.utc)).days, "self_signed": cert.issuer == cert.subject,
+            "expires": end.strftime(STAMP), "days_left": (end - datetime.datetime.now(datetime.UTC)).days, "self_signed": cert.issuer == cert.subject,
             "fingerprint": cert.fingerprint(hashes.SHA256()).hex(), "running": bool(running)}
 
 

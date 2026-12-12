@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 import zlib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app import tsdb
@@ -26,7 +26,7 @@ def record(conn: sqlite3.Connection, plugin_id: str, ok: bool, ms: float | None,
     """One sync finished. The time is only kept for a good sync (a timeout says nothing about how fast the plugin is)."""
     now = utcnow()
     conn.execute("INSERT INTO plugin_runs (plugin_id, ts, ok, ms, detail) VALUES (?, ?, ?, ?, ?)", (plugin_id, now, 1 if ok else 0, ms if ok else None, detail[:300]))
-    conn.execute("DELETE FROM plugin_runs WHERE plugin_id = ? AND ts < ?", (plugin_id, (datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)).strftime(STAMP)))
+    conn.execute("DELETE FROM plugin_runs WHERE plugin_id = ? AND ts < ?", (plugin_id, (datetime.now(UTC) - timedelta(days=RETENTION_DAYS)).strftime(STAMP)))
     conn.commit()
     store = tsdb.for_conn(conn)
     if store is not None:
@@ -34,7 +34,7 @@ def record(conn: sqlite3.Connection, plugin_id: str, ok: bool, ms: float | None,
         points = [("plugin", sid, "up", 1 if ok else 0, "", "state")]
         if ok and ms is not None:
             points.append(("plugin", sid, "response_ms", ms, "", "ms"))
-        store.record(points, ts=int(datetime.now(timezone.utc).timestamp()))
+        store.record(points, ts=int(datetime.now(UTC).timestamp()))
 
 
 def history(conn: sqlite3.Connection, plugin_id: str, limit: int = 60) -> list[dict[str, Any]]:
@@ -44,7 +44,7 @@ def history(conn: sqlite3.Connection, plugin_id: str, limit: int = 60) -> list[d
 
 
 def uptime_24h(conn: sqlite3.Connection, plugin_id: str) -> float | None:
-    since = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime(STAMP)
+    since = (datetime.now(UTC) - timedelta(hours=24)).strftime(STAMP)
     row = conn.execute("SELECT SUM(ok) AS u, COUNT(*) AS n FROM plugin_runs WHERE plugin_id = ? AND ts >= ?", (plugin_id, since)).fetchone()
     return round(row["u"] / row["n"] * 100, 2) if row["n"] else None
 

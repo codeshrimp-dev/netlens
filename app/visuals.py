@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app import incidents
 from app.hierarchy import ancestors, device_name, load_hierarchy
+from app.stamps import STAMP
 
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 MARK_KINDS = ("firmware_update", "os_changed")           # what is worth a mark on the calendar of a device
 
 
@@ -18,14 +18,30 @@ def calendar(conn: sqlite3.Connection, device_id: int, days: int = 365, now: dat
     row = conn.execute("SELECT id FROM devices WHERE id = ?", (device_id,)).fetchone()
     if row is None:
         return None
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     days = min(max(int(days), 7), 400)
     first = (now - timedelta(days=days - 1)).strftime("%Y-%m-%d")
-    outages = {r["d"]: r["n"] for r in conn.execute("SELECT substr(ts, 1, 10) AS d, COUNT(*) AS n FROM events WHERE device_id = ? AND kind = 'device_offline' AND ts >= ? GROUP BY d", (device_id, first))}
-    out = [{"d": r["d"], "pct": round(r["up"] / r["n"] * 100, 2), "outages": outages.get(r["d"], 0)}
-           for r in conn.execute("SELECT substr(hour, 1, 10) AS d, SUM(n) AS n, SUM(up) AS up FROM checks_hourly WHERE device_id = ? AND substr(hour, 1, 10) >= ? GROUP BY d HAVING SUM(n) > 0 ORDER BY d", (device_id, first))]
-    marks = [{"d": r["ts"][:10], "kind": r["kind"], "text": (r["detail"] or r["kind"].replace("_", " "))[:120]}
-             for r in conn.execute(f"SELECT ts, kind, detail FROM events WHERE device_id = ? AND ts >= ? AND kind IN ({','.join('?' * len(MARK_KINDS))}) ORDER BY id DESC LIMIT 60", (device_id, first, *MARK_KINDS))]
+    outages = {
+        r["d"]: r["n"]
+        for r in conn.execute(
+            "SELECT substr(ts, 1, 10) AS d, COUNT(*) AS n FROM events WHERE device_id = ? AND kind = 'device_offline' AND ts >= ? GROUP BY d",
+            (device_id, first),
+        )
+    }
+    out = [
+        {"d": r["d"], "pct": round(r["up"] / r["n"] * 100, 2), "outages": outages.get(r["d"], 0)}
+        for r in conn.execute(
+            "SELECT substr(hour, 1, 10) AS d, SUM(n) AS n, SUM(up) AS up FROM checks_hourly WHERE device_id = ? AND substr(hour, 1, 10) >= ? GROUP BY d HAVING SUM(n) > 0 ORDER BY d",
+            (device_id, first),
+        )
+    ]
+    marks = [
+        {"d": r["ts"][:10], "kind": r["kind"], "text": (r["detail"] or r["kind"].replace("_", " "))[:120]}
+        for r in conn.execute(
+            f"SELECT ts, kind, detail FROM events WHERE device_id = ? AND ts >= ? AND kind IN ({','.join('?' * len(MARK_KINDS))}) ORDER BY id DESC LIMIT 60",
+            (device_id, first, *MARK_KINDS),
+        )
+    ]
     return {"device_id": device_id, "from": first, "to": now.strftime("%Y-%m-%d"), "days": out, "marks": marks}
 
 

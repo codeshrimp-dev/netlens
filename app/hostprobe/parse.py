@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from typing import Any
 
 MAX_DIRS = 45
@@ -102,7 +103,14 @@ def parse_linux(text: str) -> dict[str, Any]:
     for m in mounts.values():
         m["dirs"] = m["dirs"][:MAX_DIRS]
     version = next((int(k.split()[1]) for k in sec if k.startswith("version ") and k.split()[1].isdigit()), None)
-    return {"platform": "linux", "script_version": version, "partial": False, "mounts": sorted((m for m in mounts.values() if m["dirs"] or m["files"]), key=lambda m: -m["used"]), "docker": docker, "deleted": deleted[:10]}
+    return {
+        "platform": "linux",
+        "script_version": version,
+        "partial": False,
+        "mounts": sorted((m for m in mounts.values() if m["dirs"] or m["files"]), key=lambda m: -m["used"]),
+        "docker": docker,
+        "deleted": deleted[:10],
+    }
 
 
 def parse_windows(text: str) -> dict[str, Any]:
@@ -142,8 +150,6 @@ def parse_windows(text: str) -> dict[str, Any]:
 
 
 def _epoch(text: str) -> int:
-    from datetime import datetime
-
     try:
         return int(datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp())
     except ValueError:
@@ -151,10 +157,6 @@ def _epoch(text: str) -> int:
 
 
 # ----------------------------------------------------------------------------- comparing two snapshots
-def _sep(path: str) -> str:
-    return "\\" if "\\" in path and "/" not in path else "/"
-
-
 def _parent(path: str) -> str:
     cut = path.rstrip("/\\")
     return cut[: max(cut.rfind("/"), cut.rfind("\\"))] or path[:1]

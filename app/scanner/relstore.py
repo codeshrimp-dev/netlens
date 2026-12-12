@@ -2,7 +2,6 @@ import sqlite3
 from typing import Any
 
 from app.db import insert_id
-
 from app.scanner.relations import Edge
 
 

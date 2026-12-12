@@ -7,23 +7,28 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from app import actions, baselines, flapping, groups as groups_mod, tsdb
+from app import actions, baselines, flapping, tsdb
+from app import groups as groups_mod
 from app.auth import scope_of
-from app.db import add_event, connect, utcnow
-from app.scanner import store, vendor as vendor_db
+from app.db import add_event, opened, utcnow
+from app.hierarchy import (
+    children_map,
+    descendants,
+    device_name,
+    load_hierarchy,
+    would_loop,
+)
+from app.scanner import store
+from app.scanner import vendor as vendor_db
 from app.scanner.classify import DEVICE_TYPES as CLASSIFY_TYPES
 from app.scanner.orchestrator import ScanBusy
-from app.hierarchy import children_map, descendants, device_name, load_hierarchy, would_loop
 
 DEVICE_TYPES = set(CLASSIFY_TYPES)
 
 
 def get_conn(request: Request):
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         yield conn
-    finally:
-        conn.close()
 
 
 router = APIRouter(prefix="/api", tags=["devices"])
@@ -215,7 +220,13 @@ def _build_device_detail(conn: sqlite3.Connection, device_id: int, row: sqlite3.
     network_registry.assign(conn, [result])
     from app import multiip
 
-    names = {r["id"]: r for r in conn.execute("SELECT id, custom_name, hostname, primary_ip, mac, online, last_seen, same_host_id FROM devices WHERE id = ? OR same_host_id = ?", (device_id, device_id))}
+    names = {
+        r["id"]: r
+        for r in conn.execute(
+            "SELECT id, custom_name, hostname, primary_ip, mac, online, last_seen, same_host_id FROM devices WHERE id = ? OR same_host_id = ?",
+            (device_id, device_id),
+        )
+    }
     mine = names.get(device_id)
     result["nics"] = [{"id": r["id"], "name": r["custom_name"] or r["hostname"] or r["primary_ip"], "mac": r["mac"], "ip": r["primary_ip"], "online": bool(r["online"]), "last_seen": r["last_seen"]}
                       for r in sorted(names.values(), key=lambda r: r["id"]) if r["id"] != device_id]
@@ -933,7 +944,12 @@ async def flapping_probe(device_id: int, request: Request, conn: sqlite3.Connect
         raise HTTPException(status_code=409, detail="a live test is already running")
     request.app.state.flapping_probe_busy = True
     try:
-        return await flapping.probe(row["primary_ip"], runner=getattr(request.app.state, "action_runner", None), pause=getattr(request.app.state, "flapping_pause", 1.0), options=request.app.state.scan_manager.options)
+        return await flapping.probe(
+            row["primary_ip"],
+            runner=getattr(request.app.state, "action_runner", None),
+            pause=getattr(request.app.state, "flapping_pause", 1.0),
+            options=request.app.state.scan_manager.options,
+        )
     except actions.ActionError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     finally:

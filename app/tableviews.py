@@ -7,6 +7,7 @@ so a view can only ask for columns that exist. The first columns of every table 
 
 from __future__ import annotations
 
+import json
 import re
 import secrets
 import sqlite3
@@ -105,8 +106,6 @@ def _shared_key(table: str) -> str:
 
 
 def shared(conn: sqlite3.Connection, table: str) -> list[dict]:
-    import json
-
     try:
         return clean_views(table, json.loads(get_setting(conn, _shared_key(table)) or "[]"))
     except (ValueError, TypeError):
@@ -114,8 +113,6 @@ def shared(conn: sqlite3.Connection, table: str) -> list[dict]:
 
 
 def put_shared(conn: sqlite3.Connection, table: str, views: Any) -> list[dict]:
-    import json
-
     cleaned = clean_views(table, views)
     set_setting(conn, _shared_key(table), json.dumps(cleaned))
     return cleaned
@@ -140,7 +137,6 @@ def put_mine(conn: sqlite3.Connection, principal, table: str, views: Any, active
         raise ValueError("that is not a view")
     data = preferences._load(conn, principal)
     data.setdefault("table_views", {})[table] = {"views": cleaned, "active": active}
-    import json
 
     set_setting(conn, preferences._key(principal), json.dumps(data))
     return mine(conn, principal, table)

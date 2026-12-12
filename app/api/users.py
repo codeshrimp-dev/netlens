@@ -60,12 +60,25 @@ def get_users(request: Request) -> dict:
     db = _db(request)
     try:
         return {
-            "users": users.list_users(db), "roles": list(users.ROLES), "custom_roles": [{"id": r["id"], "name": r["name"], "base": r["base"]} for r in __import__("app.roles", fromlist=["load"]).load(db)], "min_password": max(users.MIN_PASSWORD, secpolicy.get(db)["min_password"]),
+            "users": users.list_users(db),
+            "roles": list(users.ROLES),
+            "custom_roles": [
+                {"id": r["id"], "name": r["name"], "base": r["base"]}
+                for r in __import__("app.roles", fromlist=["load"]).load(db)
+            ],
+            "min_password": max(users.MIN_PASSWORD, secpolicy.get(db)["min_password"]),
             "token_configured": bool(request.app.state.settings.token),  # NETLENS_TOKEN is set in the environment
-            "teams_allowed": licence.allows(db, "teams"), "customer_views_allowed": licence.allows(db, "customer_views"),
-            "token_policy": {"max_days": secpolicy.get(db)["api_token_max_days"], "may_restrict": licence.allows(db, "privileged")},
+            "teams_allowed": licence.allows(db, "teams"),
+            "customer_views_allowed": licence.allows(db, "customer_views"),
+            "token_policy": {
+                "max_days": secpolicy.get(db)["api_token_max_days"],
+                "may_restrict": licence.allows(db, "privileged"),
+            },
             "privileged_allowed": licence.allows(db, "privileged"),
-            "sites": [{"id": r["id"], "name": r["name"], "customer": r["customer"] or ""} for r in db.execute("SELECT id, name, customer FROM probes ORDER BY LOWER(name)")],
+            "sites": [
+                {"id": r["id"], "name": r["name"], "customer": r["customer"] or ""}
+                for r in db.execute("SELECT id, name, customer FROM probes ORDER BY LOWER(name)")
+            ],
         }
     finally:
         db.close()

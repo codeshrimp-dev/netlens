@@ -363,7 +363,9 @@ def validate_manifest(data: Any) -> dict:
 
 
 def _dashboard(raw: Any) -> list[dict]:
-    from app.plugin_cards import validate_cards       # the cards a plugin offers for the dashboard
+    from app.plugin_cards import (
+        validate_cards,  # the cards a plugin offers for the dashboard
+    )
 
     return validate_cards(raw)
 
@@ -551,15 +553,19 @@ def _dns(data: Any) -> dict:
         ttl = raw.get("ttl")
         if ttl is not None and (isinstance(ttl, bool) or not isinstance(ttl, int) or ttl < 0):
             _fail(f"records[{i}].ttl", "must be a whole number of seconds")
-        records.append({
-            "zone": zone,
-            "name": _dns_name(raw.get("name"), f"records[{i}].name"),
-            "type": rtype,
-            "value": _text(raw.get("value"), f"records[{i}].value", max_len=500).strip().rstrip(".").lower() if rtype in ("PTR", "CNAME") else _text(raw.get("value"), f"records[{i}].value", max_len=500).strip(),
-            "ttl": ttl,
-            "managed": bool(raw.get("managed", False)),
-            "comment": _text(raw.get("comment"), f"records[{i}].comment", max_len=200),
-        })
+        records.append(
+            {
+                "zone": zone,
+                "name": _dns_name(raw.get("name"), f"records[{i}].name"),
+                "type": rtype,
+                "value": _text(raw.get("value"), f"records[{i}].value", max_len=500).strip().rstrip(".").lower()
+                if rtype in ("PTR", "CNAME")
+                else _text(raw.get("value"), f"records[{i}].value", max_len=500).strip(),
+                "ttl": ttl,
+                "managed": bool(raw.get("managed", False)),
+                "comment": _text(raw.get("comment"), f"records[{i}].comment", max_len=200),
+            }
+        )
     return {"zones": zones, "records": records, "server": _text(data.get("server"), "server", max_len=100) or None}
 
 
@@ -935,9 +941,17 @@ def _storage(data: Any) -> dict:
         path = f"disks[{i}]"
         raw = _dict(raw, path)
         disk_id = _id(raw.get("id"), f"{path}.id")
-        disks.append({"id": disk_id, "system_id": owner(raw, path), "name": _text(raw.get("name"), f"{path}.name", default=disk_id, max_len=100), "slot": _text(raw.get("slot"), f"{path}.slot", max_len=40),
-                      "model": _text(raw.get("model"), f"{path}.model", max_len=100), "size": _byte_count(raw.get("size"), f"{path}.size"),
-                      "state": _choice(raw.get("state"), f"{path}.state", DISK_STATES, "unknown")})
+        disks.append(
+            {
+                "id": disk_id,
+                "system_id": owner(raw, path),
+                "name": _text(raw.get("name"), f"{path}.name", default=disk_id, max_len=100),
+                "slot": _text(raw.get("slot"), f"{path}.slot", max_len=40),
+                "model": _text(raw.get("model"), f"{path}.model", max_len=100),
+                "size": _byte_count(raw.get("size"), f"{path}.size"),
+                "state": _choice(raw.get("state"), f"{path}.state", DISK_STATES, "unknown"),
+            }
+        )
     _unique(disks, "id", "disks")
     alerts, alert_ids = [], set()
     for i, raw in enumerate(_list(data.get("alerts"), "alerts")[:200]):

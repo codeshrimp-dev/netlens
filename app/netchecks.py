@@ -9,10 +9,11 @@ reported (a classic sign of ARP spoofing, or just a replaced router).
 import json
 import logging
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app.actions import ActionError, nmap_output
 from app.db import add_event, get_setting, set_setting, utcnow
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 
@@ -110,7 +111,13 @@ def record_dhcp(conn, offers: list[dict], now: str | None = None) -> dict:
             if not trusted:
                 rogue.append(offer)
                 dev = _device_for_ip(conn, ip)
-                add_event(conn, "dhcp_rogue", f"A new DHCP server answered: {_describe(conn, ip)}; it offers router {offer.get('router') or '?'} and DNS {', '.join(offer.get('dns') or []) or '?'}", device_id=dev["id"] if dev else None, now=now)
+                add_event(
+                    conn,
+                    "dhcp_rogue",
+                    f"A new DHCP server answered: {_describe(conn, ip)}; it offers router {offer.get('router') or '?'} and DNS {', '.join(offer.get('dns') or []) or '?'}",
+                    device_id=dev["id"] if dev else None,
+                    now=now,
+                )
         else:
             conn.execute(
                 "UPDATE dhcp_servers SET last_seen = ?, router = ?, dns = ?, domain = ?, offered_ip = ? WHERE ip = ?",
@@ -152,10 +159,10 @@ def dhcp_due(conn, now: str | None = None) -> bool:
     if not last:
         return True
     try:
-        at = datetime.strptime(last["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        at = datetime.strptime(last["at"], STAMP).replace(tzinfo=UTC)
     except (KeyError, ValueError):
         return True
-    current = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if now else datetime.now(timezone.utc)
+    current = datetime.strptime(now, STAMP).replace(tzinfo=UTC) if now else datetime.now(UTC)
     wait = timedelta(hours=settings["dhcp_hours"]) - timedelta(minutes=5) if last.get("ok") else timedelta(hours=1)
     return current - at >= wait
 
@@ -203,7 +210,13 @@ def check_gateway(conn, gateway_ip: str | None, now: str | None = None) -> dict 
         set_setting(conn, GATEWAY_KEY, json.dumps(state))
         return state
     if known.get("mac") != dev["mac"]:
-        add_event(conn, "gateway_changed", f"The MAC address behind the gateway {gateway_ip} changed from {known.get('mac')} to {dev['mac']}. A replaced router, or someone pretending to be it (ARP spoofing).", device_id=dev["id"], now=now)
+        add_event(
+            conn,
+            "gateway_changed",
+            f"The MAC address behind the gateway {gateway_ip} changed from {known.get('mac')} to {dev['mac']}. A replaced router, or someone pretending to be it (ARP spoofing).",
+            device_id=dev["id"],
+            now=now,
+        )
         state = {"ip": gateway_ip, "mac": dev["mac"], "since": now}
         set_setting(conn, GATEWAY_KEY, json.dumps(state))
         return state

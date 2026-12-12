@@ -14,6 +14,7 @@ nothing else), from the Netlens address, and the account may require dual contro
 
 from __future__ import annotations
 
+import re
 import urllib.parse
 from typing import Any
 
@@ -25,8 +26,6 @@ _NAME_RE = r"^[^\x00-\x1f\x7f&=?#%;]{1,200}$"          # no characters that coul
 
 
 def _name(value: Any, what: str, required: bool = True) -> str:
-    import re
-
     text = str(value or "").strip()
     if not text:
         if required:
@@ -75,7 +74,7 @@ class CyberArkCCP:
                 "auth": "certificate" if entry.get("client_cert") else "appid", "has_client_cert": bool(entry.get("client_cert"))}
 
     @staticmethod
-    def fetch(entry: dict, ctx: "pam.Context") -> "pam.Fetched":
+    def fetch(entry: dict, ctx: pam.Context) -> pam.Fetched:
         query = {"AppID": _name(entry.get("appid"), "the application id (AppID)"), "FailRequestOnPasswordChange": "true",
                  "Reason": " ".join(f"Netlens: {ctx.user or 'job'}, {ctx.purpose}{', ' + ctx.reason if ctx.reason else ''} [{ctx.correlation}]".split())[:200]}
         for key, field in (("Safe", "safe"), ("Folder", "folder"), ("Object", "object"), ("UserName", "account_user"), ("Address", "account_address")):

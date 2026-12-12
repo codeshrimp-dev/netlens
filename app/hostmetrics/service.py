@@ -10,15 +10,16 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import logging
+import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app import arpcache, dbengine, tsdb, vault
-from app.db import add_event, connect, get_setting, set_setting, utcnow
+from app.db import add_event, get_setting, opened, set_setting, utcnow
 from app.hostmetrics import loadwatch, snmp, snmpv3, ssh, winrm
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 
@@ -368,11 +369,8 @@ async def resolve_secret_async(conn, method: str, secret: dict[str, Any], device
         return resolve_secret(conn, method, secret, True, device)
 
     def work() -> dict[str, Any]:
-        own = connect(path)
-        try:
+        with opened(path) as own:
             return resolve_secret(own, method, secret, True, device)
-        finally:
-            own.close()
     return await asyncio.to_thread(work)
 
 
@@ -575,8 +573,7 @@ async def check_process(db_path: str, device_id: int | None, name: str, timeout:
         return False, "choose the device this check belongs to", None
     if not PROCESS_RE.match(name):
         return False, "the process name may only hold letters, digits and . _ @ : + -", None
-    conn = connect(db_path)
-    try:
+    with opened(db_path) as conn:
         row = get_monitor(conn, device_id)
         secret = await load_secret_async(conn, row) if row is not None else {}
         why = unreadable_text(conn, row, "the stored login cannot be read, enter it again on the device page") if row is not None and not secret else ""
@@ -585,8 +582,6 @@ async def check_process(db_path: str, device_id: int | None, name: str, timeout:
             from app.terminal.hostkeys import get_fingerprint
 
             known = get_fingerprint(conn, device_id)
-    finally:
-        conn.close()
     if row is None:
         return False, "this device has no health monitoring; set it up on the device page first", None
     if not secret:
@@ -623,7 +618,9 @@ async def check_process(db_path: str, device_id: int | None, name: str, timeout:
             windows = secret.get("platform", "auto") == "windows" or (secret.get("platform", "auto") == "auto" and state_platform == "windows")
             if windows:
                 bare = quoted[:-4] if quoted.lower().endswith(".exe") else quoted
-                command = ssh.powershell(f"if ((Get-Process -Name '{bare}' -ErrorAction SilentlyContinue) -or (Get-Service -Name '{bare}' -ErrorAction SilentlyContinue | Where-Object Status -eq 'Running')) {{exit 0}} else {{exit 1}}")
+                command = ssh.powershell(
+                    f"if ((Get-Process -Name '{bare}' -ErrorAction SilentlyContinue) -or (Get-Service -Name '{bare}' -ErrorAction SilentlyContinue | Where-Object Status -eq 'Running')) {{exit 0}} else {{exit 1}}"
+                )
             else:
                 command = f"sh -c 'pgrep -x {quoted} >/dev/null 2>&1 || systemctl is-active --quiet {quoted} >/dev/null 2>&1'"
             _out, status, _fp = await ssh.run_command(row["address"], row["port"], secret.get("username", ""), secret.get("password"),
@@ -669,7 +666,7 @@ def evaluate(conn, monitor_id: int, device_id: int, device_name: str, points: li
     `top` = [(process, share of the whole machine in %)] busiest first, read while the processor was high: it names the cause of a processor warning and
     lets Netlens recognise a known heavy job. A scheduled or recurring busy period is not reported (app/hostmetrics/loadwatch.py)."""
     now = now or utcnow()
-    now_ts = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    now_ts = datetime.strptime(now, STAMP).replace(tzinfo=UTC).timestamp()
     explain = loadwatch.enabled(conn)
     the_rules = rules(conn, device_id)
     raised: list[str] = []
@@ -779,7 +776,7 @@ def _due(conn, now_ts: float) -> list[Any]:
             out.append(row)
             continue
         try:
-            last = datetime.strptime(row["last_ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+            last = datetime.strptime(row["last_ts"], STAMP).replace(tzinfo=UTC).timestamp()
         except ValueError:
             out.append(row)
             continue
@@ -819,9 +816,8 @@ async def _learn_arp(conn, row, secret: dict[str, Any], state: dict, now_ts: flo
 async def run_monitor(db_path: str, monitor_id: int, now_ts: float | None = None) -> dict[str, Any]:
     """Read one monitor now and store the outcome. Returns {"ok", "error", "events"}."""
     now_ts = now_ts if now_ts is not None else time.time()
-    stamp = datetime.fromtimestamp(now_ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn = connect(db_path)
-    try:
+    stamp = datetime.fromtimestamp(now_ts, UTC).strftime(STAMP)
+    with opened(db_path) as conn:
         row = conn.execute("SELECT * FROM host_monitors WHERE id = ?", (monitor_id,)).fetchone()
         if row is None:
             return {"ok": False, "error": "gone", "events": []}
@@ -874,17 +870,12 @@ async def run_monitor(db_path: str, monitor_id: int, now_ts: float | None = None
                      (stamp, 1 if error is None else 0, error, since, monitor_id))
         conn.commit()
         return {"ok": error is None, "error": error, "events": raised, "points": len(points)}
-    finally:
-        conn.close()
 
 
 async def run_due(db_path: str, now_ts: float | None = None) -> int:
     now_ts = now_ts if now_ts is not None else time.time()
-    conn = connect(db_path)
-    try:
+    with opened(db_path) as conn:
         ids = [r["id"] for r in _due(conn, now_ts)]
-    finally:
-        conn.close()
     if not ids:
         return 0
     gate = asyncio.Semaphore(MAX_CONCURRENT)

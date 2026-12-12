@@ -10,16 +10,16 @@ from __future__ import annotations
 import ipaddress
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.db import add_event, get_setting, set_setting, utcnow
+from app.stamps import STAMP
 
 ALL_BINDS = {"", "0.0.0.0", "::"}
 LOCAL_NAMES = {"localhost", "host.docker.internal", "gateway.docker.internal", "127.0.0.1", "::1"}
 MAX_CHECKS = 100                  # a plugin never adds more than this many checks
 CERT_LEVELS = (14, 7, 3, 1)       # days before expiry at which a certificate is reported (the first is the plugin's setting)
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def _json(raw: Any, default: Any) -> Any:
@@ -121,7 +121,7 @@ def _cert_days(expires: str | None, now: datetime) -> int | None:
     if not expires:
         return None
     try:
-        return int((datetime.strptime(expires, STAMP).replace(tzinfo=timezone.utc) - now).total_seconds() // 86400)
+        return int((datetime.strptime(expires, STAMP).replace(tzinfo=UTC) - now).total_seconds() // 86400)
     except ValueError:
         return None
 
@@ -239,7 +239,7 @@ def remove_plugin(conn: sqlite3.Connection, plugin_id: str) -> None:
 def apply_proxy(conn: sqlite3.Connection, plugin_id: str, data: dict, config: dict | None = None, now: datetime | None = None) -> dict:
     """Store a proxy plugin's output: match every site to a device, report certificates, keep the site checks. Returns the summary."""
     config = config or {}
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     stamp = now.strftime(STAMP)
     ctx = Context(conn)
     proxy_device = {p["id"]: (ctx.by_ip.get(p["ip"]) if p["ip"] else None) for p in data["proxies"]}
@@ -252,7 +252,24 @@ def apply_proxy(conn: sqlite3.Connection, plugin_id: str, data: dict, config: di
         target = match_site(s, proxy_device[s["proxy_id"]], ctx)
         matched += 1 if target else 0
         cert = certs.get((s["proxy_id"], s["certificate_id"] or "")) or certs.get(("", s["certificate_id"] or ""))
-        details = {k: s[k] for k in ("name", "ssl", "ssl_forced", "websockets", "certificate_id", "cert_name", "cert_provider", "cert_expires", "access_list", "redirect_to", "incoming_port", "protocols") if s.get(k) not in (None, "", [], False)}
+        details = {
+            k: s[k]
+            for k in (
+                "name",
+                "ssl",
+                "ssl_forced",
+                "websockets",
+                "certificate_id",
+                "cert_name",
+                "cert_provider",
+                "cert_expires",
+                "access_list",
+                "redirect_to",
+                "incoming_port",
+                "protocols",
+            )
+            if s.get(k) not in (None, "", [], False)
+        }
         if cert and not details.get("cert_expires"):
             details.update({"cert_name": cert["name"], "cert_provider": cert["provider"], "cert_expires": cert["expires"]})
         conn.execute(
@@ -301,7 +318,7 @@ def _present(conn: sqlite3.Connection, r: sqlite3.Row, names: dict[int, str], no
 def list_sites(conn: sqlite3.Connection, device_id: int | None = None) -> list[dict]:
     """Every site; with a device id only the sites that lead to it or are published by it."""
     names = {r["id"]: r["custom_name"] or r["hostname"] or r["primary_ip"] or f"device {r['id']}" for r in conn.execute("SELECT id, custom_name, hostname, primary_ip FROM devices")}
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     sql, args = "SELECT * FROM proxy_sites", ()
     if device_id is not None:
         sql, args = sql + " WHERE target_device_id = ? OR proxy_device_id = ?", (device_id, device_id)
@@ -326,7 +343,16 @@ def certificates(conn: sqlite3.Connection, sites: list[dict] | None = None) -> l
         if not s["enabled"] or s["cert_days"] is None or s["type"] == "dead":
             continue
         key = (s["plugin_id"], s["proxy"], s["cert_name"] or "", s["cert_expires"])
-        item = found.setdefault(key, {"name": s["cert_name"] or (s["domains"][0] if s["domains"] else "certificate"), "proxy": s["proxy"], "expires": s["cert_expires"], "days": s["cert_days"], "domains": []})
+        item = found.setdefault(
+            key,
+            {
+                "name": s["cert_name"] or (s["domains"][0] if s["domains"] else "certificate"),
+                "proxy": s["proxy"],
+                "expires": s["cert_expires"],
+                "days": s["cert_days"],
+                "domains": [],
+            },
+        )
         item["domains"].extend(d for d in s["domains"] if d not in item["domains"])
     return sorted(found.values(), key=lambda c: c["days"])
 

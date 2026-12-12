@@ -24,10 +24,11 @@ import os
 import sqlite3
 import threading
 import time
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 from app.db import insert_id
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ RANGES = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 *
 MAX_POINTS = 600
 ENTITIES = ("device", "service", "plugin", "probe", "remote", "remote_service")
 
-_stores: dict[str, "Store"] = {}
+_stores: dict[str, Store] = {}
 _lock = threading.Lock()
 
 
@@ -49,13 +50,13 @@ def db_file(conn: sqlite3.Connection) -> str:
     return main_file(conn)
 
 
-def for_conn(conn: sqlite3.Connection) -> "Store | None":
+def for_conn(conn: sqlite3.Connection) -> Store | None:
     """The store that belongs to this main database; None for an in-memory database (nothing is recorded)."""
     main = db_file(conn)
     return for_path(main) if main else None
 
 
-def for_path(main_db: str | os.PathLike) -> "Store":
+def for_path(main_db: str | os.PathLike) -> Store:
     path = str(Path(os.fspath(main_db)).resolve().with_name("metrics.db"))
     with _lock:
         store = _stores.get(path)
@@ -240,7 +241,7 @@ class Store:
             count = 0
 
             def stamp(ts: str) -> int:
-                return calendar.timegm(time.strptime(ts, "%Y-%m-%dT%H:%M:%SZ"))
+                return calendar.timegm(time.strptime(ts, STAMP))
 
             def feed(entity: str, rows) -> int:
                 n = 0

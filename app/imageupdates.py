@@ -14,11 +14,14 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
-from typing import Callable
+from datetime import UTC, datetime, timedelta
 
 from app.db import get_setting, set_setting
+from app.stamps import STAMP
+from app.stamps import fmt as _stamp
+from app.stamps import now as _now
 
 CACHE_KEY = "imageupdates.cache"
 CACHE_HOURS = 6
@@ -121,10 +124,6 @@ def fetch_digest(registry: str, repo: str, tag: str) -> str:
     raise OSError(str(last)[:200])
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
 def _load(conn) -> dict:
     try:
         data = json.loads(get_setting(conn, CACHE_KEY) or "{}")
@@ -133,13 +132,9 @@ def _load(conn) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _stamp(moment: datetime) -> str:
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def _fresh(entry: dict, now: datetime) -> bool:
     try:
-        then = datetime.strptime(entry["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        then = datetime.strptime(entry["ts"], STAMP).replace(tzinfo=UTC)
     except (KeyError, ValueError, TypeError):
         return False
     return now - then < timedelta(hours=CACHE_HOURS if entry.get("digest") else ERROR_HOURS)

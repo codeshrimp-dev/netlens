@@ -24,6 +24,9 @@ import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import UTC, datetime
+
+from app.stamps import STAMP
 
 MAX_CONTAINERS = 1000
 LAN_DRIVERS = ("macvlan", "ipvlan")
@@ -156,9 +159,8 @@ def _ports(container):
 
 
 def _iso(epoch):
-    from datetime import datetime, timezone
     try:
-        return datetime.fromtimestamp(int(epoch), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.fromtimestamp(int(epoch), UTC).strftime(STAMP)
     except (TypeError, ValueError, OverflowError, OSError):
         return ""
 

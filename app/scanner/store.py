@@ -1,6 +1,7 @@
 import json
 from dataclasses import replace
-from typing import Any, Optional
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from app import arpcache, multiip
 from app.baselines import baseline_ports
@@ -9,15 +10,13 @@ from app.plugins.enrich import refresh_hostname
 from app.scanner import vendor as vendor_db
 from app.scanner.classify import classify_device, classify_evidence
 from app.scanner.nmap_parser import ScanHost
-
+from app.stamps import STAMP
 
 MAX_HINTS = 40  # discovery hints kept per device
 
 
 def _hours_before(ts: str, hours: int) -> str:
-    from datetime import datetime, timedelta, timezone
-
-    return (datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (datetime.strptime(ts, STAMP).replace(tzinfo=UTC) - timedelta(hours=hours)).strftime(STAMP)
 
 
 MACLESS_HOLDER_DAYS = 7  # a device with a MAC that was seen this recently still owns its address

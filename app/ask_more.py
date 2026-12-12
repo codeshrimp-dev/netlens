@@ -9,21 +9,26 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app import ask
-from app.db import main_file
 from app.ask import LIMIT, _days, _name, _since
+from app.db import main_file
+from app.stamps import STAMP
 
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 SERVICE_PORTS = {"ssh": 22, "telnet": 23, "ftp": 21, "smtp": 25, "dns": 53, "http": 80, "https": 443, "smb": 445, "samba": 445, "rdp": 3389, "vnc": 5900, "mqtt": 1883, "snmp": 161,
                  "mysql": 3306, "postgres": 5432, "printing": 631, "ntp": 123}
 ETYPE = "COALESCE(d.type_override, d.device_type, 'unknown')"
 MISSING = {"hostname": "COALESCE(d.hostname, '') = '' AND COALESCE(d.custom_name, '') = ''", "name": "COALESCE(d.hostname, '') = '' AND COALESCE(d.custom_name, '') = ''",
            "vendor": "COALESCE(d.vendor, '') = ''", "type": f"{ETYPE} = 'unknown'", "os": "COALESCE(d.os_name, '') = ''", "ip": "COALESCE(d.primary_ip, '') = ''"}
-SORTS = {"oldest": "d.first_seen ASC", "newest": "d.first_seen DESC", "last_seen": "d.last_seen DESC", "longest_gone": "d.last_seen ASC", "name": "LOWER(COALESCE(d.custom_name, d.hostname, d.primary_ip))"}
+SORTS = {
+    "oldest": "d.first_seen ASC",
+    "newest": "d.first_seen DESC",
+    "last_seen": "d.last_seen DESC",
+    "longest_gone": "d.last_seen ASC",
+    "name": "LOWER(COALESCE(d.custom_name, d.hostname, d.primary_ip))",
+}
 
 
 def _like(text: Any) -> str:
@@ -124,12 +129,17 @@ def t_search_devices(conn, args, now=None) -> dict:
 
 
 def _since_days(days: int, now: datetime | None) -> str:
-    return ((now or datetime.now(timezone.utc)) - timedelta(days=days)).strftime(STAMP)
+    return ((now or datetime.now(UTC)) - timedelta(days=days)).strftime(STAMP)
 
 
 def t_counts(conn, args, now=None) -> dict:
     by = str(args.get("by") or "type").lower()
-    column = {"type": ETYPE, "vendor": "COALESCE(d.vendor, 'unknown')", "os": "COALESCE(d.os_name, 'unknown')", "group": "COALESCE((SELECT name FROM device_groups g WHERE g.id = d.group_id), 'no group')"}.get(by)
+    column = {
+        "type": ETYPE,
+        "vendor": "COALESCE(d.vendor, 'unknown')",
+        "os": "COALESCE(d.os_name, 'unknown')",
+        "group": "COALESCE((SELECT name FROM device_groups g WHERE g.id = d.group_id), 'no group')",
+    }.get(by)
     if column is None:
         by, column = "type", ETYPE
     rows = conn.execute(f"SELECT {column} AS k, COUNT(*) AS n, SUM(d.online) AS up FROM devices d GROUP BY k ORDER BY n DESC LIMIT 15").fetchall()
@@ -177,7 +187,16 @@ def t_guests(conn, args, now=None) -> dict:
             d = json.loads(r["details"] or "{}")
         except ValueError:
             d = {}
-        out.append({"name": r["name"], "kind": r["kind"], "host": r["host_name"], "status": r["status"], "plugin": r["plugin_id"], **{k: d[k] for k in ("health", "restarts", "image") if d.get(k) not in (None, "")}})
+        out.append(
+            {
+                "name": r["name"],
+                "kind": r["kind"],
+                "host": r["host_name"],
+                "status": r["status"],
+                "plugin": r["plugin_id"],
+                **{k: d[k] for k in ("health", "restarts", "image") if d.get(k) not in (None, "")},
+            }
+        )
     return {"filters": {"status": status or None, "kind": args.get("kind"), "text": args.get("text")}, "all_by_status": states, "guests": out}
 
 
@@ -190,11 +209,25 @@ def t_backups(conn, args, now=None) -> dict:
     if not s["configured"]:
         return {"configured": False}
     bad = [{"name": t["name"], "state": t["last_state"], "last_backup": t["last_backup"], "late": t["late"]} for t in o["targets"] if t["last_state"] == "failed" or t["late"]][:LIMIT]
-    return {"configured": True, "summary": {k: s[k] for k in ("guests", "protected", "unprotected", "targets", "failed", "late", "stores_at_risk", "problems")}, "failing_or_late": bad,
-            "unprotected_guests": [g["name"] for g in o["unprotected"]][:LIMIT], "stores": [{"name": x["name"], "used_pct": x["percent"], "full_in_days": x["days_to_full"], "level": x["level"]} for x in o["stores"]][:6],
-            "newest_backup": max((t["last_backup"] for t in o["targets"] if t["last_backup"]), default=None),
-            "each_guest": [{"name": t["name"], "last_backup": t["last_backup"], "state": t["last_state"]} for t in sorted(o["targets"], key=lambda t: t["last_backup"] or "")
-                           if not needle or needle in (t["name"] or "").lower()][:40]}
+    return {
+        "configured": True,
+        "summary": {
+            k: s[k]
+            for k in ("guests", "protected", "unprotected", "targets", "failed", "late", "stores_at_risk", "problems")
+        },
+        "failing_or_late": bad,
+        "unprotected_guests": [g["name"] for g in o["unprotected"]][:LIMIT],
+        "stores": [
+            {"name": x["name"], "used_pct": x["percent"], "full_in_days": x["days_to_full"], "level": x["level"]}
+            for x in o["stores"]
+        ][:6],
+        "newest_backup": max((t["last_backup"] for t in o["targets"] if t["last_backup"]), default=None),
+        "each_guest": [
+            {"name": t["name"], "last_backup": t["last_backup"], "state": t["last_state"]}
+            for t in sorted(o["targets"], key=lambda t: t["last_backup"] or "")
+            if not needle or needle in (t["name"] or "").lower()
+        ][:40],
+    }
 
 
 def t_certificates(conn, args, now=None) -> dict:
@@ -229,7 +262,16 @@ def t_speedtest(conn, args, now=None) -> dict:
 
 
 def t_network_services(conn, args, now=None) -> dict:
-    dhcp = [{"server": r["ip"], "trusted": bool(r["trusted"]), "router": r["router"], "dns": json.loads(r["dns"] or "[]"), "last_seen": r["last_seen"]} for r in conn.execute("SELECT * FROM dhcp_servers ORDER BY last_seen DESC LIMIT 8")]
+    dhcp = [
+        {
+            "server": r["ip"],
+            "trusted": bool(r["trusted"]),
+            "router": r["router"],
+            "dns": json.loads(r["dns"] or "[]"),
+            "last_seen": r["last_seen"],
+        }
+        for r in conn.execute("SELECT * FROM dhcp_servers ORDER BY last_seen DESC LIMIT 8")
+    ]
     states = {r["state"] or "none": r["n"] for r in conn.execute("SELECT state, COUNT(*) AS n FROM dns_state GROUP BY state")}
     records = conn.execute("SELECT COUNT(*) FROM dns_records").fetchone()[0]
     gateway = conn.execute("SELECT value FROM settings WHERE key = 'gateway.ip'").fetchone()
@@ -242,7 +284,15 @@ def t_remote_sites(conn, args, now=None) -> dict:
     sites = []
     for row in conn.execute("SELECT * FROM probes WHERE enabled = 1 ORDER BY LOWER(name)"):
         p = probes.present(conn, row)
-        sites.append({"name": p["name"], "state": p["state"], "last_seen": row["last_seen"], "problems": (p.get("problems") or {}).get("count", 0), "devices": (p.get("devices") or {}) if isinstance(p.get("devices"), dict) else p.get("devices")})
+        sites.append(
+            {
+                "name": p["name"],
+                "state": p["state"],
+                "last_seen": row["last_seen"],
+                "problems": (p.get("problems") or {}).get("count", 0),
+                "devices": (p.get("devices") or {}) if isinstance(p.get("devices"), dict) else p.get("devices"),
+            }
+        )
     return {"sites": sites}
 
 
@@ -251,10 +301,22 @@ def t_smart_home(conn, args, now=None) -> dict:
     rows = conn.execute("SELECT name, area, available, battery, battery_low, update_available, unavailable_since FROM inventory_devices ORDER BY LOWER(name)").fetchall()
     if not rows:
         return {"configured": False}
-    return {"configured": True, "focus": focus, "devices": len(rows), "unavailable": [{"name": r["name"], "area": r["area"], "since": r["unavailable_since"]} for r in rows if not r["available"]][:LIMIT],
-            "low_battery": [{"name": r["name"], "area": r["area"], "battery_pct": r["battery"]} for r in rows if r["battery_low"]][:LIMIT],
-            "lowest_batteries": sorted([{"name": r["name"], "battery_pct": r["battery"]} for r in rows if r["battery"] is not None], key=lambda x: x["battery_pct"])[:6],
-            "updates_available": [r["name"] for r in rows if r["update_available"]][:LIMIT]}
+    return {
+        "configured": True,
+        "focus": focus,
+        "devices": len(rows),
+        "unavailable": [
+            {"name": r["name"], "area": r["area"], "since": r["unavailable_since"]} for r in rows if not r["available"]
+        ][:LIMIT],
+        "low_battery": [
+            {"name": r["name"], "area": r["area"], "battery_pct": r["battery"]} for r in rows if r["battery_low"]
+        ][:LIMIT],
+        "lowest_batteries": sorted(
+            [{"name": r["name"], "battery_pct": r["battery"]} for r in rows if r["battery"] is not None],
+            key=lambda x: x["battery_pct"],
+        )[:6],
+        "updates_available": [r["name"] for r in rows if r["update_available"]][:LIMIT],
+    }
 
 
 def t_security(conn, args, now=None) -> dict:
@@ -269,19 +331,54 @@ def t_security(conn, args, now=None) -> dict:
     from app import gatewaycheck
 
     last = gatewaycheck.get_last(conn)
-    router = {"checked_at": last["at"], "gateway": last["gateway"], "score": last["score"], "findings": [{"title": f["title"], "status": f["status"], "evidence": f["evidence"]} for f in last["findings"] if f["status"] in ("risk", "warn")]} if last else None
+    router = (
+        {
+            "checked_at": last["at"],
+            "gateway": last["gateway"],
+            "score": last["score"],
+            "findings": [
+                {"title": f["title"], "status": f["status"], "evidence": f["evidence"]}
+                for f in last["findings"]
+                if f["status"] in ("risk", "warn")
+            ],
+        }
+        if last
+        else None
+    )
     from app import configadvice
 
     advice = configadvice.attention(conn)
-    return {"config_recommendations": [{"device": a["device"], "problem": a["title"], "severity": a["severity"]} for a in advice[:LIMIT]], "days": days, "router_exposure": router if router is not None else ("not checked yet" if gatewaycheck.get_settings(conn)["enabled"] else "the router exposure check is switched off"), "events": counts, "untrusted_devices": conn.execute("SELECT COUNT(*) FROM devices WHERE trusted = 0").fetchone()[0],
-            "unknown_dhcp_servers": [r["ip"] for r in conn.execute("SELECT ip FROM dhcp_servers WHERE trusted = 0")],
-            "port_changes_from_baseline": [{"device": names.get(i), **d} for i, d in list(drift.items())[:LIMIT]],
-            "recent_failed_logins": [r["detail"] for r in conn.execute("SELECT detail FROM events WHERE kind = 'login_failed' AND ts >= ? ORDER BY id DESC LIMIT 5", (since,))]}
+    return {
+        "config_recommendations": [
+            {"device": a["device"], "problem": a["title"], "severity": a["severity"]} for a in advice[:LIMIT]
+        ],
+        "days": days,
+        "router_exposure": router
+        if router is not None
+        else (
+            "not checked yet"
+            if gatewaycheck.get_settings(conn)["enabled"]
+            else "the router exposure check is switched off"
+        ),
+        "events": counts,
+        "untrusted_devices": conn.execute("SELECT COUNT(*) FROM devices WHERE trusted = 0").fetchone()[0],
+        "unknown_dhcp_servers": [r["ip"] for r in conn.execute("SELECT ip FROM dhcp_servers WHERE trusted = 0")],
+        "port_changes_from_baseline": [{"device": names.get(i), **d} for i, d in list(drift.items())[:LIMIT]],
+        "recent_failed_logins": [
+            r["detail"]
+            for r in conn.execute(
+                "SELECT detail FROM events WHERE kind = 'login_failed' AND ts >= ? ORDER BY id DESC LIMIT 5", (since,)
+            )
+        ],
+    }
 
 
 def t_audit(conn, args, now=None) -> dict:
     days = _days(args.get("days"), 7)
-    rows = conn.execute("SELECT ts, user, action FROM audit_log WHERE ts >= ? AND status < 400 AND method != 'GET' AND path NOT LIKE '/api/login%' AND path NOT LIKE '/api/logout%' AND path NOT LIKE '/api/insights/ask%' AND path NOT LIKE '/api/insights/model-check%' ORDER BY id DESC LIMIT 25", (_since(days, now),)).fetchall()
+    rows = conn.execute(
+        "SELECT ts, user, action FROM audit_log WHERE ts >= ? AND status < 400 AND method != 'GET' AND path NOT LIKE '/api/login%' AND path NOT LIKE '/api/logout%' AND path NOT LIKE '/api/insights/ask%' AND path NOT LIKE '/api/insights/model-check%' ORDER BY id DESC LIMIT 25",
+        (_since(days, now),),
+    ).fetchall()
     return {"days": days, "changes": [{"at": r["ts"], "who": r["user"] or "unknown", "what": (r["action"] or "")[:120]} for r in rows]}
 
 
@@ -301,8 +398,15 @@ def t_connections(conn, args, now=None) -> dict:
         below.update(nxt)
         frontier = nxt
     path = [device_name(devices[i]) for i in ancestors(tree, row["id"]) if i in devices]
-    return {"device": device_name(row), "plugged_into": path[0] if path else None, "path_to_the_top": path, "directly_connected": [device_name(devices[i]) for i in children if i in devices][:30],
-            "directly_connected_count": len(children), "everything_below_count": len(below), "offline_below": [device_name(devices[i]) for i in below if i in devices and not devices[i]["online"]][:12]}
+    return {
+        "device": device_name(row),
+        "plugged_into": path[0] if path else None,
+        "path_to_the_top": path,
+        "directly_connected": [device_name(devices[i]) for i in children if i in devices][:30],
+        "directly_connected_count": len(children),
+        "everything_below_count": len(below),
+        "offline_below": [device_name(devices[i]) for i in below if i in devices and not devices[i]["online"]][:12],
+    }
 
 
 def _find_device(conn, args) -> tuple[int | None, str]:
@@ -322,8 +426,24 @@ def t_causes(conn, args, now=None) -> dict:
     if device_id is None:
         return {"error": f"no device matches {needle!r}"}
     out = causes.before(conn, device_id, hours=float(args.get("hours") or 6), now=now if isinstance(now, datetime) else None)
-    return {"device": out["device"], "outage_at": out["at"], "basis": out["basis"], "window_hours": out["window_hours"],
-            "changed_before": [{"when": s["when"], "what": s["text"], "on": s["device"] or "the network", "relation": s["relation"], "by": s["who"], "times": s["times"]} for s in out["suspects"]], "note": out["note"]}
+    return {
+        "device": out["device"],
+        "outage_at": out["at"],
+        "basis": out["basis"],
+        "window_hours": out["window_hours"],
+        "changed_before": [
+            {
+                "when": s["when"],
+                "what": s["text"],
+                "on": s["device"] or "the network",
+                "relation": s["relation"],
+                "by": s["who"],
+                "times": s["times"],
+            }
+            for s in out["suspects"]
+        ],
+        "note": out["note"],
+    }
 
 
 def _readable(iso) -> str:
@@ -335,7 +455,10 @@ def r_causes(r: dict) -> str:
         return r["error"]
     if not r["changed_before"]:
         return f"Nothing that counts as a change was recorded in the {r['window_hours']:g} hours before {r['device']} went offline ({r['basis']}, {_readable(r['outage_at'])})."
-    lines = [f"{s['when']}: {s['what']} ({s['on']}, {s['relation']}{', by ' + s['by'] if s['by'] else ''}{', ' + str(s['times']) + ' times' if s['times'] > 1 else ''})" for s in r["changed_before"][:6]]
+    lines = [
+        f"{s['when']}: {s['what']} ({s['on']}, {s['relation']}{', by ' + s['by'] if s['by'] else ''}{', ' + str(s['times']) + ' times' if s['times'] > 1 else ''})"
+        for s in r["changed_before"][:6]
+    ]
     return f"Changes shortly before {r['device']} went offline ({r['basis']}, {_readable(r['outage_at'])}), most suspicious first: " + "; ".join(lines) + ". These are suspects, not proof."
 
 
@@ -362,8 +485,10 @@ def r_impact(r: dict) -> str:
 
 
 def t_wifi(conn, args, now=None) -> dict:
-    rows = conn.execute("SELECT s.device_id, s.rssi, s.band, s.node, s.ts FROM wifi_samples s JOIN (SELECT device_id, MAX(id) AS m FROM wifi_samples WHERE ts >= ? GROUP BY device_id) x ON x.m = s.id WHERE s.rssi IS NOT NULL ORDER BY s.rssi LIMIT 40",
-                        (_since(1, now),)).fetchall()
+    rows = conn.execute(
+        "SELECT s.device_id, s.rssi, s.band, s.node, s.ts FROM wifi_samples s JOIN (SELECT device_id, MAX(id) AS m FROM wifi_samples WHERE ts >= ? GROUP BY device_id) x ON x.m = s.id WHERE s.rssi IS NOT NULL ORDER BY s.rssi LIMIT 40",
+        (_since(1, now),),
+    ).fetchall()
     names = {r["id"]: _name(r) for r in conn.execute("SELECT id, custom_name, hostname, primary_ip FROM devices")}
     return {"clients_seen_in_24h": len(rows), "weakest": [{"device": names.get(r["device_id"]), "signal_dbm": r["rssi"], "band": r["band"], "access_point": r["node"]} for r in rows[:10]],
             "strongest": [{"device": names.get(r["device_id"]), "signal_dbm": r["rssi"]} for r in rows[-3:]][::-1]}
@@ -399,11 +524,19 @@ def t_uplinks(conn, args, now=None) -> dict:
 def t_maintenance(conn, args, now=None) -> dict:
     from app import maintenance, snooze
 
-    t = now or datetime.now(timezone.utc)
+    t = now or datetime.now(UTC)
     out = []
     for w in maintenance.load_windows(conn):
         start = maintenance.next_start(w, t)
-        out.append({"name": w.get("name"), "enabled": w.get("enabled", True), "active_now": maintenance.is_active(w, t), "schedule": maintenance.describe_schedule(w), "next_start": start.strftime(STAMP) if start else None})
+        out.append(
+            {
+                "name": w.get("name"),
+                "enabled": w.get("enabled", True),
+                "active_now": maintenance.is_active(w, t),
+                "schedule": maintenance.describe_schedule(w),
+                "next_start": start.strftime(STAMP) if start else None,
+            }
+        )
     return {"windows": out[:12], "snoozed_alerts": len(snooze.active(conn, t))}
 
 
@@ -412,10 +545,10 @@ def _update_info(conn, now=None) -> dict:
     from app import updates
 
     up = updates.status(conn)
-    t = now or datetime.now(timezone.utc)
+    t = now or datetime.now(UTC)
     checked = None
     try:
-        checked = datetime.strptime(up["checked"], STAMP).replace(tzinfo=timezone.utc) if up.get("checked") else None
+        checked = datetime.strptime(up["checked"], STAMP).replace(tzinfo=UTC) if up.get("checked") else None
     except ValueError:
         pass
     fresh = bool(up["enabled"] and checked and (t - checked) < timedelta(days=3))
@@ -424,7 +557,7 @@ def _update_info(conn, now=None) -> dict:
 
 
 def t_system(conn, args, now=None) -> dict:
-    from app import licence, updates
+    from app import licence
     from app.plugins.registry import discover
     from app.plugins.service import get_state
     from app.version import VERSION
@@ -441,12 +574,18 @@ def t_system(conn, args, now=None) -> dict:
                 plugins.append({"name": p.name, "enabled": st["enabled"], "version": p.manifest["version"]})
     except Exception:  # noqa: BLE001 - plugins are optional
         pass
-    return {"netlens_version": VERSION, "update": _update_info(conn, now), "edition": licence.status(conn)["name"], "last_scans": [dict(s) for s in scans],
-            "plugins": plugins[:30], "monitored_hosts": conn.execute("SELECT COUNT(*) FROM host_monitors WHERE enabled = 1").fetchone()[0], "service_checks": conn.execute("SELECT COUNT(*) FROM service_checks WHERE enabled = 1").fetchone()[0]}
+    return {
+        "netlens_version": VERSION,
+        "update": _update_info(conn, now),
+        "edition": licence.status(conn)["name"],
+        "last_scans": [dict(s) for s in scans],
+        "plugins": plugins[:30],
+        "monitored_hosts": conn.execute("SELECT COUNT(*) FROM host_monitors WHERE enabled = 1").fetchone()[0],
+        "service_checks": conn.execute("SELECT COUNT(*) FROM service_checks WHERE enabled = 1").fetchone()[0],
+    }
 
 
 def t_updates(conn, args, now=None) -> dict:
-    from app import updates
 
     rows = conn.execute("SELECT DISTINCT detail FROM events WHERE kind = 'guest_update_available' AND ts >= ? ORDER BY id DESC LIMIT 15", (_since(30, now),)).fetchall()
     smart = [r["name"] for r in conn.execute("SELECT name FROM inventory_devices WHERE update_available = 1 LIMIT 15")]
@@ -463,7 +602,9 @@ def t_changes(conn, args, now=None) -> dict:
 
 def t_ipv6(conn, args, now=None) -> dict:
     rows = conn.execute("SELECT COUNT(DISTINCT device_id) AS n FROM device_ipv6").fetchone()
-    sample = conn.execute("SELECT COALESCE(d.custom_name, d.hostname, d.primary_ip) AS name, COUNT(*) AS n FROM device_ipv6 v JOIN devices d ON d.id = v.device_id GROUP BY v.device_id ORDER BY n DESC LIMIT 10").fetchall()
+    sample = conn.execute(
+        "SELECT COALESCE(d.custom_name, d.hostname, d.primary_ip) AS name, COUNT(*) AS n FROM device_ipv6 v JOIN devices d ON d.id = v.device_id GROUP BY v.device_id ORDER BY n DESC LIMIT 10"
+    ).fetchall()
     return {"devices_with_ipv6": rows["n"], "examples": [{"name": r["name"], "addresses": r["n"]} for r in sample]}
 
 
@@ -476,7 +617,17 @@ def r_search_devices(r: dict) -> str:
     if not r["count"]:
         return "No device matches" + (f" ({', '.join(f'{k}: {v}' for k, v in r['filters'].items())})." if r["filters"] else ".")
     head = f"{r['count']} device{'s' if r['count'] != 1 else ''}" + (f" ({', '.join(f'{k}: {v}' for k, v in r['filters'].items())})" if r["filters"] else "") + ":"
-    return head + "\n" + _lines(r["devices"], lambda d: f"{d['name']} — {d['type'] or 'unknown type'}{', ' + d['vendor'] if d['vendor'] else ''}, {'online' if d['online'] else 'offline'}") + (f"\n…and {r['count'] - 20} more." if r["count"] > 20 else "")
+    return (
+        head
+        + "\n"
+        + _lines(
+            r["devices"],
+            lambda d: (
+                f"{d['name']} — {d['type'] or 'unknown type'}{', ' + d['vendor'] if d['vendor'] else ''}, {'online' if d['online'] else 'offline'}"
+            ),
+        )
+        + (f"\n…and {r['count'] - 20} more." if r["count"] > 20 else "")
+    )
 
 
 def r_counts(r: dict) -> str:
@@ -487,9 +638,30 @@ def r_ports(r: dict) -> str:
     if r.get("error"):
         return r["error"]
     if "open_ports" in r:
-        return (f"{r['device']} has these open ports: " + ", ".join(f"{p['port']}/{p['proto']}" + (f" ({p['service']})" if p["service"] else "") for p in r["open_ports"]) + ".") if r["open_ports"] else f"{r['device']} has no open ports on record."
+        return (
+            (
+                f"{r['device']} has these open ports: "
+                + ", ".join(
+                    f"{p['port']}/{p['proto']}" + (f" ({p['service']})" if p["service"] else "")
+                    for p in r["open_ports"]
+                )
+                + "."
+            )
+            if r["open_ports"]
+            else f"{r['device']} has no open ports on record."
+        )
     what = f"port {r['port']}" if r.get("port") else f"the service {r.get('service')}"
-    return (f"{r['count']} device(s) have {what} open:\n" + _lines(r["devices"], lambda d: f"{d['name']} ({d['type'] or 'unknown'}, {'online' if d['online'] else 'offline'})")) if r["count"] else f"No device has {what} open."
+    return (
+        (
+            f"{r['count']} device(s) have {what} open:\n"
+            + _lines(
+                r["devices"],
+                lambda d: f"{d['name']} ({d['type'] or 'unknown'}, {'online' if d['online'] else 'offline'})",
+            )
+        )
+        if r["count"]
+        else f"No device has {what} open."
+    )
 
 
 def r_guests(r: dict) -> str:
@@ -499,14 +671,27 @@ def r_guests(r: dict) -> str:
     head = f"{total} guests: " + ", ".join(f"{n} {s}" for s, n in sorted(r["all_by_status"].items(), key=lambda x: -x[1])) + "."
     if not r["guests"]:
         return head + " None match your question."
-    return head + "\n" + _lines(r["guests"], lambda g: f"{g['name']} ({g['kind']} on {g['host'] or g['plugin']}): {g['status']}" + (f", {g['restarts']} restarts" if g.get("restarts") else "") + (f", health {g['health']}" if g.get("health") else ""))
+    return (
+        head
+        + "\n"
+        + _lines(
+            r["guests"],
+            lambda g: (
+                f"{g['name']} ({g['kind']} on {g['host'] or g['plugin']}): {g['status']}"
+                + (f", {g['restarts']} restarts" if g.get("restarts") else "")
+                + (f", health {g['health']}" if g.get("health") else "")
+            ),
+        )
+    )
 
 
 def r_backups(r: dict) -> str:
     if not r["configured"]:
         return "No backup plugin is connected yet (Settings → Integrations, for example Proxmox Backup Server)."
     s = r["summary"]
-    lines = [f"{s['protected']} of {s['guests']} virtual machines and containers have a backup; {s['unprotected']} have none. {s['failed']} backup(s) failed, {s['late']} are late, {s['stores_at_risk']} backup store(s) are at risk."]
+    lines = [
+        f"{s['protected']} of {s['guests']} virtual machines and containers have a backup; {s['unprotected']} have none. {s['failed']} backup(s) failed, {s['late']} are late, {s['stores_at_risk']} backup store(s) are at risk."
+    ]
     if r["failing_or_late"]:
         lines.append("Needs a look: " + "; ".join(f"{b['name']} ({'failed' if b['state'] == 'failed' else 'late'})" for b in r["failing_or_late"]) + ".")
     if r["unprotected_guests"]:
@@ -528,27 +713,57 @@ def r_speedtest(r: dict) -> str:
     if not r["tests"]:
         return f"No speed tests in the last {r['days']} days."
     a, last = r["average"], r["latest"]
-    return (f"{r['tests']} tests in the last {r['days']} days. Average: {a['down_mbps']} Mbit/s down, {a['up_mbps']} up, {a['latency_ms']} ms latency. Latest ({last['at'][:16].replace('T', ' ')} UTC): {last['down_mbps']} down, {last['up_mbps']} up. "
-            f"Slowest download {r['slowest_download']['mbps']} Mbit/s, fastest {r['fastest_download']['mbps']}.")
+    return (
+        f"{r['tests']} tests in the last {r['days']} days. Average: {a['down_mbps']} Mbit/s down, {a['up_mbps']} up, {a['latency_ms']} ms latency. Latest ({last['at'][:16].replace('T', ' ')} UTC): {last['down_mbps']} down, {last['up_mbps']} up. "
+        f"Slowest download {r['slowest_download']['mbps']} Mbit/s, fastest {r['fastest_download']['mbps']}."
+    )
 
 
 def r_network_services(r: dict) -> str:
     lines = []
     for d in r["dhcp_servers"]:
         lines.append(f"DHCP server {d['server']}: {'trusted' if d['trusted'] else 'NOT marked trusted'}, router {d['router'] or '?'}, DNS {', '.join(d['dns']) or '?'}")
-    lines.append("DNS registration: " + (", ".join(f"{n} {s}" for s, n in r["dns_registration"].items()) if r["dns_registration"] else "not used") + f"; {r['dns_records_written_by_netlens']} record(s) written by Netlens.")
+    lines.append(
+        "DNS registration: "
+        + (", ".join(f"{n} {s}" for s, n in r["dns_registration"].items()) if r["dns_registration"] else "not used")
+        + f"; {r['dns_records_written_by_netlens']} record(s) written by Netlens."
+    )
     return "\n".join(lines)
 
 
 def r_remote_sites(r: dict) -> str:
-    return _lines(r["sites"], lambda s: f"{s['name']}: {s['state']}, {s['problems']} problem(s), last report {(s['last_seen'] or 'never')[:16].replace('T', ' ')}") if r["sites"] else "No remote sites are connected."
+    return (
+        _lines(
+            r["sites"],
+            lambda s: (
+                f"{s['name']}: {s['state']}, {s['problems']} problem(s), last report {(s['last_seen'] or 'never')[:16].replace('T', ' ')}"
+            ),
+        )
+        if r["sites"]
+        else "No remote sites are connected."
+    )
 
 
 def r_smart_home(r: dict) -> str:
     if not r["configured"]:
         return "No smart-home hub is connected (install the Home Assistant plugin)."
-    avail = f"{len(r['unavailable'])} of {r['devices']} smart-home devices are unavailable: " + ", ".join(d["name"] for d in r["unavailable"]) + "." if r["unavailable"] else f"All {r['devices']} smart-home devices are available."
-    battery = "Low batteries: " + ", ".join(f"{d['name']} ({d['battery_pct']}%)" for d in r["low_battery"]) + "." if r["low_battery"] else "No battery is low." + (" Lowest: " + ", ".join(f"{d['name']} {d['battery_pct']}%" for d in r["lowest_batteries"][:3]) + "." if r["lowest_batteries"] else "")
+    avail = (
+        f"{len(r['unavailable'])} of {r['devices']} smart-home devices are unavailable: "
+        + ", ".join(d["name"] for d in r["unavailable"])
+        + "."
+        if r["unavailable"]
+        else f"All {r['devices']} smart-home devices are available."
+    )
+    battery = (
+        "Low batteries: " + ", ".join(f"{d['name']} ({d['battery_pct']}%)" for d in r["low_battery"]) + "."
+        if r["low_battery"]
+        else "No battery is low."
+        + (
+            " Lowest: " + ", ".join(f"{d['name']} {d['battery_pct']}%" for d in r["lowest_batteries"][:3]) + "."
+            if r["lowest_batteries"]
+            else ""
+        )
+    )
     lines = [battery, avail] if r.get("focus") == "battery" else [avail, battery]
     if r["updates_available"]:
         lines.append("Updates available for: " + ", ".join(r["updates_available"]) + ".")
@@ -561,7 +776,15 @@ def r_security(r: dict) -> str:
     lines.append(f"{r['untrusted_devices']} device(s) are not marked as trusted yet." + (f" Unknown DHCP server(s): {', '.join(r['unknown_dhcp_servers'])}." if r["unknown_dhcp_servers"] else ""))
     rx = r.get("router_exposure")
     if isinstance(rx, dict):
-        lines.append(f"Router {rx['gateway']} (checked {rx['checked_at'][:16].replace('T', ' ')}): " + ("; ".join(f"{f['title']}" for f in rx["findings"]) if rx["findings"] else "nothing exposed that Netlens can see") + ".")
+        lines.append(
+            f"Router {rx['gateway']} (checked {rx['checked_at'][:16].replace('T', ' ')}): "
+            + (
+                "; ".join(f"{f['title']}" for f in rx["findings"])
+                if rx["findings"]
+                else "nothing exposed that Netlens can see"
+            )
+            + "."
+        )
     elif rx:
         lines.append(f"Router exposure: {rx}.")
     if r.get("config_recommendations"):
@@ -582,7 +805,9 @@ def r_connections(r: dict) -> str:
         return r["error"]
     parts = [f"{r['device']} is plugged into {r['plugged_into']}." if r["plugged_into"] else f"{r['device']} is at the top of the network (nothing above it is known)."]
     if r["directly_connected_count"]:
-        parts.append(f"{r['directly_connected_count']} device(s) are connected directly ({', '.join(r['directly_connected'][:8])}{'…' if r['directly_connected_count'] > 8 else ''}); {r['everything_below_count']} depend on it in total.")
+        parts.append(
+            f"{r['directly_connected_count']} device(s) are connected directly ({', '.join(r['directly_connected'][:8])}{'…' if r['directly_connected_count'] > 8 else ''}); {r['everything_below_count']} depend on it in total."
+        )
         if r["offline_below"]:
             parts.append("Offline below it: " + ", ".join(r["offline_below"]) + ".")
     return " ".join(parts)
@@ -591,7 +816,10 @@ def r_connections(r: dict) -> str:
 def r_wifi(r: dict) -> str:
     if not r["weakest"]:
         return "No Wi-Fi signal readings in the last 24 hours (needs a Wi-Fi source such as the Omada plugin)."
-    return f"{r['clients_seen_in_24h']} Wi-Fi clients seen. Weakest signal:\n" + _lines(r["weakest"][:6], lambda w: f"{w['device']}: {w['signal_dbm']} dBm ({w['band'] or '?'} via {w['access_point'] or '?'})")
+    return f"{r['clients_seen_in_24h']} Wi-Fi clients seen. Weakest signal:\n" + _lines(
+        r["weakest"][:6],
+        lambda w: f"{w['device']}: {w['signal_dbm']} dBm ({w['band'] or '?'} via {w['access_point'] or '?'})",
+    )
 
 
 def r_airspace(r: dict) -> str:
@@ -618,7 +846,11 @@ def r_uplinks(r: dict) -> str:
 
 
 def r_maintenance(r: dict) -> str:
-    lines = [f"{w['name']}: {'ACTIVE NOW' if w['active_now'] else 'not active'}, {w['schedule']}" + (f", next start {w['next_start'][:16].replace('T', ' ')} UTC" if w["next_start"] else "") for w in r["windows"]]
+    lines = [
+        f"{w['name']}: {'ACTIVE NOW' if w['active_now'] else 'not active'}, {w['schedule']}"
+        + (f", next start {w['next_start'][:16].replace('T', ' ')} UTC" if w["next_start"] else "")
+        for w in r["windows"]
+    ]
     return "\n".join(lines or ["No maintenance windows are set."]) + f"\n{r['snoozed_alerts']} alert(s) are snoozed."
 
 
@@ -638,7 +870,11 @@ def r_system(r: dict) -> str:
         s = r["last_scans"][0]
         lines.append(f"Last scan: {s['kind']} {s['status']} at {s['started'][:16].replace('T', ' ')} UTC, {s['hosts_found']} hosts.")
     on = [p for p in r["plugins"] if p["enabled"]]
-    lines.append(f"{len(on)} plugin(s) on of {len(r['plugins'])} installed: " + ", ".join(f"{p['name']} {p['version']}" for p in on[:10]) + f". {r['monitored_hosts']} host monitor(s), {r['service_checks']} service check(s).")
+    lines.append(
+        f"{len(on)} plugin(s) on of {len(r['plugins'])} installed: "
+        + ", ".join(f"{p['name']} {p['version']}" for p in on[:10])
+        + f". {r['monitored_hosts']} host monitor(s), {r['service_checks']} service check(s)."
+    )
     return "\n".join(lines)
 
 
@@ -658,12 +894,91 @@ def r_changes(r: dict) -> str:
 
 
 def r_ipv6(r: dict) -> str:
-    return f"{r['devices_with_ipv6']} device(s) have an IPv6 address on record." + (" Most: " + ", ".join(f"{e['name']} ({e['addresses']})" for e in r["examples"][:5]) + "." if r["examples"] else " (IPv6 discovery is optional: Settings → IPv6.)")
+    return f"{r['devices_with_ipv6']} device(s) have an IPv6 address on record." + (
+        " Most: " + ", ".join(f"{e['name']} ({e['addresses']})" for e in r["examples"][:5]) + "."
+        if r["examples"]
+        else " (IPv6 discovery is optional: Settings → IPv6.)"
+    )
 
 
-STOP = set("which what whats who whom how does did the this that these those have has had are was were not with from for and any all can could would will about into over under open ports port "
-           "connected plugged behind depends depend upstream downstream uplink attached device devices machine machines show list tell give many much more most least there their they them "
-           "online offline down running used uses use using wifi network netlens".split())
+STOP = set(
+    [
+        "which",
+        "what",
+        "whats",
+        "who",
+        "whom",
+        "how",
+        "does",
+        "did",
+        "the",
+        "this",
+        "that",
+        "these",
+        "those",
+        "have",
+        "has",
+        "had",
+        "are",
+        "was",
+        "were",
+        "not",
+        "with",
+        "from",
+        "for",
+        "and",
+        "any",
+        "all",
+        "can",
+        "could",
+        "would",
+        "will",
+        "about",
+        "into",
+        "over",
+        "under",
+        "open",
+        "ports",
+        "port",
+        "connected",
+        "plugged",
+        "behind",
+        "depends",
+        "depend",
+        "upstream",
+        "downstream",
+        "uplink",
+        "attached",
+        "device",
+        "devices",
+        "machine",
+        "machines",
+        "show",
+        "list",
+        "tell",
+        "give",
+        "many",
+        "much",
+        "more",
+        "most",
+        "least",
+        "there",
+        "their",
+        "they",
+        "them",
+        "online",
+        "offline",
+        "down",
+        "running",
+        "used",
+        "uses",
+        "use",
+        "using",
+        "wifi",
+        "network",
+        "netlens",
+    ]
+)
 
 
 def find_named(q: str, names: list[str]) -> str | None:
@@ -744,20 +1059,58 @@ def route(conn, q: str, names: list[str]) -> tuple[str, dict] | None:
     if typed and re.search(r"online|offline|\bdown\b|\bup\b|which|list|show|how many|any |are there|do i have", q) and not re.search(r"slowest|fastest|highest|lowest|most |least |worst|best|reliab|unreliab|response|latency|availab", q):
         return "search_devices", {"type": typed, "online": online}
     rules = [
-        ("reliability", r"mttr|reliability (report|figures?|numbers?|kpis?|score)|how reliable (was|is|has been) (my|the|our) (network|setup|infrastructure|environment)|time to (recover|repair|restore|fix)|recover(y)? time|(meet|meets|meeting|miss|missed) (the |my |our )?(target|slo|sla)|availability target|alert quality|noisy alerts?|false (alarms?|positives?)|how (fast|quickly) .* (notice|detect)"),
-        ("coverage", r"coverage|not (being )?monitored|unmonitored|blind spots?|what am i missing|gaps? in (my |the )?monitoring|no service check|without (a )?(service )?check"),
+        (
+            "reliability",
+            r"mttr|reliability (report|figures?|numbers?|kpis?|score)|how reliable (was|is|has been) (my|the|our) (network|setup|infrastructure|environment)|time to (recover|repair|restore|fix)|recover(y)? time|(meet|meets|meeting|miss|missed) (the |my |our )?(target|slo|sla)|availability target|alert quality|noisy alerts?|false (alarms?|positives?)|how (fast|quickly) .* (notice|detect)",
+        ),
+        (
+            "coverage",
+            r"coverage|not (being )?monitored|unmonitored|blind spots?|what am i missing|gaps? in (my |the )?monitoring|no service check|without (a )?(service )?check",
+        ),
         ("flapping", r"flapping|unstable|going up and down|keeps? (going|dropping) (offline|down)|up and down"),
-        ("networks", r"\bvlans?\b|\bnetworks? (went|is|are|stopped|quiet|status|overview)|\bsubnets?\b|\bscan ranges?\b|which networks|unreachable network|range (is|went|stopped)"),
+        (
+            "networks",
+            r"\bvlans?\b|\bnetworks? (went|is|are|stopped|quiet|status|overview)|\bsubnets?\b|\bscan ranges?\b|which networks|unreachable network|range (is|went|stopped)",
+        ),
         ("bonds", r"\bbond(s|ed|ing)?\b|teaming|\blacp\b|link aggregation|redundant links?|lost a link"),
-        ("storage", r"\bstorage\b|\bpools?\b|\braid\b|\bzfs\b|\bceph\b|iscsi|\bluns?\b|disk (failed|failure|health|degraded)|failed disks?|\bsmart (status|errors?)\b|volume"),
-        ("backups", r"backup|back-up"), ("certificates", r"certificat|\bcerts?\b|\bssl\b|\btls\b|expir"), ("speedtest", r"speed ?test|internet speed|bandwidth|mbit|mbps|download speed|upload speed|how fast is (my|the) internet"),
-        ("remote_sites", r"remote sites?|branch|other (site|location)|probe"), ("airspace", r"(wi-?fi|wireless).*(channel|neighbou?r|interference|crowded|congest)|(channel|neighbou?r|interference|crowded|congest).*(wi-?fi|wireless)|wi-?fi channels?|neighbou?ring (wi-?fi|networks)"),
-        ("uplinks", r"internet connections?|dual[- ]wan|multi[- ]?wan|\bwan (failover|connection|link)|failover|backup (internet )?connection|second internet"),
-        ("wifi", r"wi-?fi|wireless|\bsignal\b|rssi"), ("maintenance", r"maintenance|snooze|planned (downtime|work)|scheduled downtime"),
-        ("audit", r"who (changed|did|edited|deleted|added)|audit|changed (the )?settings|logged in|who logged"), ("ipv6", r"ipv6"),
-        ("security", r"secur|rogue|intrud|suspicious|untrusted|not trusted|failed logins?|unexpected port|break-?in|attack|exposed to"), ("network_services", r"dhcp|dns record|dns registration|gateway|name servers?"), ("updates", r"updates? (are |is )?(available|waiting|pending)|outdated|out of date|newer (image|version) of|need updating"),
+        (
+            "storage",
+            r"\bstorage\b|\bpools?\b|\braid\b|\bzfs\b|\bceph\b|iscsi|\bluns?\b|disk (failed|failure|health|degraded)|failed disks?|\bsmart (status|errors?)\b|volume",
+        ),
+        ("backups", r"backup|back-up"),
+        ("certificates", r"certificat|\bcerts?\b|\bssl\b|\btls\b|expir"),
+        (
+            "speedtest",
+            r"speed ?test|internet speed|bandwidth|mbit|mbps|download speed|upload speed|how fast is (my|the) internet",
+        ),
+        ("remote_sites", r"remote sites?|branch|other (site|location)|probe"),
+        (
+            "airspace",
+            r"(wi-?fi|wireless).*(channel|neighbou?r|interference|crowded|congest)|(channel|neighbou?r|interference|crowded|congest).*(wi-?fi|wireless)|wi-?fi channels?|neighbou?ring (wi-?fi|networks)",
+        ),
+        (
+            "uplinks",
+            r"internet connections?|dual[- ]wan|multi[- ]?wan|\bwan (failover|connection|link)|failover|backup (internet )?connection|second internet",
+        ),
+        ("wifi", r"wi-?fi|wireless|\bsignal\b|rssi"),
+        ("maintenance", r"maintenance|snooze|planned (downtime|work)|scheduled downtime"),
+        ("audit", r"who (changed|did|edited|deleted|added)|audit|changed (the )?settings|logged in|who logged"),
+        ("ipv6", r"ipv6"),
+        (
+            "security",
+            r"secur|rogue|intrud|suspicious|untrusted|not trusted|failed logins?|unexpected port|break-?in|attack|exposed to",
+        ),
+        ("network_services", r"dhcp|dns record|dns registration|gateway|name servers?"),
+        (
+            "updates",
+            r"updates? (are |is )?(available|waiting|pending)|outdated|out of date|newer (image|version) of|need updating",
+        ),
         ("smart_home", r"smart ?home|home assistant|zigbee|thermostat|\bsensors?\b|shelly|battery|batteries"),
-        ("system", r"which version|netlens version|what version|installed plugins?|plugins? (are |is )?installed|licen[cs]e|edition|last scan|when did .* scan|scanning"), ("changes", r"what changed|configuration|settings changed|config"),
+        (
+            "system",
+            r"which version|netlens version|what version|installed plugins?|plugins? (are |is )?installed|licen[cs]e|edition|last scan|when did .* scan|scanning",
+        ),
+        ("changes", r"what changed|configuration|settings changed|config"),
     ]
     if re.search(r"\bups\b", q) and re.search(r"battery|batteries", q):
         rules = [r for r in rules if r[0] != "smart_home"]
@@ -829,8 +1182,16 @@ def t_site(conn, args, now=None) -> dict:
             proxy_rows.append(s)
     proxy = []
     for s in proxy_rows[:LIMIT]:
-        item = {"domains": s["domains"], "proxy": s["proxy"], "enabled_on_the_proxy": s["enabled"], "type": s["type"], "forwards_to": f"{s['scheme']}://{s['forward_host']}:{s['forward_port']}" if s["forward_host"] else None,
-                "target_device": s["target_device"] or s["target_name"] or None, "check": s["check_state"], "certificate_days_left": s["cert_days"]}
+        item = {
+            "domains": s["domains"],
+            "proxy": s["proxy"],
+            "enabled_on_the_proxy": s["enabled"],
+            "type": s["type"],
+            "forwards_to": f"{s['scheme']}://{s['forward_host']}:{s['forward_port']}" if s["forward_host"] else None,
+            "target_device": s["target_device"] or s["target_name"] or None,
+            "check": s["check_state"],
+            "certificate_days_left": s["cert_days"],
+        }
         if s["target_device_id"]:
             row = conn.execute("SELECT online, last_seen FROM devices WHERE id = ?", (s["target_device_id"],)).fetchone()
             if row:
@@ -839,7 +1200,9 @@ def t_site(conn, args, now=None) -> dict:
     why = []
     for p in proxy:
         if not p["enabled_on_the_proxy"]:
-            why.append(f"The site {', '.join(p['domains'])} is DISABLED on the reverse proxy {p['proxy']}: it was switched off there on purpose or by hand, so it does not answer. Enable it on the proxy to bring it back.")
+            why.append(
+                f"The site {', '.join(p['domains'])} is DISABLED on the reverse proxy {p['proxy']}: it was switched off there on purpose or by hand, so it does not answer. Enable it on the proxy to bring it back."
+            )
         elif p.get("target_online") is False:
             why.append(f"The reverse proxy {p['proxy']} forwards {', '.join(p['domains'])} to {p['target_device']}, which is offline.")
     if not services and not proxy:
@@ -852,7 +1215,11 @@ def r_site(r: dict) -> str:
         return r["error"]
     parts = list(r["reasons_found"])
     for s in r["services"]:
-        parts.append(f"The check {s['name']} is {s['state']}" + (f" ({s['detail']})" if s["state"] == "down" and s["detail"] else "") + ("; monitoring is paused." if s["monitoring"] == "paused" else "."))
+        parts.append(
+            f"The check {s['name']} is {s['state']}"
+            + (f" ({s['detail']})" if s["state"] == "down" and s["detail"] else "")
+            + ("; monitoring is paused." if s["monitoring"] == "paused" else ".")
+        )
     for p in r["proxy_sites"]:
         if p["enabled_on_the_proxy"] and not any(p["proxy"] in w for w in r["reasons_found"]):
             parts.append(f"On the reverse proxy {p['proxy']}, {', '.join(p['domains'])} is enabled" + (f" and forwards to {p['forwards_to']}" if p["forwards_to"] else "") + ".")
@@ -875,8 +1242,22 @@ def t_storage(conn, args, now=None) -> dict:
     if not s["configured"]:
         return {"configured": False}
     systems = [{"name": x["name"], "vendor": x["vendor"], "model": x["model"], "health": x["health"], "online": x["online"]} for x in o["systems"]]
-    pools = sorted(({"system": next((x["name"] for x in o["systems"] if x["id"] == p["system_id"] and x["plugin_id"] == p["plugin_id"]), ""), "pool": p["name"], "used_pct": p["percent"], "health": p["health"], "level": p["level"]}
-                    for p in o["pools"]), key=lambda x: -(x["used_pct"] or 0))
+    pools = sorted(
+        (
+            {
+                "system": next(
+                    (x["name"] for x in o["systems"] if x["id"] == p["system_id"] and x["plugin_id"] == p["plugin_id"]),
+                    "",
+                ),
+                "pool": p["name"],
+                "used_pct": p["percent"],
+                "health": p["health"],
+                "level": p["level"],
+            }
+            for p in o["pools"]
+        ),
+        key=lambda x: -(x["used_pct"] or 0),
+    )
     bad_disks = [{"name": d["name"], "state": d["state"], "model": d["model"]} for d in o["disks"] if d["state"] in ("failed", "degraded")]
     return {"configured": True, "summary": {k: s[k] for k in ("systems", "unhealthy", "pools", "pools_filling", "disks", "failed_disks", "alerts", "volumes")}, "systems": systems[:LIMIT],
             "fullest_pools": pools[:6], "disks_needing_attention": bad_disks[:LIMIT], "open_alerts": [a["text"][:160] for a in o["alerts"][:6]]}
@@ -898,7 +1279,14 @@ def r_bonds(r: dict) -> str:
     lines = []
     for g in r["groups"]:
         state = {"ok": "all links up", "degraded": "LOST A LINK", "down": "ALL LINKS DOWN", "unknown": "state unknown (the switch has not reported)"}[g["status"]]
-        lines.append(f"{g['name']} ({g['host']} on {g['switch']}): {g['links_up']} of {g['links']} links up, {state}" + (f"; no link on port {', '.join(str(p) for p in g['ports_without_link'])}" if g["ports_without_link"] and g["status"] != "unknown" else ""))
+        lines.append(
+            f"{g['name']} ({g['host']} on {g['switch']}): {g['links_up']} of {g['links']} links up, {state}"
+            + (
+                f"; no link on port {', '.join(str(p) for p in g['ports_without_link'])}"
+                if g["ports_without_link"] and g["status"] != "unknown"
+                else ""
+            )
+        )
     return " ".join(lines)
 
 
@@ -909,8 +1297,24 @@ def t_networks(conn, args, now=None) -> dict:
     if not rows:
         return {"configured": False}
     unseen = networks.unseen_clients(conn)
-    return {"configured": True, "known_to_router_not_found_by_scan": unseen["count"], "networks": [{"name": n["label"], "range": n["cidr"], "status": n["status"], "devices": n["devices"], "online": n["online"], "hosts_in_last_scan": n["last_hosts"],
-                                              "usual_hosts": n["usual_hosts"], "without_mac": n["no_mac"], "quiet_since": n["since"]} for n in rows[:LIMIT]]}
+    return {
+        "configured": True,
+        "known_to_router_not_found_by_scan": unseen["count"],
+        "networks": [
+            {
+                "name": n["label"],
+                "range": n["cidr"],
+                "status": n["status"],
+                "devices": n["devices"],
+                "online": n["online"],
+                "hosts_in_last_scan": n["last_hosts"],
+                "usual_hosts": n["usual_hosts"],
+                "without_mac": n["no_mac"],
+                "quiet_since": n["since"],
+            }
+            for n in rows[:LIMIT]
+        ],
+    }
 
 
 def r_networks(r: dict) -> str:
@@ -930,7 +1334,9 @@ def r_storage(r: dict) -> str:
     if not r.get("configured"):
         return "No storage system is connected (install a storage plugin, for example TrueNAS, Synology, NetApp or Ceph)."
     s = r["summary"]
-    lines = [f"{s['systems']} storage system{'s' if s['systems'] != 1 else ''}: {s['systems'] - s['unhealthy']} healthy, {s['unhealthy']} not. {s['pools']} pool(s), {s['disks']} disk(s), {s['failed_disks']} failed, {s['alerts']} open alert(s)."]
+    lines = [
+        f"{s['systems']} storage system{'s' if s['systems'] != 1 else ''}: {s['systems'] - s['unhealthy']} healthy, {s['unhealthy']} not. {s['pools']} pool(s), {s['disks']} disk(s), {s['failed_disks']} failed, {s['alerts']} open alert(s)."
+    ]
     for p in r["fullest_pools"][:3]:
         lines.append(f"Pool {p['pool']} on {p['system']} is {p['used_pct']}% full ({p['health']}).")
     for d in r["disks_needing_attention"][:3]:
@@ -959,7 +1365,11 @@ def _days_in_arg(value, default: int) -> int:
 
 
 def r_reliability(r: dict) -> str:
-    av = "no availability figure yet" if r["availability_pct"] is None else f"availability {r['availability_pct']}% against a target of {r['target_pct']}% ({'met' if r['meets_target'] else 'NOT met'})"
+    av = (
+        "no availability figure yet"
+        if r["availability_pct"] is None
+        else f"availability {r['availability_pct']}% against a target of {r['target_pct']}% ({'met' if r['meets_target'] else 'NOT met'})"
+    )
     n = r["devices"]["outages"] + r["services"]["outages"]
     line = f"Last {r['days']} days: {av}; {n} outage(s), average time to recover {r['mttr']}, median {r['median_recovery']}."
     if r["longest_outages"]:
@@ -997,7 +1407,7 @@ def t_flapping(conn, args, now=None) -> dict:
     from app.db import utcnow
 
     stamp = utcnow()
-    since = (datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ") - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (datetime.strptime(stamp, STAMP) - timedelta(hours=24)).strftime(STAMP)
     names = {r["id"]: _name(r) for r in conn.execute("SELECT id, custom_name, hostname, primary_ip FROM devices")}
     core = {r[0] for r in conn.execute("SELECT id FROM devices WHERE always_on = 1")}
     flaps = sorted(((d, n) for d, n in stats._flaps(conn, since).items() if n >= stats.FLAP_TRANSITIONS), key=lambda x: -x[1])
@@ -1010,41 +1420,145 @@ def r_flapping(r: dict) -> str:
     return "Going up and down (last 24 hours): " + ", ".join(f"{d['name']} ({d['changes_24h']} changes{', always-on' if d['always_on'] else ''})" for d in r["devices"][:8]) + "."
 
 
-RENDERERS = {"networks": r_networks, "bonds": r_bonds, "storage": r_storage, "reliability": r_reliability, "coverage": r_coverage, "flapping": r_flapping, "site": r_site, "search_devices": r_search_devices, "counts": r_counts, "ports": r_ports, "guests": r_guests, "backups": r_backups, "certificates": r_certificates, "speedtest": r_speedtest,
-             "network_services": r_network_services, "remote_sites": r_remote_sites, "smart_home": r_smart_home, "security": r_security, "audit": r_audit, "connections": r_connections,
-             "wifi": r_wifi, "airspace": r_airspace, "uplinks": r_uplinks, "maintenance": r_maintenance, "system": r_system, "updates": r_updates, "changes": r_changes, "ipv6": r_ipv6, "causes": r_causes, "impact": r_impact}
+RENDERERS = {
+    "networks": r_networks,
+    "bonds": r_bonds,
+    "storage": r_storage,
+    "reliability": r_reliability,
+    "coverage": r_coverage,
+    "flapping": r_flapping,
+    "site": r_site,
+    "search_devices": r_search_devices,
+    "counts": r_counts,
+    "ports": r_ports,
+    "guests": r_guests,
+    "backups": r_backups,
+    "certificates": r_certificates,
+    "speedtest": r_speedtest,
+    "network_services": r_network_services,
+    "remote_sites": r_remote_sites,
+    "smart_home": r_smart_home,
+    "security": r_security,
+    "audit": r_audit,
+    "connections": r_connections,
+    "wifi": r_wifi,
+    "airspace": r_airspace,
+    "uplinks": r_uplinks,
+    "maintenance": r_maintenance,
+    "system": r_system,
+    "updates": r_updates,
+    "changes": r_changes,
+    "ipv6": r_ipv6,
+    "causes": r_causes,
+    "impact": r_impact,
+}
 
 TOOLS = {
-    "search_devices": (t_search_devices, "find devices by a property and count them. args (all optional): type (printer, camera, nas, switch ...), vendor (manufacturer word), os (windows, linux, android ...), online (true/false), port (number), service (name), group, tag, text (part of the name or address, for anything that is not a kind: iphone, raspberry ...), new_days, untrusted (true), missing (hostname, vendor, type, os or ip: devices that have none), not_seen_days (offline for at least that many days), sort (oldest, newest, last_seen, longest_gone or name), limit (up to 50), offset (to page through a long list). Counts are always complete; the devices shown are one page. Rows carry first_seen and last_seen when sorted or filtered by time"),
-    "counts": (t_counts, "how many devices there are, split by type, vendor, os or group. args: by (type, vendor, os or group)"),
-    "ports": (t_ports, "open network ports: which devices have a port or service open (args: port or service such as ssh, rdp, smb, http), or which ports one device has open (args: device)"),
-    "guests": (t_guests, "virtual machines and containers of the hypervisor plugins (Proxmox, Docker, Hyper-V ...) with their state, restarts and health. args (optional): status (running, stopped, restarting, unhealthy), kind (qemu, lxc, container), text"),
-    "backups": (t_backups, "backup status: guests with or without a backup, failed or late backups, backup stores filling up, and the last backup of EACH guest (oldest first). args: guest (optional name)"),
-    "certificates": (t_certificates, "TLS certificates that are watched and how many days they have left, soonest first. args: none"),
+    "search_devices": (
+        t_search_devices,
+        "find devices by a property and count them. args (all optional): type (printer, camera, nas, switch ...), vendor (manufacturer word), os (windows, linux, android ...), online (true/false), port (number), service (name), group, tag, text (part of the name or address, for anything that is not a kind: iphone, raspberry ...), new_days, untrusted (true), missing (hostname, vendor, type, os or ip: devices that have none), not_seen_days (offline for at least that many days), sort (oldest, newest, last_seen, longest_gone or name), limit (up to 50), offset (to page through a long list). Counts are always complete; the devices shown are one page. Rows carry first_seen and last_seen when sorted or filtered by time",
+    ),
+    "counts": (
+        t_counts,
+        "how many devices there are, split by type, vendor, os or group. args: by (type, vendor, os or group)",
+    ),
+    "ports": (
+        t_ports,
+        "open network ports: which devices have a port or service open (args: port or service such as ssh, rdp, smb, http), or which ports one device has open (args: device)",
+    ),
+    "guests": (
+        t_guests,
+        "virtual machines and containers of the hypervisor plugins (Proxmox, Docker, Hyper-V ...) with their state, restarts and health. args (optional): status (running, stopped, restarting, unhealthy), kind (qemu, lxc, container), text",
+    ),
+    "backups": (
+        t_backups,
+        "backup status: guests with or without a backup, failed or late backups, backup stores filling up, and the last backup of EACH guest (oldest first). args: guest (optional name)",
+    ),
+    "certificates": (
+        t_certificates,
+        "TLS certificates that are watched and how many days they have left, soonest first. args: none",
+    ),
     "speedtest": (t_speedtest, "internet speed tests: latest, average, slowest and fastest. args: days (1-30)"),
-    "network_services": (t_network_services, "DHCP servers on the network (and whether they are trusted), gateway and DNS record registration. args: none"),
-    "remote_sites": (t_remote_sites, "the remote sites (other locations) that report to this Netlens and their state. args: none"),
-    "smart_home": (t_smart_home, "smart-home devices of Home Assistant: unavailable ones, low batteries, updates. args: none"),
-    "security": (t_security, "security-related findings: rogue DHCP, gateway changes, failed logins, unexpected open ports, devices not marked trusted. args: days (1-30)"),
+    "network_services": (
+        t_network_services,
+        "DHCP servers on the network (and whether they are trusted), gateway and DNS record registration. args: none",
+    ),
+    "remote_sites": (
+        t_remote_sites,
+        "the remote sites (other locations) that report to this Netlens and their state. args: none",
+    ),
+    "smart_home": (
+        t_smart_home,
+        "smart-home devices of Home Assistant: unavailable ones, low batteries, updates. args: none",
+    ),
+    "security": (
+        t_security,
+        "security-related findings: rogue DHCP, gateway changes, failed logins, unexpected open ports, devices not marked trusted. args: days (1-30)",
+    ),
     "audit": (t_audit, "who changed which settings in Netlens recently. args: days (1-30)"),
-    "connections": (t_connections, "what one device is plugged into and which devices depend on it (the network hierarchy). args: device (name)"),
+    "connections": (
+        t_connections,
+        "what one device is plugged into and which devices depend on it (the network hierarchy). args: device (name)",
+    ),
     "wifi": (t_wifi, "Wi-Fi signal strength of clients, weakest first. args: none"),
-    "airspace": (t_airspace, "Wi-Fi channels of the access points: channel in use, other networks on it, airtime used, a quieter channel. Use it for 'is my Wi-Fi channel crowded', neighbouring networks, interference. args: none"),
-    "uplinks": (t_uplinks, "the internet connections of the gateways: failover or load balancing, which are up, which carries the traffic. args: none"),
+    "airspace": (
+        t_airspace,
+        "Wi-Fi channels of the access points: channel in use, other networks on it, airtime used, a quieter channel. Use it for 'is my Wi-Fi channel crowded', neighbouring networks, interference. args: none",
+    ),
+    "uplinks": (
+        t_uplinks,
+        "the internet connections of the gateways: failover or load balancing, which are up, which carries the traffic. args: none",
+    ),
     "maintenance": (t_maintenance, "planned maintenance windows and snoozed alerts. args: none"),
-    "system": (t_system, "Netlens itself: version, whether a newer version exists (only trust it when update.answer_is_current is true), last scans, installed plugins, number of monitors. args: none"),
-    "updates": (t_updates, "software updates that are waiting: containers and guests, smart-home devices, Netlens. args: none"),
-    "changes": (t_changes, "what changed on the network and in the settings in a period, by category. args: days (1, 7 or 30)"),
-    "site": (t_site, "a website or service by its domain or name: its checks and whether the site is enabled or DISABLED on the reverse proxy (nginx proxy manager), and where it forwards to. Use it for 'why is <domain> down/offline'. args: name (a domain such as example.com, or a service name)"),
-    "causes": (t_causes, "what changed shortly before a device went offline (a port opened, an update, a container stopped, the device above it went away, a setting somebody changed), ranked; suspects, not proof. args: device (a name or address), hours (optional, 1-72)"),
-    "impact": (t_impact, "what would break if one device went down or is rebooted: the devices, containers and service checks that depend on it, level by level, with a risk. args: device (a name or address)"),
+    "system": (
+        t_system,
+        "Netlens itself: version, whether a newer version exists (only trust it when update.answer_is_current is true), last scans, installed plugins, number of monitors. args: none",
+    ),
+    "updates": (
+        t_updates,
+        "software updates that are waiting: containers and guests, smart-home devices, Netlens. args: none",
+    ),
+    "changes": (
+        t_changes,
+        "what changed on the network and in the settings in a period, by category. args: days (1, 7 or 30)",
+    ),
+    "site": (
+        t_site,
+        "a website or service by its domain or name: its checks and whether the site is enabled or DISABLED on the reverse proxy (nginx proxy manager), and where it forwards to. Use it for 'why is <domain> down/offline'. args: name (a domain such as example.com, or a service name)",
+    ),
+    "causes": (
+        t_causes,
+        "what changed shortly before a device went offline (a port opened, an update, a container stopped, the device above it went away, a setting somebody changed), ranked; suspects, not proof. args: device (a name or address), hours (optional, 1-72)",
+    ),
+    "impact": (
+        t_impact,
+        "what would break if one device went down or is rebooted: the devices, containers and service checks that depend on it, level by level, with a risk. args: device (a name or address)",
+    ),
     "ipv6": (t_ipv6, "devices that have IPv6 addresses. args: none"),
-    "networks": (t_networks, "the scanned networks (ranges, VLANs): whether each keeps answering (a quiet one is a routing, firewall or VPN problem), devices per network, hosts in the last scan against the usual number, devices without MAC address. args: none"),
-    "bonds": (t_bonds, "bonded connections (NIC teaming, LACP) that the owner linked to switch ports: per bond how many links are up and which ports have no link. args: none"),
-    "storage": (t_storage, "storage systems (NAS, SAN, Ceph ...) from the storage plugins: health, the fullest pools, failed disks and open alerts. args: none"),
-    "reliability": (t_reliability, "reliability of the devices and services that matter: outages, average time to recover (MTTR), availability against the target, how fast a problem is noticed and how noisy the alerts were. args: days (7, 30 or 90)"),
-    "coverage": (t_coverage, "monitoring gaps: devices marked always-on or critical that have no service check, health monitor, backup or alerts. args: none"),
-    "flapping": (t_flapping, "devices that keep going up and down (counted from outages, not single lost answers) in the last 24 hours. args: none"),
+    "networks": (
+        t_networks,
+        "the scanned networks (ranges, VLANs): whether each keeps answering (a quiet one is a routing, firewall or VPN problem), devices per network, hosts in the last scan against the usual number, devices without MAC address. args: none",
+    ),
+    "bonds": (
+        t_bonds,
+        "bonded connections (NIC teaming, LACP) that the owner linked to switch ports: per bond how many links are up and which ports have no link. args: none",
+    ),
+    "storage": (
+        t_storage,
+        "storage systems (NAS, SAN, Ceph ...) from the storage plugins: health, the fullest pools, failed disks and open alerts. args: none",
+    ),
+    "reliability": (
+        t_reliability,
+        "reliability of the devices and services that matter: outages, average time to recover (MTTR), availability against the target, how fast a problem is noticed and how noisy the alerts were. args: days (7, 30 or 90)",
+    ),
+    "coverage": (
+        t_coverage,
+        "monitoring gaps: devices marked always-on or critical that have no service check, health monitor, backup or alerts. args: none",
+    ),
+    "flapping": (
+        t_flapping,
+        "devices that keep going up and down (counted from outages, not single lost answers) in the last 24 hours. args: none",
+    ),
 }
 
 PRESETS = [

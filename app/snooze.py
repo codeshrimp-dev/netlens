@@ -12,13 +12,13 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app.db import get_setting, set_setting
+from app.stamps import STAMP
 
 KEY = "snoozes"
 TAG = "Snoozed"
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 SUBJECT_RE = re.compile(r"^(device:\d{1,9}|service:\d{1,9}|site:\d{1,9}|metric:\d{1,9}:[a-z_]{1,32}:[^\n\r\t]{0,60})$")
 RESOLVES = {"device_online", "service_up", "metric_ok", "probe_online"}
 MIN_MINUTES, MAX_MINUTES = 5, 60 * 24 * 30
@@ -26,7 +26,7 @@ MAX_NOTE = 200
 
 
 def _now(now: datetime | None) -> datetime:
-    return now or datetime.now(timezone.utc)
+    return now or datetime.now(UTC)
 
 
 def _load(conn: sqlite3.Connection) -> list[dict]:
@@ -44,7 +44,7 @@ def _save(conn: sqlite3.Connection, entries: list[dict]) -> None:
 
 def _until(entry: dict) -> datetime | None:
     try:
-        return datetime.strptime(entry["until"], STAMP).replace(tzinfo=timezone.utc)
+        return datetime.strptime(entry["until"], STAMP).replace(tzinfo=UTC)
     except (ValueError, KeyError, TypeError):
         return None
 
@@ -87,7 +87,7 @@ def tag(conn: sqlite3.Connection, kind: str, subject: str | None, now: str | Non
     """Used by add_event: the tag of an event about a snoozed subject. A recovery ends the snooze (and is held back itself)."""
     if not subject:
         return None
-    when = datetime.strptime(now, STAMP).replace(tzinfo=timezone.utc) if now else None
+    when = datetime.strptime(now, STAMP).replace(tzinfo=UTC) if now else None
     if subject not in active(conn, when):
         return None
     if kind in RESOLVES:

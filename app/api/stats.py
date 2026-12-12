@@ -4,7 +4,7 @@ import time
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from app.db import connect
+from app.db import opened
 from app.scanner.scans import running_scan
 from app.stats import RANGES, compute_stats, summary
 
@@ -58,11 +58,8 @@ def get_stats(request: Request, range: str = Query("7d")) -> dict:
     db_path = request.app.state.db_path
 
     def build():
-        conn = connect(db_path)
-        try:
+        with opened(db_path) as conn:
             return compute_stats(conn, range, db_path=db_path, passive=_passive(request))
-        finally:
-            conn.close()
 
     return _cached(request, ("stats", db_path, range), build)
 
@@ -73,10 +70,7 @@ def get_summary(request: Request) -> dict:
     db_path = request.app.state.db_path
 
     def build():
-        conn = connect(db_path)
-        try:
+        with opened(db_path) as conn:
             return summary(conn, scan_running=running_scan(conn) is not None, data_dir=request.app.state.settings.data_dir, passive=_passive(request))
-        finally:
-            conn.close()
 
     return _cached(request, ("summary", db_path), build)

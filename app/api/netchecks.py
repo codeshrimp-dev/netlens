@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app import netchecks
-from app.db import connect
+from app.db import opened
 
 router = APIRouter(prefix="/api", tags=["netchecks"])
 
@@ -33,31 +33,24 @@ def _view(conn) -> dict:
 
 @router.get("/netchecks")
 def get_netchecks(request: Request) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return _view(conn)
-    finally:
-        conn.close()
 
 
 @router.put("/netchecks")
 def put_netchecks(request: Request, body: NetchecksBody) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         try:
             netchecks.set_settings(conn, body.dhcp_enabled, body.dhcp_hours)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
         return _view(conn)
-    finally:
-        conn.close()
 
 
 @router.post("/netchecks/dhcp/run")
 async def run_dhcp(request: Request) -> dict:
     """Look for DHCP servers right now (about ten seconds)."""
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         result = await netchecks.check_dhcp(conn, getattr(request.app.state, "action_runner", None))
         if result["rogue"]:
             from app.notify.channels import process_channels
@@ -66,49 +59,38 @@ async def run_dhcp(request: Request) -> dict:
         if not result["ok"]:
             raise HTTPException(status_code=502, detail=result["error"])
         return {**_view(conn), "result": result}
-    finally:
-        conn.close()
 
 
 @router.put("/netchecks/dhcp/{ip}")
 def trust_dhcp(request: Request, ip: str, body: TrustBody) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         try:
             netchecks.set_trusted(conn, ip, body.trusted)
         except KeyError:
             raise HTTPException(status_code=404, detail="no such DHCP server")
         return _view(conn)
-    finally:
-        conn.close()
 
 
 @router.delete("/netchecks/dhcp/{ip}")
 def forget_dhcp(request: Request, ip: str) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         try:
             netchecks.forget_server(conn, ip)
         except KeyError:
             raise HTTPException(status_code=404, detail="no such DHCP server")
         return _view(conn)
-    finally:
-        conn.close()
 
 
 @router.put("/netchecks/exposure")
 def put_exposure(request: Request, body: ExposureBody) -> dict:
     from app import gatewaycheck
 
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         try:
             gatewaycheck.set_settings(conn, body.enabled, body.hours)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
         return _view(conn)
-    finally:
-        conn.close()
 
 
 @router.post("/netchecks/exposure/run")
@@ -116,8 +98,7 @@ async def run_exposure(request: Request) -> dict:
     """Probe the gateway now (a few seconds). Only when the check has been switched on."""
     from app import gatewaycheck
 
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         if not gatewaycheck.get_settings(conn)["enabled"]:
             raise HTTPException(status_code=409, detail="the router exposure check is switched off")
         gw = netchecks.get_gateway(conn)
@@ -129,5 +110,3 @@ async def run_exposure(request: Request) -> dict:
 
         await process_channels(request.app.state.db_path)
         return _view(conn)
-    finally:
-        conn.close()

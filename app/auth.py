@@ -1,18 +1,17 @@
+import hashlib
 import hmac
 import ipaddress
-import hashlib
 import re
+import secrets as _secrets
 import time
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Optional
 
 from fastapi import HTTPException
 from starlette.requests import HTTPConnection
 
 from app import users
-from app.db import connect
-
+from app.db import opened
 
 COOKIE_NAME = "netlens_session"
 
@@ -21,7 +20,7 @@ TOKEN_SESSION_SECONDS = 30 * 24 * 3600         # a sign-in with the access token
 TOKEN_GEN_KEY = "auth.token_session_gen"       # raised when somebody signs out of an access-token session: every such cookie ends
 
 
-def session_value(token: str, issued: Optional[int] = None, generation: str = "0") -> str:
+def session_value(token: str, issued: int | None = None, generation: str = "0") -> str:
     """The cookie of a sign-in with the access token: when it was made and a signature over that and the current generation. Unlike a fixed value it
     runs out, and signing out (a new generation) ends it everywhere."""
     issued = int(time.time()) if issued is None else int(issued)
@@ -29,7 +28,7 @@ def session_value(token: str, issued: Optional[int] = None, generation: str = "0
     return f"nlt2.{issued}.{mac}"
 
 
-def _token_cookie_ok(token: str, cookie: str, generation: str, now: Optional[float] = None) -> bool:
+def _token_cookie_ok(token: str, cookie: str, generation: str, now: float | None = None) -> bool:
     parts = cookie.split(".")
     if len(parts) != 3 or parts[0] != "nlt2" or not parts[1].isdigit():
         return False
@@ -39,7 +38,7 @@ def _token_cookie_ok(token: str, cookie: str, generation: str, now: Optional[flo
     return hmac.compare_digest(cookie.encode(), session_value(token, issued, generation).encode())
 
 
-def is_authorized(token: str, cookie: Optional[str], authorization: Optional[str], generation: str = "0", now: Optional[float] = None) -> bool:
+def is_authorized(token: str, cookie: str | None, authorization: str | None, generation: str = "0", now: float | None = None) -> bool:
     if not token:  # no access token configured: nothing can match it (an empty cookie or bearer must not)
         return False
     if cookie is not None:
@@ -72,11 +71,8 @@ def token_generation(db_path) -> str:
         return hit[1]
     from app.db import get_setting
 
-    db = connect(db_path)
-    try:
+    with opened(db_path) as db:
         value = get_setting(db, TOKEN_GEN_KEY) or "0"
-    finally:
-        db.close()
     _gen_cache[key] = (time.monotonic(), value)
     return value
 
@@ -84,14 +80,10 @@ def token_generation(db_path) -> str:
 def end_token_sessions(db_path) -> None:
     """Sign out of every access-token session (they all share the one token, so they end together)."""
     from app.db import set_setting
-    import secrets as _secrets
 
-    db = connect(db_path)
-    try:
+    with opened(db_path) as db:
         set_setting(db, TOKEN_GEN_KEY, _secrets.token_hex(8))
         db.commit()
-    finally:
-        db.close()
     _gen_cache.pop(str(db_path), None)
 
 
@@ -138,7 +130,7 @@ def _note_unlisted_proxy(conn: HTTPConnection, peer: str) -> None:
         pass
 
 
-def unlisted_proxy(app) -> Optional[dict]:
+def unlisted_proxy(app) -> dict | None:
     """The unlisted proxy seen in the last 7 days, if any."""
     seen = getattr(app.state, "unlisted_proxy", None)
     return seen if seen and time.time() - seen["seen"] < 7 * 86400 else None
@@ -190,15 +182,15 @@ class LoginLimiter:
 class Principal:
     username: str
     role: str  # "admin" | "operator" | "viewer"
-    user_id: Optional[int] = None  # None = the built-in NETLENS_TOKEN login
+    user_id: int | None = None  # None = the built-in NETLENS_TOKEN login
     builtin: bool = False
-    scope: Optional[tuple] = None  # group ids a (viewer) user is limited to; None = no limit. () for a customer who sees remote sites only
-    sites: Optional[tuple] = None  # remote site ids a (viewer) user is limited to; None = not a site customer
-    assistant: Optional[str] = None  # 'read' or 'change' for a token made for an AI assistant (app/assistant.py); it is never a full administrator
+    scope: tuple | None = None  # group ids a (viewer) user is limited to; None = no limit. () for a customer who sees remote sites only
+    sites: tuple | None = None  # remote site ids a (viewer) user is limited to; None = not a site customer
+    assistant: str | None = None  # 'read' or 'change' for a token made for an AI assistant (app/assistant.py); it is never a full administrator
     restricted: bool = False  # a second factor is required of this user, the grace period is over and none is set up: only the set-up pages work (app/secpolicy.py)
-    mfa: Optional[dict] = None  # {"required", "enrolled", "deadline", "restricted"} for a signed-in user session
-    auth_at: Optional[str] = None  # when this session last proved the user's identity (sign-in, or step-up)
-    auth_method: Optional[str] = None  # password | totp | recovery | webauthn | oidc
+    mfa: dict | None = None  # {"required", "enrolled", "deadline", "restricted"} for a signed-in user session
+    auth_at: str | None = None  # when this session last proved the user's identity (sign-in, or step-up)
+    auth_method: str | None = None  # password | totp | recovery | webauthn | oidc
     break_glass: bool = False  # an emergency administrator account: not held to the list of networks administration is limited to (app/secpolicy.py)
     grants: tuple = ()  # the read-only capabilities of a custom role (app/roles.py), already checked against the licence
 
@@ -216,7 +208,22 @@ VIEWER_READABLE = re.compile(
     r"|me/totp|me/webauthn|me/sessions|me/stepup|stats|stats/summary|dashboard|dashboard/layout|dashboard/default|dashboard/shared|speedtest|speedtest/(status|ping|down)|groups|devices|devices/\d+|devices/\d+/(wifi|uptime|calendar)))$"
 )
 ME_WRITABLE = re.compile(r"^/api/me/(preferences|table-views/[a-z]+)$")      # what everybody may read and change about themselves
-VIEWER_MAY_POST = ("/api/logout", "/api/me/password", "/api/me/totp/begin", "/api/me/totp/confirm", "/api/me/totp/disable", "/api/me/totp/recovery", "/api/me/webauthn/begin", "/api/me/webauthn/finish", "/api/me/webauthn/remove", "/api/me/sessions/end", "/api/me/sessions/revoke-others", "/api/me/stepup", "/api/speedtest/up", "/api/speedtest/browser")  # a viewer may test the line from their own device
+VIEWER_MAY_POST = (
+    "/api/logout",
+    "/api/me/password",
+    "/api/me/totp/begin",
+    "/api/me/totp/confirm",
+    "/api/me/totp/disable",
+    "/api/me/totp/recovery",
+    "/api/me/webauthn/begin",
+    "/api/me/webauthn/finish",
+    "/api/me/webauthn/remove",
+    "/api/me/sessions/end",
+    "/api/me/sessions/revoke-others",
+    "/api/me/stepup",
+    "/api/speedtest/up",
+    "/api/speedtest/browser",
+)  # a viewer may test the line from their own device
 
 # An operator looks like a viewer and may also act on what happens: scan, test, wake, acknowledge, snooze, plan maintenance, approve fixes, edit a device's
 # name and group. Settings, users, credentials, backups, plugins, remote access and deleting things stay with the administrator.
@@ -233,20 +240,33 @@ OPERATOR_WRITABLE = (
 SCOPED_READABLE = re.compile(
     r"^/api/(session|me/totp|me/webauthn|me/sessions|me/stepup|groups|devices|devices/\d+|devices/\d+/(wifi|uptime|calendar)|events|uptime|uptime/latest|uptime/replay|timeseries/device/\d+|timeseries/device/\d+/[A-Za-z0-9_.-]+)$"
 )
-SCOPED_MAY_POST = ("/api/logout", "/api/me/password", "/api/me/totp/begin", "/api/me/totp/confirm", "/api/me/totp/disable", "/api/me/totp/recovery", "/api/me/webauthn/begin", "/api/me/webauthn/finish", "/api/me/webauthn/remove", "/api/me/sessions/end", "/api/me/sessions/revoke-others", "/api/me/stepup")
+SCOPED_MAY_POST = (
+    "/api/logout",
+    "/api/me/password",
+    "/api/me/totp/begin",
+    "/api/me/totp/confirm",
+    "/api/me/totp/disable",
+    "/api/me/totp/recovery",
+    "/api/me/webauthn/begin",
+    "/api/me/webauthn/finish",
+    "/api/me/webauthn/remove",
+    "/api/me/sessions/end",
+    "/api/me/sessions/revoke-others",
+    "/api/me/stepup",
+)
 SCOPED_SITE_READABLE = re.compile(r"^/api/(probes|probes/\d+|probes/\d+/availability(\.csv)?|timeseries/(remote|remote_service)/\d+(/[A-Za-z0-9_.-]+)?)$")
 _SITE_IN_PATH = re.compile(r"^/api/probes/(\d+)")
 _REMOTE_IN_PATH = re.compile(r"^/api/timeseries/(remote|remote_service)/(\d+)")
 _DEVICE_IN_PATH = re.compile(r"^/api/(?:devices|timeseries/device)/(\d+)(?:/|$)")
 
 
-def scope_of(request: HTTPConnection) -> Optional[tuple]:
+def scope_of(request: HTTPConnection) -> tuple | None:
     """The group ids the signed-in user is limited to, or None when there is no limit."""
     principal = getattr(request.state, "user", None)
     return principal.scope if principal is not None else None
 
 
-def sites_of(request: HTTPConnection) -> Optional[tuple]:
+def sites_of(request: HTTPConnection) -> tuple | None:
     """The remote site ids the signed-in user is limited to, or None when there is no site limit (a user limited to groups only has none: scope_of tells)."""
     principal = getattr(request.state, "user", None)
     if principal is None or principal.scope is None:
@@ -259,7 +279,7 @@ def devices_in_scope(conn, scope: tuple) -> set[int]:
     return {r[0] for r in conn.execute(f"SELECT id FROM devices WHERE group_id IN ({marks})", tuple(scope))}
 
 
-def identify(conn: HTTPConnection) -> Optional[Principal]:
+def identify(conn: HTTPConnection) -> Principal | None:
     """Who is making this request (cookie or bearer token), or None."""
     from app import relay
 
@@ -274,56 +294,61 @@ def identify(conn: HTTPConnection) -> Optional[Principal]:
         return BUILTIN
     bearer = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
     if (cookie and cookie.startswith(users.SESSION_PREFIX)) or (bearer and bearer.startswith(users.TOKEN_PREFIX)):
-        db = connect(conn.app.state.db_path)
-        try:
+        with opened(conn.app.state.db_path) as db:
             row = users.user_for_session(db, cookie) if cookie and cookie.startswith(users.SESSION_PREFIX) else None
             token_row = None if row else (users.user_for_token(db, bearer, client_ip(conn)) if bearer else None)
             row = row or token_row
-        finally:
-            db.close()
         if row:
             # a read-only token never writes, even when it belongs to an administrator
             role = "viewer" if token_row is not None and token_row["readonly"] else row["role"]
             if token_row is not None and token_row["assistant"]:
                 from app import assistant, licence
 
-                db = connect(conn.app.state.db_path)
-                try:
+                with opened(conn.app.state.db_path) as db:
                     mode = assistant.effective_mode(db, token_row["assistant"], row["role"])
-                finally:
-                    db.close()
                 return Principal(username=f"{row['username']} (assistant: {token_row['token_name']})", role="admin" if mode == "change" else "viewer", user_id=row["id"], assistant=mode)
             if role == "operator":
-                db = connect(conn.app.state.db_path)
-                try:
+                with opened(conn.app.state.db_path) as db:
                     from app import licence
 
                     if not licence.allows(db, "teams"):         # without a licence (or the trial) an operator is a viewer again; nothing is deleted
                         role = "viewer"
-                finally:
-                    db.close()
             groups = tuple(users.parse_scope(row["scope"]) or ()) or None
             sites = tuple(users.parse_scope(row["site_scope"]) or ()) or None
             mfa = None
             if token_row is None:                       # a signed-in user (a person); an API token is not interactive and has no second factor
                 from app import secpolicy
 
-                db = connect(conn.app.state.db_path)
-                try:
-                    mfa = secpolicy.mfa_state(db, {"role": row["role"], "created": row["user_created"], "oidc_sub": row["oidc_sub"], "totp_enabled": row["totp_enabled"], "webauthn_enabled": row["webauthn_enabled"]})
-                finally:
-                    db.close()
+                with opened(conn.app.state.db_path) as db:
+                    mfa = secpolicy.mfa_state(
+                        db,
+                        {
+                            "role": row["role"],
+                            "created": row["user_created"],
+                            "oidc_sub": row["oidc_sub"],
+                            "totp_enabled": row["totp_enabled"],
+                            "webauthn_enabled": row["webauthn_enabled"],
+                        },
+                    )
             grants: tuple = ()
             if row["custom_role"] and role in ("viewer", "operator") and groups is None and sites is None:
                 from app import roles
 
-                db = connect(conn.app.state.db_path)
-                try:
+                with opened(conn.app.state.db_path) as db:
                     grants = roles.grants_of(db, row["custom_role"])
-                finally:
-                    db.close()
-            return Principal(username=row["username"], role=role, user_id=row["id"], grants=grants, break_glass=bool(row["break_glass"]), scope=groups if groups is not None else (() if sites is not None else None), sites=sites,
-                             restricted=bool(mfa and mfa["restricted"]), mfa=mfa, auth_at=row["auth_at"] if token_row is None else None, auth_method=row["auth_method"] if token_row is None else None)
+            return Principal(
+                username=row["username"],
+                role=role,
+                user_id=row["id"],
+                grants=grants,
+                break_glass=bool(row["break_glass"]),
+                scope=groups if groups is not None else (() if sites is not None else None),
+                sites=sites,
+                restricted=bool(mfa and mfa["restricted"]),
+                mfa=mfa,
+                auth_at=row["auth_at"] if token_row is None else None,
+                auth_method=row["auth_method"] if token_row is None else None,
+            )
     return None
 
 
@@ -405,8 +430,7 @@ def _check_scoped(request: HTTPConnection, principal: Principal, method: str, pa
         m = _SITE_IN_PATH.match(path)
         r = _REMOTE_IN_PATH.match(path)
         if m or r:
-            db = connect(request.app.state.db_path)
-            try:
+            with opened(request.app.state.db_path) as db:
                 if m:
                     probe_id = int(m.group(1))
                 else:
@@ -415,16 +439,11 @@ def _check_scoped(request: HTTPConnection, principal: Principal, method: str, pa
                     probe_id = row["probe_id"] if row else -1
                 if probe_id not in principal.sites:
                     raise HTTPException(status_code=404, detail="no such remote site")
-            finally:
-                db.close()
     m = _DEVICE_IN_PATH.match(path)
     if m:
-        db = connect(request.app.state.db_path)
-        try:
+        with opened(request.app.state.db_path) as db:
             if int(m.group(1)) not in devices_in_scope(db, principal.scope):
                 raise HTTPException(status_code=404, detail="no such device")
-        finally:
-            db.close()
 
 
 def require_admin(request: HTTPConnection) -> None:

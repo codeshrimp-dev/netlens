@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.cookiejar
 import json
 import os
 import ssl
@@ -131,8 +132,6 @@ class Session:
     redirects go through the same guard."""
 
     def __init__(self, ca_cert: str = "", timeout: float = TIMEOUT_S) -> None:
-        import http.cookiejar
-
         self.jar = http.cookiejar.CookieJar()
         self.ca_cert, self.timeout = ca_cert, timeout
         self._openers: dict[bool, urllib.request.OpenerDirector] = {}

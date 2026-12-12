@@ -82,14 +82,26 @@ def _forward_ports(value: str) -> set[int]:
 
 
 # ----------------------------------------------------------------------------- facts per vendor
-ASUS_AUTH = {"open": "open", "shared": "wep", "psk": "wpa1", "psk2": "wpa2", "pskpsk2": "wpa1+2", "sae": "wpa3", "psk2sae": "wpa2+3", "wpa": "enterprise", "wpa2": "enterprise", "wpawpa2": "enterprise", "radius": "enterprise"}
+ASUS_AUTH = {
+    "open": "open",
+    "shared": "wep",
+    "psk": "wpa1",
+    "psk2": "wpa2",
+    "pskpsk2": "wpa1+2",
+    "sae": "wpa3",
+    "psk2sae": "wpa2+3",
+    "wpa": "enterprise",
+    "wpa2": "enterprise",
+    "wpawpa2": "enterprise",
+    "radius": "enterprise",
+}
 LABELS = {"open": "no password (open)", "wep": "WEP", "wpa1": "WPA (the old version)", "wpa1+2": "WPA and WPA2 together"}
 
 
 def _wifi_asus(items: dict) -> list[dict]:
     out = []
     for band, label in (("2g", "2.4 GHz"), ("5g", "5 GHz")):
-        auth = ASUS_AUTH.get(items.get(f"wifi.{band}.auth", ""), None)
+        auth = ASUS_AUTH.get(items.get(f"wifi.{band}.auth", ""))
         if auth:
             out.append({"name": f"{label} ({items.get(f'wifi.{band}.ssid', '')})".replace(" ()", ""), "auth": auth, "tkip": False, "keys": [f"wifi.{band}.auth"]})
     return out
@@ -177,13 +189,32 @@ def evaluate(plugin_id: str, items: dict[str, str], known_dns: dict[str, str] | 
         for s in [s for s in servers if _is_public(s)]:
             guess = typo_of_private(s)
             if guess:
-                out.append(_f(f"dns-typo:{s}", "A DNS server looks like a typing mistake", "risk", "high",
-                              f"{where} include {s}, a public address, next to local ones ({', '.join(private) or 'none'}). It differs from {guess} in the first number only. Whenever the first server is slow or down, names are resolved by whoever owns {s}.",
-                              [f"Open the router's WAN or DHCP DNS settings and check the server {s}", f"If {guess} was meant, correct it; otherwise remove the entry or use a resolver you trust"], keys))
+                out.append(
+                    _f(
+                        f"dns-typo:{s}",
+                        "A DNS server looks like a typing mistake",
+                        "risk",
+                        "high",
+                        f"{where} include {s}, a public address, next to local ones ({', '.join(private) or 'none'}). It differs from {guess} in the first number only. Whenever the first server is slow or down, names are resolved by whoever owns {s}.",
+                        [
+                            f"Open the router's WAN or DHCP DNS settings and check the server {s}",
+                            f"If {guess} was meant, correct it; otherwise remove the entry or use a resolver you trust",
+                        ],
+                        keys,
+                    )
+                )
             elif private:
-                out.append(_f(f"dns-mixed:{s}", "A public DNS server sits next to local ones", "warn", "medium",
-                              f"{where} include {s}, a public address, next to local ones ({', '.join(private)}). Queries that fall back to it leave the network and are not filtered by your own resolver.",
-                              ["Remove the public server if it is not intended, or make it the intended fallback on purpose"], keys))
+                out.append(
+                    _f(
+                        f"dns-mixed:{s}",
+                        "A public DNS server sits next to local ones",
+                        "warn",
+                        "medium",
+                        f"{where} include {s}, a public address, next to local ones ({', '.join(private)}). Queries that fall back to it leave the network and are not filtered by your own resolver.",
+                        ["Remove the public server if it is not intended, or make it the intended fallback on purpose"],
+                        keys,
+                    )
+                )
         if len(servers) == 1 and (where.startswith("The DNS servers handed out") and f["dhcp_dns_all_read"] or where.startswith("The router's")):
             name = known_dns.get(servers[0])
             out.append(_f(f"dns-single:{keys[0]}", "Only one DNS server is configured", "warn", "low",
@@ -198,19 +229,88 @@ def evaluate(plugin_id: str, items: dict[str, str], known_dns: dict[str, str] | 
         if value:
             out.append(_f(fid, title, status, severity, evidence, steps, keys))
 
-    flag(f["remote_admin"], "remote-admin", "The router can be administered from the internet", "risk", "critical",
-         "Remote administration from the WAN is switched on. Anybody on the internet can reach the login page.", ["Switch off remote (WAN) access to the administration page", "If you need it, use a VPN into the network instead"], ["admin.wan_access"])
-    flag(f["telnet"], "telnet", "Telnet is enabled", "risk", "high", "Telnet sends the password in clear text and is a favourite target.", ["Switch Telnet off; use SSH if you need a shell"], ["admin.telnet"])
-    flag(f["ssh_wan"], "ssh-wan", "SSH can be reached from the internet", "risk", "high", "SSH is enabled and allowed from the WAN.", ["Allow SSH from the LAN only, or use key-only login behind a VPN"], ["admin.ssh_wan"])
+    flag(
+        f["remote_admin"],
+        "remote-admin",
+        "The router can be administered from the internet",
+        "risk",
+        "critical",
+        "Remote administration from the WAN is switched on. Anybody on the internet can reach the login page.",
+        [
+            "Switch off remote (WAN) access to the administration page",
+            "If you need it, use a VPN into the network instead",
+        ],
+        ["admin.wan_access"],
+    )
+    flag(
+        f["telnet"],
+        "telnet",
+        "Telnet is enabled",
+        "risk",
+        "high",
+        "Telnet sends the password in clear text and is a favourite target.",
+        ["Switch Telnet off; use SSH if you need a shell"],
+        ["admin.telnet"],
+    )
+    flag(
+        f["ssh_wan"],
+        "ssh-wan",
+        "SSH can be reached from the internet",
+        "risk",
+        "high",
+        "SSH is enabled and allowed from the WAN.",
+        ["Allow SSH from the LAN only, or use key-only login behind a VPN"],
+        ["admin.ssh_wan"],
+    )
     if f["http_admin"] is not None:
         checked += 1
         if f["http_admin"] == "http":
-            out.append(_f("http-admin", "The admin page works over HTTP only", "warn", "medium", "The administration page is served without encryption; the password crosses the network in clear text.", ["Switch the router's administration to HTTPS only"], ["admin.http"]))
+            out.append(
+                _f(
+                    "http-admin",
+                    "The admin page works over HTTP only",
+                    "warn",
+                    "medium",
+                    "The administration page is served without encryption; the password crosses the network in clear text.",
+                    ["Switch the router's administration to HTTPS only"],
+                    ["admin.http"],
+                )
+            )
         elif f["http_admin"] == "both":
-            out.append(_f("http-admin", "The admin page also answers over HTTP", "warn", "low", "HTTP and HTTPS are both enabled for administration. Many routers redirect HTTP to HTTPS before the login, which is harmless; check yours does.", ["Set the administration to HTTPS only"], ["admin.http"]))
-    flag(f["upnp"], "upnp", "UPnP is switched on", "warn", "medium",
-         "Any device on the network can open ports to the internet without asking. A compromised device or a careless app can expose itself that way.", ["Switch UPnP off and add the port forwards you need by hand", "If a console or game needs it, accept this finding with the reason"], ["nat.upnp"])
-    flag(f["wps"], "wps", "WPS is switched on", "warn", "low", "WPS lets a device join with a short PIN, which can be guessed; several routers are known to be weak here.", ["Switch WPS off; join devices with the Wi-Fi password"], ["wifi.wps"])
+            out.append(
+                _f(
+                    "http-admin",
+                    "The admin page also answers over HTTP",
+                    "warn",
+                    "low",
+                    "HTTP and HTTPS are both enabled for administration. Many routers redirect HTTP to HTTPS before the login, which is harmless; check yours does.",
+                    ["Set the administration to HTTPS only"],
+                    ["admin.http"],
+                )
+            )
+    flag(
+        f["upnp"],
+        "upnp",
+        "UPnP is switched on",
+        "warn",
+        "medium",
+        "Any device on the network can open ports to the internet without asking. A compromised device or a careless app can expose itself that way.",
+        [
+            "Switch UPnP off and add the port forwards you need by hand",
+            "If a console or game needs it, accept this finding with the reason",
+        ],
+        ["nat.upnp"],
+    )
+    flag(
+        f["wps"],
+        "wps",
+        "WPS is switched on",
+        "warn",
+        "low",
+        "WPS lets a device join with a short PIN, which can be guessed; several routers are known to be weak here.",
+        ["Switch WPS off; join devices with the Wi-Fi password"],
+        ["wifi.wps"],
+    )
     if f["firewall"] is not None:
         checked += 1
         if not f["firewall"]:
@@ -218,18 +318,58 @@ def evaluate(plugin_id: str, items: dict[str, str], known_dns: dict[str, str] | 
     if f["dmz"] is not None or plugin_id == "asus":
         checked += 1
         if f["dmz"]:
-            out.append(_f("dmz", "A DMZ host is set", "risk", "high", f"Everything from the internet that no rule claims goes to {f['dmz']}. That device is fully exposed.", ["Remove the DMZ host and forward only the ports that are needed"], ["nat.dmz"]))
+            out.append(
+                _f(
+                    "dmz",
+                    "A DMZ host is set",
+                    "risk",
+                    "high",
+                    f"Everything from the internet that no rule claims goes to {f['dmz']}. That device is fully exposed.",
+                    ["Remove the DMZ host and forward only the ports that are needed"],
+                    ["nat.dmz"],
+                )
+            )
 
     # Wi-Fi
     for w in f["wifi"]:
         checked += 1
         name = w["name"]
         if w["auth"] == "open":
-            out.append(_f(f"wifi-open:{name}", "A Wi-Fi network has no password", "risk", "high", f"{name}: anybody in range can join and see the traffic of the other open-network users. If it is a guest network, it should at least be isolated from the LAN.", ["Set a WPA2 or WPA3 password, or make it a guest network with isolation and a captive portal"], w["keys"]))
+            out.append(
+                _f(
+                    f"wifi-open:{name}",
+                    "A Wi-Fi network has no password",
+                    "risk",
+                    "high",
+                    f"{name}: anybody in range can join and see the traffic of the other open-network users. If it is a guest network, it should at least be isolated from the LAN.",
+                    ["Set a WPA2 or WPA3 password, or make it a guest network with isolation and a captive portal"],
+                    w["keys"],
+                )
+            )
         elif w["auth"] in ("wep", "wpa1"):
-            out.append(_f(f"wifi-old:{name}", f"A Wi-Fi network uses old security ({LABELS[w['auth']]})", "risk", "high", f"{name}: {LABELS[w['auth']]} can be broken within minutes.", ["Switch to WPA2 (AES) or WPA3"], w["keys"]))
+            out.append(
+                _f(
+                    f"wifi-old:{name}",
+                    f"A Wi-Fi network uses old security ({LABELS[w['auth']]})",
+                    "risk",
+                    "high",
+                    f"{name}: {LABELS[w['auth']]} can be broken within minutes.",
+                    ["Switch to WPA2 (AES) or WPA3"],
+                    w["keys"],
+                )
+            )
         elif w["auth"] == "wpa1+2" or w["tkip"]:
-            out.append(_f(f"wifi-legacy:{name}", "A Wi-Fi network still allows legacy WPA", "warn", "medium", f"{name}: the network still allows WPA with TKIP for old devices, which weakens the whole network.", ["Switch to WPA2 (AES) only, or WPA2/WPA3"], w["keys"]))
+            out.append(
+                _f(
+                    f"wifi-legacy:{name}",
+                    "A Wi-Fi network still allows legacy WPA",
+                    "warn",
+                    "medium",
+                    f"{name}: the network still allows WPA with TKIP for old devices, which weakens the whole network.",
+                    ["Switch to WPA2 (AES) only, or WPA2/WPA3"],
+                    w["keys"],
+                )
+            )
 
     # port forwards and rules
     for name, value in f["forwards"]:
@@ -237,12 +377,32 @@ def evaluate(plugin_id: str, items: dict[str, str], known_dns: dict[str, str] | 
         ports = sorted(_forward_ports(value) & RISKY_PORTS)
         if ports:
             what = ", ".join(f"{p} ({PORT_NAMES[p]})" for p in ports)
-            out.append(_f(f"forward-risky:{name}", f"A port forward exposes {what}", "risk", "high", f"The rule '{name}' ({value}) sends internet traffic to a service that should not be reachable from outside.", ["Remove the forward and reach the service through a VPN"], [f"portforward.{name}"]))
+            out.append(
+                _f(
+                    f"forward-risky:{name}",
+                    f"A port forward exposes {what}",
+                    "risk",
+                    "high",
+                    f"The rule '{name}' ({value}) sends internet traffic to a service that should not be reachable from outside.",
+                    ["Remove the forward and reach the service through a VPN"],
+                    [f"portforward.{name}"],
+                )
+            )
     for name, value in f["rules"]:
         checked += 1
         v = value.lower()
         if re.match(r"^(accept|allow|1)\b", v) and re.search(r"from any\b", v) and re.search(r"to any\b", v):
-            out.append(_f(f"rule-any:{name}", "A firewall rule allows everything", "warn", "medium", f"The rule '{name}' ({value}) accepts all traffic from anywhere to anywhere, which cancels the rules below it.", ["Narrow the rule to the sources, destinations and ports that are needed"], [f"firewall.{name}"]))
+            out.append(
+                _f(
+                    f"rule-any:{name}",
+                    "A firewall rule allows everything",
+                    "warn",
+                    "medium",
+                    f"The rule '{name}' ({value}) accepts all traffic from anywhere to anywhere, which cancels the rules below it.",
+                    ["Narrow the rule to the sources, destinations and ports that are needed"],
+                    [f"firewall.{name}"],
+                )
+            )
     return out, checked
 
 
@@ -340,8 +500,10 @@ def attention(conn: sqlite3.Connection) -> list[dict]:
 
 # ----------------------------------------------------------------------------- the language model's review (optional, advice only)
 HINTS = {
-    "asus": ("ASUSWRT. Values are the router's own: admin.http 0=HTTP only, 1=HTTPS only, 2=both; 1/0 flags; wifi.*.auth open|shared(WEP)|psk(WPA)|psk2(WPA2)|sae(WPA3)|psk2sae; empty channel = automatic; "
-             "nat.dmz empty = none; portforward.* = external port, internal address, internal port, protocol."),
+    "asus": (
+        "ASUSWRT. Values are the router's own: admin.http 0=HTTP only, 1=HTTPS only, 2=both; 1/0 flags; wifi.*.auth open|shared(WEP)|psk(WPA)|psk2(WPA2)|sae(WPA3)|psk2sae; empty channel = automatic; "
+        "nat.dmz empty = none; portforward.* = external port, internal address, internal port, protocol."
+    ),
     "unifi": "UniFi Network controller. network.* = networks and VLANs, wifi.* = SSIDs (never their passwords), portforward.* and firewall.* = rules written as action/protocol/source/destination.",
     "omada": "TP-Link Omada controller. network.* = networks, wifi.* = SSIDs (security 0=open, 1=WEP, 2=enterprise, 3=personal; never their passwords), portforward.* and firewall.* = rules.",
 }

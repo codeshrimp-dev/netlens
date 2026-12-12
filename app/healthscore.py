@@ -196,8 +196,10 @@ def remember(conn: sqlite3.Connection, now: str, block: dict[str, Any]) -> None:
     row = conn.execute("SELECT score, cameras FROM score_history WHERE day = ?", (day,)).fetchone()
     if row is not None and row["score"] == block["score"] and row["cameras"] == cameras:
         return
-    conn.execute("INSERT INTO score_history (day, score, cameras, updated) VALUES (?, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET score = excluded.score, cameras = excluded.cameras, updated = excluded.updated",
-                 (day, block["score"], cameras, now))
+    conn.execute(
+        "INSERT INTO score_history (day, score, cameras, updated) VALUES (?, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET score = excluded.score, cameras = excluded.cameras, updated = excluded.updated",
+        (day, block["score"], cameras, now),
+    )
     if row is None:                                       # a new day: drop what is too old (once a day)
         from datetime import datetime, timedelta
 
@@ -237,7 +239,12 @@ def for_device(conn: sqlite3.Connection, now: str, device_id: int) -> dict[str, 
     from app.hostmetrics import service as hm
     from app.stats import TYPE
 
-    row = conn.execute("SELECT d.id, COALESCE(d.custom_name, d.hostname, d.primary_ip) AS name, d.online, d.tier, d.always_on, " + TYPE + " AS type FROM devices d WHERE d.id = ?", (device_id,)).fetchone()
+    row = conn.execute(
+        "SELECT d.id, COALESCE(d.custom_name, d.hostname, d.primary_ip) AS name, d.online, d.tier, d.always_on, "
+        + TYPE
+        + " AS type FROM devices d WHERE d.id = ?",
+        (device_id,),
+    ).fetchone()
     if row is None:
         return None
     tier, always_on = row["tier"] or "normal", bool(row["always_on"])

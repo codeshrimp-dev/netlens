@@ -7,7 +7,7 @@ Async scheduler loop that periodically triggers quick and deep scans via ScanMan
 import asyncio
 import logging
 import time
-from typing import Callable, Optional
+from collections.abc import Callable
 
 from app.scanner.orchestrator import ScanBusy, ScanManager
 
@@ -15,11 +15,11 @@ from app.scanner.orchestrator import ScanBusy, ScanManager
 def due_kind(
     now: float,
     started_at: float,
-    last_quick: Optional[float],
-    last_deep: Optional[float],
+    last_quick: float | None,
+    last_deep: float | None,
     quick_interval: float,
     deep_interval: float,
-) -> Optional[str]:
+) -> str | None:
     """
     Determine which scan kind is due at time `now`.
 
@@ -70,8 +70,8 @@ async def scheduler_loop(
     logger = logging.getLogger(__name__)
 
     started_at = clock()
-    last_quick: Optional[float] = None
-    last_deep: Optional[float] = None
+    last_quick: float | None = None
+    last_deep: float | None = None
 
     while True:
         now = clock()

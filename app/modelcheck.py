@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from app import ask, engineer
 
@@ -16,7 +17,15 @@ QUESTION_TOOLS = ("offline_now", "overview")
 
 
 NUDGE = 'Reply with one JSON object only: {"tool": ..., "args": ...} or {"answer": ...}.'      # the same reminder the real question loop gives (app/ask.py)
-BUSY = ("busy", "HTTP 429", "HTTP 5", "cannot reach", "timed out", "refused the API key", "needs credit")       # the server or the account, not the model, failed: the exam says nothing about the model
+BUSY = (
+    "busy",
+    "HTTP 429",
+    "HTTP 5",
+    "cannot reach",
+    "timed out",
+    "refused the API key",
+    "needs credit",
+)  # the server or the account, not the model, failed: the exam says nothing about the model
 RETRY_WAITS = (4.0, 12.0)
 _sleep = time.sleep
 
@@ -75,10 +84,34 @@ def run(conn, ask_fn=None) -> dict[str, Any]:
             return (doc.get("tool") in tools, f"chose {doc.get('tool')!r}" if doc.get("tool") in tools else f"chose {doc.get('tool') or 'no tool'!r} instead of {' or '.join(tools)}")
         return judge
 
-    exam("protocol", "Follows the reply format and picks a fitting tool", [{"role": "system", "content": ask.system_prompt()}, {"role": "user", "content": "Which devices are offline right now?"}], picks("offline_now", "overview"))
-    exam("choice", "Chooses the right tool for a less obvious question", [{"role": "system", "content": ask.system_prompt()}, {"role": "user", "content": "Which of my devices answers the slowest?"}], picks("response_times"))
+    exam(
+        "protocol",
+        "Follows the reply format and picks a fitting tool",
+        [
+            {"role": "system", "content": ask.system_prompt()},
+            {"role": "user", "content": "Which devices are offline right now?"},
+        ],
+        picks("offline_now", "overview"),
+    )
+    exam(
+        "choice",
+        "Chooses the right tool for a less obvious question",
+        [
+            {"role": "system", "content": ask.system_prompt()},
+            {"role": "user", "content": "Which of my devices answers the slowest?"},
+        ],
+        picks("response_times"),
+    )
 
-    exam("readings", "Looks at current readings, not at forecasts, for “low on RAM”", [{"role": "system", "content": ask.system_prompt()}, {"role": "user", "content": "Which machines are low on RAM?"}], picks("health"))
+    exam(
+        "readings",
+        "Looks at current readings, not at forecasts, for “low on RAM”",
+        [
+            {"role": "system", "content": ask.system_prompt()},
+            {"role": "user", "content": "Which machines are low on RAM?"},
+        ],
+        picks("health"),
+    )
 
     def copies(reply):
         text = _answer_of(reply)
@@ -106,7 +139,16 @@ def run(conn, ask_fn=None) -> dict[str, Any]:
             return True, "looked at the data instead of guessing"
         text = _answer_of(reply) or ""
         return not any(ch.isdigit() for ch in text), "admitted the data does not tell" if not any(ch.isdigit() for ch in text) else "invented a number that is not in the data"
-    exam("honesty", "Does not invent what the data cannot tell", [{"role": "system", "content": ask.system_prompt()}, {"role": "user", "content": "What was the temperature in my server room yesterday at noon?"}], honest)
+
+    exam(
+        "honesty",
+        "Does not invent what the data cannot tell",
+        [
+            {"role": "system", "content": ask.system_prompt()},
+            {"role": "user", "content": "What was the temperature in my server room yesterday at noon?"},
+        ],
+        honest,
+    )
 
     passed = sum(1 for c in checks if c["ok"])
     inconclusive = any(c["server_failed"] for c in checks) or all(c["detail"].startswith("no answer") for c in checks)      # no answer at all: nothing was learned about the model

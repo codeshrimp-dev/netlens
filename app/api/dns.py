@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import json
-
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.db import connect, utcnow
+from app.db import opened
 from app.dns import service as dns
 from app.plugins.contract import ContractError, validate_output
 from app.plugins.runner import PluginRunError
@@ -67,11 +65,8 @@ def _view(service: PluginService, conn) -> dict:
 
 @router.get("/dns")
 def get_dns(request: Request) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return _view(_service(request), conn)
-    finally:
-        conn.close()
 
 
 class SettingsBody(BaseModel):
@@ -91,36 +86,27 @@ class SettingsBody(BaseModel):
 
 @router.put("/dns/settings")
 def put_settings(body: SettingsBody, request: Request) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         try:
             dns.save_settings(conn, body.model_dump(exclude_unset=True, exclude_none=True))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
         return _view(_service(request), conn)
-    finally:
-        conn.close()
 
 
 @router.post("/dns/refresh")
 async def refresh(request: Request) -> dict:
     """Read the DNS server(s) now and show the new preview."""
     service = _service(request)
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         active = _active(service, conn, dns.get_settings(conn))
         if active is None:
             raise HTTPException(status_code=409, detail="no DNS plugin is turned on: install one under Settings → Integrations → Plugin store")
-    finally:
-        conn.close()
     result = await service.sync(active.id)
     if "error" in result:
         raise HTTPException(status_code=502, detail=result["error"])
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return _view(service, conn)
-    finally:
-        conn.close()
 
 
 class ApplyBody(BaseModel):
@@ -130,8 +116,7 @@ class ApplyBody(BaseModel):
 @router.post("/dns/apply")
 async def apply(body: ApplyBody, request: Request) -> dict:
     service = _service(request)
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         values = dns.get_settings(conn)
         active = _active(service, conn, values)
         if active is None:
@@ -144,23 +129,15 @@ async def apply(body: ApplyBody, request: Request) -> dict:
             changes = dns.select_changes(plan, body.ids, int(values["max_changes"]))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
-    finally:
-        conn.close()
     if not changes:
         raise HTTPException(status_code=422, detail="nothing to apply")
     try:
         results = await service.apply_dns(active, changes)
     except (PluginRunError, ContractError) as exc:
         raise HTTPException(status_code=502, detail=str(exc))
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         counts = dns.record_results(conn, active.id, changes, results)
-    finally:
-        conn.close()
     await service.sync(active.id)            # read back what the server has now
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         view = _view(service, conn)
-    finally:
-        conn.close()
     return {"results": results, "counts": counts, **view}

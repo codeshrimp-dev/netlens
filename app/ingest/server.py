@@ -23,7 +23,7 @@ from typing import Any
 import h11
 
 from app import licence
-from app.db import connect
+from app.db import connect, opened
 from app.ingest import core, parse, pki
 
 log = logging.getLogger(__name__)
@@ -122,8 +122,7 @@ class Control:
             await self._apply()
 
     async def _apply(self) -> None:
-        conn = connect(self.db_path)
-        try:
+        with opened(self.db_path) as conn:
             policy = core.get_policy(conn)
             want_ingest = bool(policy["enabled"] and licence.allows(conn, "agents"))
             want_enrol = want_ingest and core.window_open(policy)
@@ -145,8 +144,6 @@ class Control:
                     self.errors["ingest"] = f"the server certificate cannot be used: {exc}"
                     plan = {}
                     ctxs = {}
-        finally:
-            conn.close()
         for kind in list(self.servers):
             if kind not in plan or self.signature.get(kind) != plan[kind]:
                 self.servers.pop(kind).close()
@@ -171,13 +168,10 @@ class Control:
             self.last_silence = time.time()
 
             def work() -> list[str]:
-                conn = connect(self.db_path)
-                try:
+                with opened(self.db_path) as conn:
                     if not licence.allows(conn, "agents"):
                         return []
                     return core.check_silence(conn)
-                finally:
-                    conn.close()
 
             raised = await asyncio.to_thread(work)
             if raised:
@@ -253,7 +247,7 @@ class Control:
                     if response.close or h.our_state is h11.MUST_CLOSE or h.their_state is h11.MUST_CLOSE:
                         break
                     h.start_next_cycle()
-                except (asyncio.TimeoutError, h11.ProtocolError, ConnectionError, ssl.SSLError, OSError):
+                except (TimeoutError, h11.ProtocolError, ConnectionError, ssl.SSLError, OSError):
                     break
         except Exception:  # noqa: BLE001 - one broken connection must never stop the listener
             log.exception("ingest connection failed")
@@ -402,7 +396,6 @@ class Control:
             return self._refuse(conn, ip, str(exc), 413 if "too many" in str(exc) else 400, agent, path)
         except (TypeError, ValueError, AttributeError, KeyError, IndexError, OverflowError):          # a shape nobody planned for is a bad request, not a server error
             return self._refuse(conn, ip, "the body does not have the expected structure", 400, agent, path)
-        stored: list[tuple] = []
         for did, data in by_device.items():
             state = core.state_for(agent["id"], did)
             try:

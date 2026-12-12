@@ -3,9 +3,9 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from app.db import connect
-from app.plugins import index as idx
+from app.db import opened
 from app.plugins import autoupdate
+from app.plugins import index as idx
 from app.plugins import index_install as inst
 from app.plugins.categories import listing as category_listing
 from app.plugins.registry import InstallError, discover
@@ -19,8 +19,7 @@ def _getter(request: Request):
 
 
 def _build(request: Request, force: bool = False, offline: bool = False) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         data_dir = request.app.state.settings.data_dir
         index = idx.get_index(conn, force=force, getter=_getter(request), offline=offline)
         installed = inst.installed_map(conn, discover(data_dir), data_dir)
@@ -37,8 +36,6 @@ def _build(request: Request, force: bool = False, offline: bool = False) -> dict
             "levels": {level: idx.level_text(level) for level in idx.LEVELS},
             "categories": category_listing(),
         }
-    finally:
-        conn.close()
 
 
 @router.get("/plugin-index")
@@ -54,23 +51,17 @@ class IndexSettings(BaseModel):
 
 @router.get("/plugin-index/settings")
 def get_index_settings(request: Request) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return {**idx.load_settings(conn), "official_url": idx.OFFICIAL_URL}
-    finally:
-        conn.close()
 
 
 @router.put("/plugin-index/settings")
 def put_index_settings(request: Request, body: IndexSettings) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         try:
             return {**idx.save_settings(conn, body.enabled, body.url or idx.OFFICIAL_URL), "official_url": idx.OFFICIAL_URL}
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
-    finally:
-        conn.close()
 
 
 class InstallBody(BaseModel):
@@ -79,8 +70,7 @@ class InstallBody(BaseModel):
 
 
 def _install(request: Request, plugin_id: str, body: InstallBody) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         index = idx.get_index(conn, getter=_getter(request))
         entry = next((e for e in index["entries"] if e["id"] == plugin_id), None)
         if entry is None:
@@ -96,8 +86,6 @@ def _install(request: Request, plugin_id: str, body: InstallBody) -> dict:
             raise HTTPException(status_code=502, detail=str(exc))
         except InstallError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
-    finally:
-        conn.close()
 
 
 @router.post("/plugin-index/{plugin_id}/install")
@@ -108,16 +96,13 @@ async def install_plugin(request: Request, plugin_id: str, body: InstallBody) ->
 
 @router.post("/plugin-index/{plugin_id}/rollback")
 def rollback_plugin(request: Request, plugin_id: str) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         try:
             result = inst.rollback(conn, request.app.state.settings.data_dir, plugin_id)
             autoupdate.skip_version(conn, plugin_id, result["from"])        # the user went back on purpose: no automatic update to that version again
             return result
         except InstallError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
-    finally:
-        conn.close()
 
 
 class AutoUpdateBody(BaseModel):
@@ -127,8 +112,7 @@ class AutoUpdateBody(BaseModel):
 @router.put("/plugin-index/{plugin_id}/auto-update")
 def put_auto_update(request: Request, plugin_id: str, body: AutoUpdateBody) -> dict:
     """Switch automatic updating of one plugin on or off (only plugins installed from the index can be updated automatically)."""
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         data_dir = request.app.state.settings.data_dir
         plugin = discover(data_dir).get(plugin_id)
         if plugin is None or plugin.builtin:
@@ -136,25 +120,17 @@ def put_auto_update(request: Request, plugin_id: str, body: AutoUpdateBody) -> d
         if body.enabled and (inst.provenance(conn, plugin_id) or {}).get("source") not in ("index", "rollback"):
             raise HTTPException(status_code=422, detail="this plugin was uploaded by hand: install it from the Plugin store to let Netlens update it")
         return autoupdate.set_enabled(conn, plugin_id, body.enabled)
-    finally:
-        conn.close()
 
 
 @router.get("/plugin-compat")
 def plugin_compat(request: Request) -> dict:
     """After a Netlens upgrade: which installed plugins may no longer work, and what fixes it."""
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return autoupdate.check(conn, request.app.state.settings.data_dir)
-    finally:
-        conn.close()
 
 
 @router.post("/plugin-compat/dismiss")
 def plugin_compat_dismiss(request: Request) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         autoupdate.dismiss(conn)
         return {"dismissed": True}
-    finally:
-        conn.close()

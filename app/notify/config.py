@@ -1,7 +1,6 @@
 import json
 import re
-from dataclasses import dataclass, asdict, field, fields
-from typing import Any
+from dataclasses import asdict, dataclass, field, fields
 
 from app.db import get_setting, set_setting
 

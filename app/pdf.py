@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import unicodedata
 import zlib
-from typing import Iterable, Sequence
+from collections.abc import Iterable, Sequence
 
 A4 = (595.28, 841.89)
 
@@ -107,7 +107,7 @@ def _color(c: Sequence[float] | str | None) -> tuple[float, float, float] | None
 
 
 class Page:
-    def __init__(self, pdf: "Pdf"):
+    def __init__(self, pdf: Pdf):
         self.pdf = pdf
         self.width, self.height = pdf.size
         self.ops: list[str] = []

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from app.plugins.registry import Plugin
@@ -59,8 +62,6 @@ def execute(cmd: list[str], payload: bytes, timeout: float, cwd: str) -> tuple[b
 
 
 def _files_of(plugin: Plugin) -> dict[str, str]:
-    import base64
-
     files: dict[str, str] = {}
     total = 0
     for item in sorted(plugin.path.iterdir()):
@@ -75,9 +76,6 @@ def _files_of(plugin: Plugin) -> dict[str, str]:
 
 def _remote(plugin: Plugin, action: str, request: bytes, timeout: float) -> tuple[bytes, bytes]:
     """The same call, made by the plugin runner. The runner is told which files to run (the plugin never needs a volume of Netlens)."""
-    import urllib.error
-    import urllib.request
-
     token = os.environ.get(RUNNER_TOKEN_ENV, "")
     if not token:
         raise PluginRunError(f"{RUNNER_ENV} is set but {RUNNER_TOKEN_ENV} is not: plugins are not run")
@@ -96,8 +94,10 @@ def _remote(plugin: Plugin, action: str, request: bytes, timeout: float) -> tupl
     out, err = str(answer.get("stdout") or ""), str(answer.get("stderr") or "")
     from app.version import VERSION
 
-    if answer.get("version") != VERSION and not out.strip():     # an old runner image lacks the shared plugin library: say so instead of "No module named ..."
-        raise PluginRunError(f"the plugin runner runs Netlens {answer.get('version') or 'an older version'} but Netlens is {VERSION}: recreate the plugin-runner container (docker compose up -d --force-recreate plugin-runner)")
+    if answer.get("version") != VERSION and not out.strip():  # an old runner image lacks the shared plugin library: say so instead of "No module named ..."
+        raise PluginRunError(
+            f"the plugin runner runs Netlens {answer.get('version') or 'an older version'} but Netlens is {VERSION}: recreate the plugin-runner container (docker compose up -d --force-recreate plugin-runner)"
+        )
     return out.encode(), err.encode()
 
 

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import sqlite3
-from typing import Optional
 
 from app.db import utcnow
 
 
-def get_fingerprint(conn: sqlite3.Connection, device_id: int) -> Optional[str]:
+def get_fingerprint(conn: sqlite3.Connection, device_id: int) -> str | None:
     """Return the stored fingerprint for a device, or None if not stored."""
     row = conn.execute(
         "SELECT fingerprint FROM host_keys WHERE device_id = ?",
@@ -21,7 +20,7 @@ def remember_fingerprint(
     conn: sqlite3.Connection,
     device_id: int,
     fingerprint: str,
-    now: Optional[str] = None,
+    now: str | None = None,
 ) -> None:
     """Store a fingerprint for a device. If a row already exists, leave it unchanged."""
     ts = now or utcnow()

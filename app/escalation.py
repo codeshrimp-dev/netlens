@@ -12,15 +12,15 @@ import asyncio
 import json
 import logging
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app import licence
 from app.db import get_setting, set_setting
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 KEY = "escalation.policy"
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 LOOKBACK = timedelta(hours=24)
 TIERS = ("critical", "normal", "low")
 DEFAULT_TIMING = {"critical": 50, "normal": 100, "low": None}      # percent of each level's time; None = a low-importance alert never escalates
@@ -60,7 +60,6 @@ def get_policy(conn: sqlite3.Connection) -> dict[str, Any]:
 
 def save_policy(conn: sqlite3.Connection, data: dict) -> dict[str, Any]:
     from app.notify.channels import EVENT_LABELS, load_channels
-
     from app.oncall import TOKEN as ONCALL
 
     known = {str(c.get("id")) for c in load_channels(conn)} | {ONCALL}
@@ -100,14 +99,19 @@ def _resolved(conn: sqlite3.Connection, event: sqlite3.Row) -> bool:
     good = RECOVERY.get(event["kind"])
     if not good or event["device_id"] is None:
         return False
-    if event["subject"]:      # one device can have several things that fail (services, disks): another one's recovery does not end this
-        return bool(conn.execute("SELECT 1 FROM events WHERE kind = ? AND device_id = ? AND id > ? AND (subject = ? OR subject IS NULL) LIMIT 1", (good, event["device_id"], event["id"], event["subject"])).fetchone())
+    if event["subject"]:  # one device can have several things that fail (services, disks): another one's recovery does not end this
+        return bool(
+            conn.execute(
+                "SELECT 1 FROM events WHERE kind = ? AND device_id = ? AND id > ? AND (subject = ? OR subject IS NULL) LIMIT 1",
+                (good, event["device_id"], event["id"], event["subject"]),
+            ).fetchone()
+        )
     return bool(conn.execute("SELECT 1 FROM events WHERE kind = ? AND device_id = ? AND id > ? LIMIT 1", (good, event["device_id"], event["id"])).fetchone())
 
 
 def open_items(conn: sqlite3.Connection, now: datetime | None = None) -> list[dict]:
     """The serious events that are neither acknowledged nor resolved, with the level they reached."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     policy = get_policy(conn)
     since = (now - LOOKBACK).strftime(STAMP)
     from app.remediation import RECOVERY
@@ -124,27 +128,42 @@ def open_items(conn: sqlite3.Connection, now: datetime | None = None) -> list[di
         state = conn.execute("SELECT * FROM escalation_state WHERE event_id = ?", (e["id"],)).fetchone()
         if (state and state["acked_at"]) or _resolved(conn, e):
             continue
-        out.append({"id": e["id"], "ts": e["ts"], "kind": e["kind"], "detail": e["detail"], "device": e["name"], "device_id": e["device_id"], "level": state["level"] if state else 0, "tier": e["tier"] or "normal", "event": dict(e)})
+        out.append(
+            {
+                "id": e["id"],
+                "ts": e["ts"],
+                "kind": e["kind"],
+                "detail": e["detail"],
+                "device": e["name"],
+                "device_id": e["device_id"],
+                "level": state["level"] if state else 0,
+                "tier": e["tier"] or "normal",
+                "event": dict(e),
+            }
+        )
     return out
 
 
 def acknowledge(conn: sqlite3.Connection, event_id: int, who: str, now: datetime | None = None) -> None:
     if not conn.execute("SELECT 1 FROM events WHERE id = ?", (event_id,)).fetchone():
         raise PolicyError("that event does not exist")
-    stamp = (now or datetime.now(timezone.utc)).strftime(STAMP)
-    conn.execute("INSERT INTO escalation_state (event_id, level, acked_by, acked_at) VALUES (?, 0, ?, ?) ON CONFLICT(event_id) DO UPDATE SET acked_by = excluded.acked_by, acked_at = excluded.acked_at", (event_id, who, stamp))
+    stamp = (now or datetime.now(UTC)).strftime(STAMP)
+    conn.execute(
+        "INSERT INTO escalation_state (event_id, level, acked_by, acked_at) VALUES (?, 0, ?, ?) ON CONFLICT(event_id) DO UPDATE SET acked_by = excluded.acked_by, acked_at = excluded.acked_at",
+        (event_id, who, stamp),
+    )
     conn.commit()
 
 
 def due(conn: sqlite3.Connection, now: datetime | None = None) -> list[tuple[dict, int, list[str]]]:
     """[(item, new level, channel ids)] for what has to be escalated now."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     policy = get_policy(conn)
     if not policy["enabled"] or not licence.allows(conn, "oncall", now):
         return []
     out = []
     for item in open_items(conn, now):
-        age = now - datetime.strptime(item["ts"], STAMP).replace(tzinfo=timezone.utc)
+        age = now - datetime.strptime(item["ts"], STAMP).replace(tzinfo=UTC)
         reached = item["level"]
         scale = (policy["timing"].get(item["tier"]) or 100) / 100
         for index, level in enumerate(policy["levels"], 1):
@@ -158,14 +177,14 @@ async def process(db_path: str, *, now: datetime | None = None, poster=None, mai
     from app.db import connect
     from app.notify import channels as ch
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     sent = 0
     conn = connect(db_path)
     try:
         by_id = {str(c.get("id")): c for c in ch.load_channels(conn)}
         for item, level, ids in due(conn, now):
             title = f"ESCALATION {level}{' (critical)' if item['tier'] == 'critical' else ''}: {ch.build_digest([item['event']])[0]}"
-            body = f"Nobody has acknowledged this for {int((now - datetime.strptime(item['ts'], STAMP).replace(tzinfo=timezone.utc)).total_seconds() // 60)} minutes.\n\n{item['detail'] or item['kind']}"
+            body = f"Nobody has acknowledged this for {int((now - datetime.strptime(item['ts'], STAMP).replace(tzinfo=UTC)).total_seconds() // 60)} minutes.\n\n{item['detail'] or item['kind']}"
             from app import oncall
 
             if oncall.TOKEN in ids:

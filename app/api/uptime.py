@@ -1,12 +1,14 @@
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 
 from app.api.devices import get_conn
 from app.api.stats import _cached
 from app.auth import devices_in_scope, scope_of
-from app.db import connect
+from app.db import opened
+from app.stamps import STAMP
 from app.uptime import RANGES, core_choices, device_uptime, set_core, uptime_overview
 
 router = APIRouter(prefix="/api", tags=["uptime"])
@@ -16,9 +18,7 @@ router = APIRouter(prefix="/api", tags=["uptime"])
 def get_uptime_latest(request: Request, conn=Depends(get_conn)) -> list[dict]:
     """The response time right now of every device that answered a check in the last half hour (the average of its last three checks), for views that move
     with it, such as the radar of the HUD. {id, rtt_ms, up, ts}; a device whose latest check failed has up false and no rtt_ms."""
-    from datetime import datetime, timedelta, timezone
-
-    since = (datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (datetime.now(UTC) - timedelta(minutes=30)).strftime(STAMP)
     latest: dict[int, list] = {}
     for r in conn.execute("SELECT device_id, ts, up, rtt_ms FROM checks WHERE ts >= ? ORDER BY ts", (since,)):
         latest.setdefault(r["device_id"], []).append(r)
@@ -80,20 +80,14 @@ def get_uptime_overview(request: Request, bars: int = Query(60, ge=1, le=240), r
     """Per-device heartbeat bars and 24h/7d/30d uptime, like Uptime Kuma's dashboard. With `range` each bar is a slice of that period with its
     time and response time (what the page uses); without it the bars are the last checks as 1/0."""
     def build():
-        conn = connect(request.app.state.db_path)
-        try:
+        with opened(request.app.state.db_path) as conn:
             return uptime_overview(conn, bars=bars, days=RANGES[range] if range else None)
-        finally:
-            conn.close()
 
     result = _cached(request, ("uptime", request.app.state.db_path, range, bars), build)
     scope = scope_of(request)
     if scope is not None:                      # a customer view: only the devices of its groups
-        conn = connect(request.app.state.db_path)
-        try:
+        with opened(request.app.state.db_path) as conn:
             allowed = devices_in_scope(conn, scope)
-        finally:
-            conn.close()
         result = [r for r in result if r.get("id") in allowed]
     return result
 

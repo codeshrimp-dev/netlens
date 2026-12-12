@@ -8,14 +8,19 @@ Passwords are stored as scrypt hashes; session and API tokens only as SHA-256 ha
 
 import base64
 import hashlib
-import json
 import hmac
+import ipaddress
+import json
 import re
 import secrets
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-from app.db import IntegrityError as db_IntegrityError, insert_id
+from app.db import IntegrityError as db_IntegrityError
+from app.db import insert_id
+from app.stamps import STAMP
+from app.stamps import fmt as _iso
+from app.stamps import now as _now
 
 ROLES = ("admin", "operator", "viewer")
 SESSION_DAYS = 30
@@ -48,19 +53,11 @@ def is_last_admin(conn: sqlite3.Connection, user_id: int) -> bool:
     return bool(row) and row["role"] == "admin" and not row["disabled"] and _other_admins(conn, user_id) == 0
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _iso(moment: datetime) -> str:
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     n, r, p = _SCRYPT
     digest = hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, dklen=32)
-    return "scrypt${}${}${}${}${}".format(n, r, p, base64.b64encode(salt).decode(), base64.b64encode(digest).decode())
+    return f"scrypt${n}${r}${p}${base64.b64encode(salt).decode()}${base64.b64encode(digest).decode()}"
 
 
 def verify_password(password: str, stored: str) -> bool:
@@ -250,7 +247,24 @@ def list_users(conn: sqlite3.Connection) -> list[dict]:
     users = []
     for u in conn.execute("SELECT id, username, role, custom_role, cert_identity, disabled, created, last_login, scope, site_scope, totp_enabled, webauthn_enabled, break_glass FROM users ORDER BY LOWER(username)"):
         tokens = conn.execute("SELECT id, name, created, last_used, readonly, assistant, expires, allowed_ips FROM api_tokens WHERE user_id = ? ORDER BY id", (u["id"],)).fetchall()
-        users.append({**{k: v for k, v in dict(u).items() if k not in ("scope", "site_scope", "totp_enabled", "webauthn_enabled", "break_glass")}, "scope": parse_scope(u["scope"]), "sites": parse_scope(u["site_scope"]), "disabled": bool(u["disabled"]), "totp": bool(u["totp_enabled"]), "webauthn": bool(u["webauthn_enabled"]), "second_factor": bool(u["totp_enabled"] or u["webauthn_enabled"]), "break_glass": bool(u["break_glass"]), "last_admin": u["role"] == "admin" and not u["disabled"] and _other_admins(conn, u["id"]) == 0, "tokens": [{**dict(t), "readonly": bool(t["readonly"])} for t in tokens]})
+        users.append(
+            {
+                **{
+                    k: v
+                    for k, v in dict(u).items()
+                    if k not in ("scope", "site_scope", "totp_enabled", "webauthn_enabled", "break_glass")
+                },
+                "scope": parse_scope(u["scope"]),
+                "sites": parse_scope(u["site_scope"]),
+                "disabled": bool(u["disabled"]),
+                "totp": bool(u["totp_enabled"]),
+                "webauthn": bool(u["webauthn_enabled"]),
+                "second_factor": bool(u["totp_enabled"] or u["webauthn_enabled"]),
+                "break_glass": bool(u["break_glass"]),
+                "last_admin": u["role"] == "admin" and not u["disabled"] and _other_admins(conn, u["id"]) == 0,
+                "tokens": [{**dict(t), "readonly": bool(t["readonly"])} for t in tokens],
+            }
+        )
     return users
 
 
@@ -284,7 +298,17 @@ def start_session(conn: sqlite3.Connection, user_id: int, ip: str = "", user_age
     conn.execute("DELETE FROM sessions WHERE expires < ?", (_iso(now),))
     conn.execute(
         "INSERT INTO sessions (token_hash, user_id, created, expires, last_seen, ip, user_agent, auth_at, auth_method, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM sessions))",
-        (_digest(secret), user_id, _iso(now), _iso(now + timedelta(days=SESSION_DAYS)), _iso(now), (ip or "")[:60], re.sub(r"[\x00-\x1f\x7f]", "", user_agent or "")[:200], _iso(now), method),
+        (
+            _digest(secret),
+            user_id,
+            _iso(now),
+            _iso(now + timedelta(days=SESSION_DAYS)),
+            _iso(now),
+            (ip or "")[:60],
+            re.sub(r"[\x00-\x1f\x7f]", "", user_agent or "")[:200],
+            _iso(now),
+            method,
+        ),
     )
     limit = secpolicy.get(conn)["max_sessions"]
     if limit:
@@ -326,7 +350,7 @@ def user_for_session(conn: sqlite3.Connection, cookie: str):
 
 def _parse_iso(text) -> datetime | None:
     try:
-        return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if text else None
+        return datetime.strptime(text, STAMP).replace(tzinfo=UTC) if text else None
     except ValueError:
         return None
 
@@ -364,8 +388,6 @@ def end_session(conn: sqlite3.Connection, cookie: str | None) -> None:
 
 def _check_ips(allowed) -> str | None:
     """A list of addresses or networks (CIDR) a token may be used from, stored as text; None = anywhere."""
-    import ipaddress
-
     if not allowed:
         return None
     if not isinstance(allowed, (list, tuple)) or len(allowed) > 20:
@@ -417,8 +439,6 @@ def delete_api_token(conn: sqlite3.Connection, user_id: int, token_id: int) -> N
 
 def user_for_token(conn: sqlite3.Connection, bearer: str, ip: str = ""):
     """The user and token of a bearer token, or None: unknown, disabled, past its end, or used from an address it is not allowed from."""
-    import ipaddress
-
     if not bearer or not bearer.startswith(TOKEN_PREFIX):
         return None
     row = conn.execute(

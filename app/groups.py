@@ -3,7 +3,8 @@
 import re
 import sqlite3
 
-from app.db import IntegrityError as db_IntegrityError, insert_id
+from app.db import IntegrityError as db_IntegrityError
+from app.db import insert_id
 
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 PALETTE = ["#2563eb", "#16a34a", "#d97706", "#9333ea", "#dc2626", "#0891b2", "#be185d", "#65a30d", "#7c3aed", "#ea580c"]

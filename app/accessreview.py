@@ -17,21 +17,20 @@ import hmac
 import io
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
-from app import vault
-from app import csvsafe
+from app import csvsafe, vault
 from app.db import get_setting, set_setting, utcnow
+from app.stamps import STAMP
 
 DORMANT_DAYS = 90
 LAST_REVIEW_KEY = "access.last_review"
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def _days_since(ts: str | None, now: datetime) -> int | None:
     try:
-        return (now - datetime.strptime(ts, STAMP).replace(tzinfo=timezone.utc)).days if ts else None
+        return (now - datetime.strptime(ts, STAMP).replace(tzinfo=UTC)).days if ts else None
     except ValueError:
         return None
 
@@ -53,7 +52,7 @@ def complete(conn: sqlite3.Connection, reviewer: str, comment: str) -> dict:
 def report(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, Any]:
     from app import licence, oidc, secpolicy
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     pol = secpolicy.get(conn)
     people, findings = [], []
     for u in conn.execute("SELECT id, username, role, custom_role, cert_identity, disabled, created, last_login, scope, site_scope, totp_enabled, webauthn_enabled, break_glass, oidc_sub FROM users ORDER BY LOWER(username)"):
@@ -61,12 +60,47 @@ def report(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, A
         keys = conn.execute("SELECT COUNT(*) FROM user_webauthn WHERE user_id = ?", (u["id"],)).fetchone()[0]
         sessions = conn.execute("SELECT COUNT(*) FROM sessions WHERE user_id = ? AND expires > ?", (u["id"], utcnow())).fetchone()[0]
         sso = bool(u["oidc_sub"])
-        factor = "single sign-on (the identity provider's)" if sso else ", ".join(x for x in ("authenticator app" if u["totp_enabled"] else "", f"{keys} security key{'s' if keys != 1 else ''}" if keys else "") if x) or "none"
+        factor = (
+            "single sign-on (the identity provider's)"
+            if sso
+            else ", ".join(
+                x
+                for x in (
+                    "authenticator app" if u["totp_enabled"] else "",
+                    f"{keys} security key{'s' if keys != 1 else ''}" if keys else "",
+                )
+                if x
+            )
+            or "none"
+        )
         idle = _days_since(u["last_login"], now)
-        person = {"username": u["username"], "role": u["role"], "custom_role": u["custom_role"], "disabled": bool(u["disabled"]), "source": "single sign-on" if sso else "local", "second_factor": factor,
-                  "has_second_factor": sso or bool(u["totp_enabled"] or keys), "break_glass": bool(u["break_glass"]), "certificate_linked": bool(u["cert_identity"]), "customer_view": bool(u["scope"] or u["site_scope"]),
-                  "created": u["created"], "last_login": u["last_login"], "days_since_login": idle, "sessions_open": sessions,
-                  "tokens": [{"name": t["name"], "read_only": bool(t["readonly"]), "assistant": t["assistant"], "expires": t["expires"], "restricted_to_addresses": bool(t["allowed_ips"]), "last_used": t["last_used"]} for t in tokens]}
+        person = {
+            "username": u["username"],
+            "role": u["role"],
+            "custom_role": u["custom_role"],
+            "disabled": bool(u["disabled"]),
+            "source": "single sign-on" if sso else "local",
+            "second_factor": factor,
+            "has_second_factor": sso or bool(u["totp_enabled"] or keys),
+            "break_glass": bool(u["break_glass"]),
+            "certificate_linked": bool(u["cert_identity"]),
+            "customer_view": bool(u["scope"] or u["site_scope"]),
+            "created": u["created"],
+            "last_login": u["last_login"],
+            "days_since_login": idle,
+            "sessions_open": sessions,
+            "tokens": [
+                {
+                    "name": t["name"],
+                    "read_only": bool(t["readonly"]),
+                    "assistant": t["assistant"],
+                    "expires": t["expires"],
+                    "restricted_to_addresses": bool(t["allowed_ips"]),
+                    "last_used": t["last_used"],
+                }
+                for t in tokens
+            ],
+        }
         people.append(person)
         if u["disabled"]:
             continue
@@ -87,9 +121,19 @@ def report(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, A
         findings.append({"level": "info", "who": "", "text": f"{len(admins)} administrators: is that many needed? (least privilege)"})
     key_source = vault.key_source(conn)
     posture = {
-        "second_factor_required": pol["require_totp"], "step_up": pol["step_up"], "four_eyes": pol["four_eyes"], "session_recording": pol["record_sessions"], "admin_networks": pol["admin_networks"],
-        "access_token": pol["static_token"], "password_sign_in": pol["local_login"], "idle_minutes": pol["idle_minutes"], "api_token_max_days": pol["api_token_max_days"], "min_password": pol["min_password"],
-        "single_sign_on": bool(oidc.settings(conn)["enabled"]), "master_key": key_source, "licence": licence.status(conn)["edition"],
+        "second_factor_required": pol["require_totp"],
+        "step_up": pol["step_up"],
+        "four_eyes": pol["four_eyes"],
+        "session_recording": pol["record_sessions"],
+        "admin_networks": pol["admin_networks"],
+        "access_token": pol["static_token"],
+        "password_sign_in": pol["local_login"],
+        "idle_minutes": pol["idle_minutes"],
+        "api_token_max_days": pol["api_token_max_days"],
+        "min_password": pol["min_password"],
+        "single_sign_on": bool(oidc.settings(conn)["enabled"]),
+        "master_key": key_source,
+        "licence": licence.status(conn)["edition"],
     }
     if pol["require_totp"] == "off":
         findings.append({"level": "warn", "who": "", "text": "a second factor is not required of anybody (Settings → Sign-in security)"})
@@ -104,9 +148,21 @@ def report(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, A
         findings.append({"level": "bad", "who": "", "text": "the audit log failed its last integrity check"})
     rank = {"bad": 0, "warn": 1, "info": 2}
     findings.sort(key=lambda f: (rank[f["level"]], f["text"]))
-    return {"generated": now.strftime(STAMP), "dormant_days": DORMANT_DAYS, "people": people, "posture": posture, "findings": findings, "last_review": last_review(conn),
-            "totals": {"accounts": len(people), "active": sum(1 for p in people if not p["disabled"]), "administrators": len(admins), "without_second_factor": sum(1 for p in people if not p["disabled"] and not p["has_second_factor"]),
-                       "tokens": sum(len(p["tokens"]) for p in people)}}
+    return {
+        "generated": now.strftime(STAMP),
+        "dormant_days": DORMANT_DAYS,
+        "people": people,
+        "posture": posture,
+        "findings": findings,
+        "last_review": last_review(conn),
+        "totals": {
+            "accounts": len(people),
+            "active": sum(1 for p in people if not p["disabled"]),
+            "administrators": len(admins),
+            "without_second_factor": sum(1 for p in people if not p["disabled"] and not p["has_second_factor"]),
+            "tokens": sum(len(p["tokens"]) for p in people),
+        },
+    }
 
 
 def csv_text(rep: dict[str, Any]) -> str:
@@ -114,8 +170,20 @@ def csv_text(rep: dict[str, Any]) -> str:
     writer = csv.writer(out)
     writer.writerow(["user", "role", "custom role", "source", "second factor", "disabled", "break-glass", "customer view", "last sign-in", "days since", "open sessions", "API tokens"])
     for p in rep["people"]:
-        cells = [p["username"], p["role"], p["custom_role"] or "", p["source"], p["second_factor"], "yes" if p["disabled"] else "no", "yes" if p["break_glass"] else "no", "yes" if p["customer_view"] else "no",
-                 p["last_login"] or "never", p["days_since_login"] if p["days_since_login"] is not None else "", p["sessions_open"], len(p["tokens"])]
+        cells = [
+            p["username"],
+            p["role"],
+            p["custom_role"] or "",
+            p["source"],
+            p["second_factor"],
+            "yes" if p["disabled"] else "no",
+            "yes" if p["break_glass"] else "no",
+            "yes" if p["customer_view"] else "no",
+            p["last_login"] or "never",
+            p["days_since_login"] if p["days_since_login"] is not None else "",
+            p["sessions_open"],
+            len(p["tokens"]),
+        ]
         writer.writerow([csvsafe.cell(c) for c in cells])
     return out.getvalue()
 

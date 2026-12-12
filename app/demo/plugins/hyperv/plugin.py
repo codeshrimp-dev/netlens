@@ -24,7 +24,9 @@ import time
 import urllib.parse
 import uuid
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+
+from app.stamps import STAMP
 
 SCRIPT = r"""$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$ns='root\virtualization\v2'
 $st=@{2='Running';3='Off';6='Saved';9='Paused';32768='Paused';32769='Saved';32770='Starting';32773='Saving';32774='Stopping';32776='Pausing';32777='Resuming'}
@@ -231,8 +233,10 @@ class Session:
                     raise HyperVError(f"{self.id} closed the connection: {exc}")
                 continue
             except ssl.SSLError as exc:
-                raise HyperVError(f"cannot make a secure connection to {self.id}: {exc.reason or exc}. Check that the HTTPS listener exists (port 5986); a self-signed certificate is fine when 'Verify TLS certificate' is off")
-            except socket.timeout:
+                raise HyperVError(
+                    f"cannot make a secure connection to {self.id}: {exc.reason or exc}. Check that the HTTPS listener exists (port 5986); a self-signed certificate is fine when 'Verify TLS certificate' is off"
+                )
+            except TimeoutError:
                 raise HyperVError(f"{self.id} did not answer within {self.timeout:g} seconds")
             except OSError as exc:
                 raise HyperVError(f"cannot reach {self.id}: {exc.strerror or exc}")
@@ -249,7 +253,9 @@ class Session:
                 fault = _fault_text(root)
                 if fault:
                     if "(code 5)" in fault or "access is denied" in fault.lower():
-                        raise AuthRefused(f"{self.id} says access is denied: the account must be a member of the local groups 'Remote Management Users' and 'Hyper-V Administrators' (on Windows in another language they have another name). Run the last line of the setup box on the host to see who is in them, then try again")
+                        raise AuthRefused(
+                            f"{self.id} says access is denied: the account must be a member of the local groups 'Remote Management Users' and 'Hyper-V Administrators' (on Windows in another language they have another name). Run the last line of the setup box on the host to see who is in them, then try again"
+                        )
                     raise HyperVError(f"{self.id} reported: {fault[:300]}")
                 return root
             raise HyperVError(f"{self.id} answered HTTP {status}" + (" (the WinRM service is probably not listening on this port or protocol)" if status in (404, 405) else ""))
@@ -262,7 +268,9 @@ class Session:
         if self.negotiated:
             return self._send(data)
         if not self.https:
-            raise HyperVError("NTLM needs https (port 5986): over plain http Windows wants the messages sealed, which Netlens cannot do. Use https, or switch the login to Basic if the server allows unencrypted Basic")
+            raise HyperVError(
+                "NTLM needs https (port 5986): over plain http Windows wants the messages sealed, which Netlens cannot do. Use https, or switch the login to Basic if the server allows unencrypted Basic"
+            )
         match = status = response = None
         for scheme in ("Negotiate", "NTLM"):         # Windows takes the NTLM message under either name
             if scheme == "NTLM":
@@ -368,8 +376,10 @@ def parse_target(row, config):
         raise HyperVError(f"{row.get('host')!r} is not an address like https://192.168.0.115:5986")
     https = parts.scheme == "https"
     if not https and not config.get("allow_plain_http"):
-        raise HyperVError(f"{row.get('host')!r}: plain http (port 5985) is not used. Over plain http the only login that works is Basic, which sends the Windows password unencrypted over the network. "
-                          "Use https://host:5986 (the setup lines on this page switch it on), or tick 'Allow plain http' below if this is a lab")
+        raise HyperVError(
+            f"{row.get('host')!r}: plain http (port 5985) is not used. Over plain http the only login that works is Basic, which sends the Windows password unencrypted over the network. "
+            "Use https://host:5986 (the setup lines on this page switch it on), or tick 'Allow plain http' below if this is a lab"
+        )
     return parts.hostname, parts.port or (5986 if https else 5985), https
 
 
@@ -412,7 +422,7 @@ def parse_output(stdout, session, now=None):
         data = json.loads(stdout[start:])
     except ValueError:
         raise HyperVError(f"{session.id} returned data that is not JSON")
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     ip = session.lan_ip or _ipv4(session.host)
     if ip is None:
         try:
@@ -437,7 +447,7 @@ def parse_output(stdout, session, now=None):
         details = {"cpus": vm.get("Cpu"), "memory_mb": memory, "autostart": str(vm.get("Auto") or "Nothing").lower() not in ("nothing", ""),
                    "network": ", ".join(sorted({str(n.get("Switch")) for n in nics if n.get("Switch")}))[:200], "version": f"generation {vm['Gen']}" if vm.get("Gen") else ""}
         if state.lower() == "running" and isinstance(vm.get("Up"), (int, float)) and vm["Up"] > 0:
-            details["started"] = (now - timedelta(seconds=vm["Up"])).strftime("%Y-%m-%dT%H:%M:%SZ")
+            details["started"] = (now - timedelta(seconds=vm["Up"])).strftime(STAMP)
         guests.append({
             "id": f"{session.id}/{vm['Id']}", "name": str(vm.get("Name") or vm["Id"])[:100], "kind": "vm", "host_id": session.id,
             "status": STATE_RUNNING.get(state.lower(), state.lower())[:30], "macs": macs, "ips": ips,

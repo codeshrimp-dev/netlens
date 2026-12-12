@@ -16,11 +16,13 @@ import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
 
-from app.db import connect, get_setting, set_setting, utcnow
-from app.notify.config import load_config as load_old_mail_config, parse_addresses, ALLOWED_SECURITY
+from app.db import get_setting, opened, set_setting, utcnow
+from app.notify.config import ALLOWED_SECURITY, parse_addresses
+from app.notify.config import load_config as load_old_mail_config
 from app.notify.mail import MailError, send_mail
 
 log = logging.getLogger(__name__)
@@ -28,50 +30,174 @@ CHANNELS_KEY = "notify.channels"
 QUIET_KEY = "notify.quiet"
 MAX_CHANNELS = 20
 MAX_EVENTS_PER_MESSAGE = 40
-CRITICAL = {"audit_tampered", "break_glass_login", "service_down", "dhcp_rogue", "gateway_changed", "metric_critical", "capacity_critical", "remote_service_down", "remote_metric_critical", "probe_offline"}  # these break through quiet hours
+CRITICAL = {
+    "audit_tampered",
+    "break_glass_login",
+    "service_down",
+    "dhcp_rogue",
+    "gateway_changed",
+    "metric_critical",
+    "capacity_critical",
+    "remote_service_down",
+    "remote_metric_critical",
+    "probe_offline",
+}  # these break through quiet hours
 _lock = asyncio.Lock()
 
 MIGRATED_KEY = "notify.email_migrated"
 SECURITY_PORT = {"starttls": 587, "ssl": 465, "none": 25}
 
 TYPES: dict[str, dict[str, Any]] = {
-    "email": {"label": "E-mail (SMTP)", "fields": [
-        {"key": "smtp_host", "label": "SMTP server", "required": True, "help": "The mail server of your provider or your own, for example smtp.gmail.com"},
-        {"key": "security", "label": "Security", "kind": "select", "default": "starttls",
-         "options": [["starttls", "STARTTLS (usually port 587)"], ["ssl", "SSL/TLS (usually port 465)"], ["none", "None (port 25, only on your own network)"]]},
-        {"key": "smtp_port", "label": "Port", "kind": "number", "help": "Leave empty to use the usual port for the security you chose."},
-        {"key": "username", "label": "User name", "help": "Leave empty when the server needs no login."},
-        {"key": "password", "label": "Password", "secret": True, "help": "For Gmail and similar services this is an app password."},
-        {"key": "from_addr", "label": "Sender address", "required": True, "help": "Shown as the sender, for example netlens@example.com"},
-        {"key": "to_addrs", "label": "Send to", "required": True, "help": "One or more addresses, separated by commas."},
-    ]},
-    "ntfy": {"label": "ntfy", "fields": [
-        {"key": "server", "label": "Server", "default": "https://ntfy.sh", "required": True, "help": "https://ntfy.sh or your own ntfy server"},
-        {"key": "topic", "label": "Topic", "required": True, "help": "Anyone who knows the topic name can read it on ntfy.sh: pick a long random one."},
-        {"key": "token", "label": "Access token", "secret": True, "help": "Only for servers that need a login."},
-        {"key": "priority", "label": "Priority", "default": "default", "help": "min, low, default, high or max"},
-    ]},
-    "telegram": {"label": "Telegram", "fields": [
-        {"key": "bot_token", "label": "Bot token", "secret": True, "required": True, "help": "From @BotFather"},
-        {"key": "chat_id", "label": "Chat ID", "required": True, "help": "Your chat or group id (message the bot first)"},
-    ]},
-    "discord": {"label": "Discord", "fields": [
-        {"key": "webhook_url", "label": "Webhook URL", "secret": True, "required": True, "help": "Channel settings -> Integrations -> Webhooks"},
-    ]},
-    "pushover": {"label": "Pushover", "fields": [
-        {"key": "app_token", "label": "Application token", "secret": True, "required": True},
-        {"key": "user_key", "label": "User key", "secret": True, "required": True},
-    ]},
-    "webhook": {"label": "Webhook (JSON)", "fields": [
-        {"key": "url", "label": "URL", "required": True, "help": "Netlens POSTs JSON to this address. Works with n8n, OpenClaw, Home Assistant webhooks, Node-RED and similar."},
-        {"key": "mode", "label": "Send", "kind": "select", "default": "batch", "options": [["batch", "One message with all new events"], ["each", "One message per event (for automations)"]],
-         "help": "One message per event suits n8n and similar tools: each event starts one run, in the shape {source, event: {...}}. It ignores quiet hours and is not grouped by cause."},
-        {"key": "format", "label": "Format", "kind": "select", "default": "json", "options": [["json", "Netlens JSON"], ["openclaw_wake", "OpenClaw: wake (/hooks/wake)"], ["openclaw_agent", "OpenClaw: agent turn (/hooks/agent)"]],
-         "help": "OpenClaw: use its hook address (for example http://host:18789/hooks/wake) and the hook token below. Wake sends {text, mode: now, agentId}; agent sends {message, name, agentId, deliver}."},
-        {"key": "agent_id", "label": "OpenClaw agent", "default": "main", "help": "The agentId OpenClaw should use (only for the OpenClaw formats)."},
-        {"key": "secret", "label": "Bearer token", "secret": True, "help": "Sent as 'Authorization: Bearer ...' when set."},
-        {"key": "header", "label": "Extra header", "secret": True, "help": "For a tool that wants its own header, for example 'X-API-Key: abc123'."},
-    ]},
+    "email": {
+        "label": "E-mail (SMTP)",
+        "fields": [
+            {
+                "key": "smtp_host",
+                "label": "SMTP server",
+                "required": True,
+                "help": "The mail server of your provider or your own, for example smtp.gmail.com",
+            },
+            {
+                "key": "security",
+                "label": "Security",
+                "kind": "select",
+                "default": "starttls",
+                "options": [
+                    ["starttls", "STARTTLS (usually port 587)"],
+                    ["ssl", "SSL/TLS (usually port 465)"],
+                    ["none", "None (port 25, only on your own network)"],
+                ],
+            },
+            {
+                "key": "smtp_port",
+                "label": "Port",
+                "kind": "number",
+                "help": "Leave empty to use the usual port for the security you chose.",
+            },
+            {"key": "username", "label": "User name", "help": "Leave empty when the server needs no login."},
+            {
+                "key": "password",
+                "label": "Password",
+                "secret": True,
+                "help": "For Gmail and similar services this is an app password.",
+            },
+            {
+                "key": "from_addr",
+                "label": "Sender address",
+                "required": True,
+                "help": "Shown as the sender, for example netlens@example.com",
+            },
+            {
+                "key": "to_addrs",
+                "label": "Send to",
+                "required": True,
+                "help": "One or more addresses, separated by commas.",
+            },
+        ],
+    },
+    "ntfy": {
+        "label": "ntfy",
+        "fields": [
+            {
+                "key": "server",
+                "label": "Server",
+                "default": "https://ntfy.sh",
+                "required": True,
+                "help": "https://ntfy.sh or your own ntfy server",
+            },
+            {
+                "key": "topic",
+                "label": "Topic",
+                "required": True,
+                "help": "Anyone who knows the topic name can read it on ntfy.sh: pick a long random one.",
+            },
+            {"key": "token", "label": "Access token", "secret": True, "help": "Only for servers that need a login."},
+            {"key": "priority", "label": "Priority", "default": "default", "help": "min, low, default, high or max"},
+        ],
+    },
+    "telegram": {
+        "label": "Telegram",
+        "fields": [
+            {"key": "bot_token", "label": "Bot token", "secret": True, "required": True, "help": "From @BotFather"},
+            {
+                "key": "chat_id",
+                "label": "Chat ID",
+                "required": True,
+                "help": "Your chat or group id (message the bot first)",
+            },
+        ],
+    },
+    "discord": {
+        "label": "Discord",
+        "fields": [
+            {
+                "key": "webhook_url",
+                "label": "Webhook URL",
+                "secret": True,
+                "required": True,
+                "help": "Channel settings -> Integrations -> Webhooks",
+            },
+        ],
+    },
+    "pushover": {
+        "label": "Pushover",
+        "fields": [
+            {"key": "app_token", "label": "Application token", "secret": True, "required": True},
+            {"key": "user_key", "label": "User key", "secret": True, "required": True},
+        ],
+    },
+    "webhook": {
+        "label": "Webhook (JSON)",
+        "fields": [
+            {
+                "key": "url",
+                "label": "URL",
+                "required": True,
+                "help": "Netlens POSTs JSON to this address. Works with n8n, OpenClaw, Home Assistant webhooks, Node-RED and similar.",
+            },
+            {
+                "key": "mode",
+                "label": "Send",
+                "kind": "select",
+                "default": "batch",
+                "options": [
+                    ["batch", "One message with all new events"],
+                    ["each", "One message per event (for automations)"],
+                ],
+                "help": "One message per event suits n8n and similar tools: each event starts one run, in the shape {source, event: {...}}. It ignores quiet hours and is not grouped by cause.",
+            },
+            {
+                "key": "format",
+                "label": "Format",
+                "kind": "select",
+                "default": "json",
+                "options": [
+                    ["json", "Netlens JSON"],
+                    ["openclaw_wake", "OpenClaw: wake (/hooks/wake)"],
+                    ["openclaw_agent", "OpenClaw: agent turn (/hooks/agent)"],
+                ],
+                "help": "OpenClaw: use its hook address (for example http://host:18789/hooks/wake) and the hook token below. Wake sends {text, mode: now, agentId}; agent sends {message, name, agentId, deliver}.",
+            },
+            {
+                "key": "agent_id",
+                "label": "OpenClaw agent",
+                "default": "main",
+                "help": "The agentId OpenClaw should use (only for the OpenClaw formats).",
+            },
+            {
+                "key": "secret",
+                "label": "Bearer token",
+                "secret": True,
+                "help": "Sent as 'Authorization: Bearer ...' when set.",
+            },
+            {
+                "key": "header",
+                "label": "Extra header",
+                "secret": True,
+                "help": "For a tool that wants its own header, for example 'X-API-Key: abc123'.",
+            },
+        ],
+    },
 }
 
 EVENT_LABELS = {
@@ -175,7 +301,37 @@ EVENT_LABELS = {
     "net_ok": "A network health problem or warning is gone",
     "login_failed": "Someone keeps entering a wrong password or token (a possible attack)",
 }
-DEFAULT_EVENTS = ["alerts_muted", "report_failed", "device_new", "device_offline", "service_down", "service_up", "metric_critical", "remote_offline", "remote_service_down", "remote_metric_critical", "probe_offline", "probe_online", "central_unreachable", "central_reachable", "port_opened", "port_unexpected", "port_missing", "link_down", "firewall_ha", "vpn_down", "dhcp_rogue", "gateway_changed", "dns_failed", "container_unhealthy", "container_restarting", "cert_expiring", "vuln_critical", "net_critical", "login_failed"]
+DEFAULT_EVENTS = [
+    "alerts_muted",
+    "report_failed",
+    "device_new",
+    "device_offline",
+    "service_down",
+    "service_up",
+    "metric_critical",
+    "remote_offline",
+    "remote_service_down",
+    "remote_metric_critical",
+    "probe_offline",
+    "probe_online",
+    "central_unreachable",
+    "central_reachable",
+    "port_opened",
+    "port_unexpected",
+    "port_missing",
+    "link_down",
+    "firewall_ha",
+    "vpn_down",
+    "dhcp_rogue",
+    "gateway_changed",
+    "dns_failed",
+    "container_unhealthy",
+    "container_restarting",
+    "cert_expiring",
+    "vuln_critical",
+    "net_critical",
+    "login_failed",
+]
 DEFAULT_EVENTS = [k for k in EVENT_LABELS if k in DEFAULT_EVENTS]           # in the order of the list of events, which is the order a saved channel keeps
 
 
@@ -337,7 +493,18 @@ def severity_of(kind: str) -> str:
 
 
 # what almost everybody wants to hear about: the kinds a channel should include before you can rely on being warned
-SHOULD_HEAR = ("device_offline", "service_down", "metric_critical", "metric_warning", "capacity_warning", "capacity_critical", "container_restarting", "container_unhealthy", "backup_failed", "storage_degraded")
+SHOULD_HEAR = (
+    "device_offline",
+    "service_down",
+    "metric_critical",
+    "metric_warning",
+    "capacity_warning",
+    "capacity_critical",
+    "container_restarting",
+    "container_unhealthy",
+    "backup_failed",
+    "storage_degraded",
+)
 
 
 def coverage(conn: sqlite3.Connection) -> dict:
@@ -351,7 +518,17 @@ def coverage(conn: sqlite3.Connection) -> dict:
             continue
         covered = [c for c in channels if kind in c["events"] and rank[severity_of(kind)] >= rank[(c.get("filters") or {}).get("min_severity", "info")]]
         if not covered:
-            gaps.append({"kind": kind, "label": EVENT_LABELS[kind], "why": "no channel is on" if not channels else "no channel includes it" if not any(kind in c["events"] for c in channels) else "the channels that include it only pass more serious events"})
+            gaps.append(
+                {
+                    "kind": kind,
+                    "label": EVENT_LABELS[kind],
+                    "why": "no channel is on"
+                    if not channels
+                    else "no channel includes it"
+                    if not any(kind in c["events"] for c in channels)
+                    else "the channels that include it only pass more serious events",
+                }
+            )
     return {"channels": len(channels), "gaps": gaps, "ok": not gaps}
 
 
@@ -468,7 +645,20 @@ def _line(e: dict) -> str:
         "os_changed": f"{where}: system changed {detail}",
         "wifi_roamed": f"{name} moved: {detail}",
         "host_timeout": f"Scan timeout: {detail}",
-        "alerts_muted": f"Muted: {detail}", "report_failed": f"REPORT FAILED: {detail}", "uplink_down": f"INTERNET CONNECTION DOWN: {detail}", "uplink_up": f"Internet connection back: {detail}", "uplink_failover": f"INTERNET FAILOVER: {detail}", "link_down": f"LINK DOWN on {name}: {detail}", "link_up": f"Link up on {name}: {detail}", "firewall_ha": f"FIREWALL FAILOVER: {detail}", "vpn_down": f"VPN DOWN: {detail}", "vpn_up": f"VPN up: {detail}", "firewall_licence": f"Firewall licence: {detail}", "device_restarted": f"{name} {detail}", "snmp_trap": f"{name}: {detail}", "device_log": f"{name} log {detail}",
+        "alerts_muted": f"Muted: {detail}",
+        "report_failed": f"REPORT FAILED: {detail}",
+        "uplink_down": f"INTERNET CONNECTION DOWN: {detail}",
+        "uplink_up": f"Internet connection back: {detail}",
+        "uplink_failover": f"INTERNET FAILOVER: {detail}",
+        "link_down": f"LINK DOWN on {name}: {detail}",
+        "link_up": f"Link up on {name}: {detail}",
+        "firewall_ha": f"FIREWALL FAILOVER: {detail}",
+        "vpn_down": f"VPN DOWN: {detail}",
+        "vpn_up": f"VPN up: {detail}",
+        "firewall_licence": f"Firewall licence: {detail}",
+        "device_restarted": f"{name} {detail}",
+        "snmp_trap": f"{name}: {detail}",
+        "device_log": f"{name} log {detail}",
         "backup_failed": f"Scheduled backup failed: {detail}",
         "dhcp_rogue": f"ROGUE DHCP? {detail}",
         "gateway_changed": f"GATEWAY CHANGED: {detail}",
@@ -478,27 +668,69 @@ def _line(e: dict) -> str:
         "dns_registered": f"Registered in DNS: {detail}",
         "dns_updated": f"DNS record updated: {detail}",
         "dns_failed": f"DNS write FAILED: {detail}",
-        "remote_new": detail, "remote_offline": f"OFFLINE: {detail}", "remote_online": detail, "remote_service_down": f"SERVICE DOWN: {detail}", "remote_service_up": detail,
-        "remote_metric_warning": f"Warning: {detail}", "remote_metric_critical": f"CRITICAL: {detail}", "remote_metric_ok": f"Normal again: {detail}",
-        "probe_offline": f"REMOTE SITE SILENT: {detail}", "probe_online": detail, "licence_expiring": f"Licence: {detail}",
-        "agent_silent": f"AGENT SILENT: {detail}", "totp_recovery_used": f"SECOND FACTOR: {detail}", "totp_reset": f"SECOND FACTOR: {detail}", "break_glass_login": f"BREAK-GLASS SIGN-IN: {detail}", "audit_tampered": f"AUDIT LOG TAMPERED: {detail}", "approval_requested": f"APPROVAL NEEDED: {detail}", "agent_back": detail, "ingest_cert_expiring": f"AGENT CERTIFICATE: {detail}", "ingest_ca_expiring": f"AGENT CA: {detail}", "ingest_enrolled": detail,
-        "central_unreachable": f"CENTRAL NETLENS UNREACHABLE: {detail}", "central_reachable": detail,
+        "remote_new": detail,
+        "remote_offline": f"OFFLINE: {detail}",
+        "remote_online": detail,
+        "remote_service_down": f"SERVICE DOWN: {detail}",
+        "remote_service_up": detail,
+        "remote_metric_warning": f"Warning: {detail}",
+        "remote_metric_critical": f"CRITICAL: {detail}",
+        "remote_metric_ok": f"Normal again: {detail}",
+        "probe_offline": f"REMOTE SITE SILENT: {detail}",
+        "probe_online": detail,
+        "licence_expiring": f"Licence: {detail}",
+        "agent_silent": f"AGENT SILENT: {detail}",
+        "totp_recovery_used": f"SECOND FACTOR: {detail}",
+        "totp_reset": f"SECOND FACTOR: {detail}",
+        "break_glass_login": f"BREAK-GLASS SIGN-IN: {detail}",
+        "audit_tampered": f"AUDIT LOG TAMPERED: {detail}",
+        "approval_requested": f"APPROVAL NEEDED: {detail}",
+        "agent_back": detail,
+        "ingest_cert_expiring": f"AGENT CERTIFICATE: {detail}",
+        "ingest_ca_expiring": f"AGENT CA: {detail}",
+        "ingest_enrolled": detail,
+        "central_unreachable": f"CENTRAL NETLENS UNREACHABLE: {detail}",
+        "central_reachable": detail,
         "metric_warning": f"Warning: {detail}",
         "metric_critical": f"CRITICAL: {detail}",
         "metric_ok": f"Normal again: {detail}",
-        "vuln_critical": f"VULNERABILITY: {detail}", "net_critical": f"NETWORK PROBLEM: {detail}", "net_warning": f"Network warning: {detail}", "net_ok": detail,
+        "vuln_critical": f"VULNERABILITY: {detail}",
+        "net_critical": f"NETWORK PROBLEM: {detail}",
+        "net_warning": f"Network warning: {detail}",
+        "net_ok": detail,
         "capacity_warning": f"Disk filling up: {detail}",
         "capacity_critical": f"DISK ALMOST FULL: {detail}",
         "anomaly": f"Unusual: {detail}",
         "llm_model_unavailable": detail,
-        "remediation_pending": f"APPROVAL NEEDED: {detail}", "remediation_ran": f"Fix done: {detail}", "remediation_failed": f"FIX FAILED: {detail}", "remediation_recovered": detail,
-        "inventory_unavailable": f"Unavailable: {detail}", "inventory_available": detail, "inventory_battery_low": f"Battery low: {detail}",
-        "guest_backup_failed": f"BACKUP FAILED: {detail}", "guest_backup_late": f"Backup late: {detail}", "guest_backup_recovered": detail, "backup_problem": f"Backup problem: {detail}",
-        "network_quiet": f"NETWORK QUIET: {detail}", "network_back": detail, "link_degraded": f"LINK DOWN IN A BOND: {detail}", "link_recovered": detail, "storage_degraded": f"STORAGE PROBLEM: {detail}", "storage_recovered": detail, "analysis_ready": f"Analysis ready: {detail}",
+        "remediation_pending": f"APPROVAL NEEDED: {detail}",
+        "remediation_ran": f"Fix done: {detail}",
+        "remediation_failed": f"FIX FAILED: {detail}",
+        "remediation_recovered": detail,
+        "inventory_unavailable": f"Unavailable: {detail}",
+        "inventory_available": detail,
+        "inventory_battery_low": f"Battery low: {detail}",
+        "guest_backup_failed": f"BACKUP FAILED: {detail}",
+        "guest_backup_late": f"Backup late: {detail}",
+        "guest_backup_recovered": detail,
+        "backup_problem": f"Backup problem: {detail}",
+        "network_quiet": f"NETWORK QUIET: {detail}",
+        "network_back": detail,
+        "link_degraded": f"LINK DOWN IN A BOND: {detail}",
+        "link_recovered": detail,
+        "storage_degraded": f"STORAGE PROBLEM: {detail}",
+        "storage_recovered": detail,
+        "analysis_ready": f"Analysis ready: {detail}",
         "container_unhealthy": f"Container unhealthy: {detail}",
         "container_restarting": f"Container restarting: {detail}",
         "container_stopped": f"Container stopped: {detail}",
-        "plugin_updated": detail, "plugin_update_failed": f"Plugin update FAILED: {detail}", "plugin_update_skipped": detail, "guest_stopped": detail, "guest_started": detail, "guest_update_available": detail, "cert_expiring": detail, "login_failed": f"Login attack? {detail}",
+        "plugin_updated": detail,
+        "plugin_update_failed": f"Plugin update FAILED: {detail}",
+        "plugin_update_skipped": detail,
+        "guest_stopped": detail,
+        "guest_started": detail,
+        "guest_update_available": detail,
+        "cert_expiring": detail,
+        "login_failed": f"Login attack? {detail}",
     }.get(kind, detail or kind)
 
 
@@ -507,16 +739,81 @@ def build_digest(events: list[dict], app_name: str = "Netlens") -> tuple[str, st
     for e in events:
         counts[e["kind"]] = counts.get(e["kind"], 0) + 1
     short = {
-        "device_new": "new device", "device_offline": "offline", "device_online": "back online", "service_down": "service down",
-        "service_up": "service up", "port_opened": "port opened", "port_closed": "port closed", "port_unexpected": "unexpected port", "port_missing": "port missing", "ip_changed": "IP changed", "ip_reused": "IP reused",
-        "os_changed": "OS changed", "wifi_roamed": "Wi-Fi move", "host_timeout": "scan timeout", "alerts_muted": "alerts muted", "report_failed": "report failed", "uplink_down": "connection down", "uplink_up": "connection back", "uplink_failover": "internet failover", "link_down": "link down", "link_up": "link up", "firewall_ha": "firewall failover", "vpn_down": "VPN down", "vpn_up": "VPN up", "firewall_licence": "firewall licence", "device_restarted": "restarted", "snmp_trap": "SNMP trap", "device_log": "device log", "backup_failed": "backup failed", "dhcp_rogue": "rogue DHCP", "gateway_changed": "gateway changed",
-        "dns_registered": "registered in DNS", "dns_updated": "DNS updated", "dns_failed": "DNS write failed",
-        "remote_new": "remote device new", "remote_offline": "remote offline", "remote_online": "remote online", "remote_service_down": "remote service down",
-        "remote_service_up": "remote service up", "remote_metric_warning": "remote health warning", "remote_metric_critical": "remote health critical",
-        "remote_metric_ok": "remote health normal", "probe_offline": "site silent", "probe_online": "site reporting", "central_unreachable": "central unreachable", "central_reachable": "central reachable",
-        "metric_warning": "health warning", "metric_critical": "health critical", "metric_ok": "health normal", "capacity_warning": "disk filling up", "capacity_critical": "disk almost full", "anomaly": "unusual reading", "remediation_pending": "approval needed", "remediation_ran": "fix done", "remediation_failed": "fix failed", "remediation_recovered": "fix worked", "inventory_unavailable": "device unavailable", "inventory_available": "device available", "inventory_battery_low": "battery low", "guest_backup_failed": "backup failed", "guest_backup_late": "backup late", "guest_backup_recovered": "backup recovered", "vuln_critical": "vulnerability", "net_critical": "network problem", "net_warning": "network warning", "net_ok": "network ok", "unreachable": "behind an offline device",
-        "container_unhealthy": "container unhealthy", "container_restarting": "container restarting", "container_stopped": "container stopped",
-        "guest_stopped": "guest stopped", "guest_started": "guest started", "guest_update_available": "update available", "cert_expiring": "certificate expiring", "login_failed": "failed logins",
+        "device_new": "new device",
+        "device_offline": "offline",
+        "device_online": "back online",
+        "service_down": "service down",
+        "service_up": "service up",
+        "port_opened": "port opened",
+        "port_closed": "port closed",
+        "port_unexpected": "unexpected port",
+        "port_missing": "port missing",
+        "ip_changed": "IP changed",
+        "ip_reused": "IP reused",
+        "os_changed": "OS changed",
+        "wifi_roamed": "Wi-Fi move",
+        "host_timeout": "scan timeout",
+        "alerts_muted": "alerts muted",
+        "report_failed": "report failed",
+        "uplink_down": "connection down",
+        "uplink_up": "connection back",
+        "uplink_failover": "internet failover",
+        "link_down": "link down",
+        "link_up": "link up",
+        "firewall_ha": "firewall failover",
+        "vpn_down": "VPN down",
+        "vpn_up": "VPN up",
+        "firewall_licence": "firewall licence",
+        "device_restarted": "restarted",
+        "snmp_trap": "SNMP trap",
+        "device_log": "device log",
+        "backup_failed": "backup failed",
+        "dhcp_rogue": "rogue DHCP",
+        "gateway_changed": "gateway changed",
+        "dns_registered": "registered in DNS",
+        "dns_updated": "DNS updated",
+        "dns_failed": "DNS write failed",
+        "remote_new": "remote device new",
+        "remote_offline": "remote offline",
+        "remote_online": "remote online",
+        "remote_service_down": "remote service down",
+        "remote_service_up": "remote service up",
+        "remote_metric_warning": "remote health warning",
+        "remote_metric_critical": "remote health critical",
+        "remote_metric_ok": "remote health normal",
+        "probe_offline": "site silent",
+        "probe_online": "site reporting",
+        "central_unreachable": "central unreachable",
+        "central_reachable": "central reachable",
+        "metric_warning": "health warning",
+        "metric_critical": "health critical",
+        "metric_ok": "health normal",
+        "capacity_warning": "disk filling up",
+        "capacity_critical": "disk almost full",
+        "anomaly": "unusual reading",
+        "remediation_pending": "approval needed",
+        "remediation_ran": "fix done",
+        "remediation_failed": "fix failed",
+        "remediation_recovered": "fix worked",
+        "inventory_unavailable": "device unavailable",
+        "inventory_available": "device available",
+        "inventory_battery_low": "battery low",
+        "guest_backup_failed": "backup failed",
+        "guest_backup_late": "backup late",
+        "guest_backup_recovered": "backup recovered",
+        "vuln_critical": "vulnerability",
+        "net_critical": "network problem",
+        "net_warning": "network warning",
+        "net_ok": "network ok",
+        "unreachable": "behind an offline device",
+        "container_unhealthy": "container unhealthy",
+        "container_restarting": "container restarting",
+        "container_stopped": "container stopped",
+        "guest_stopped": "guest stopped",
+        "guest_started": "guest started",
+        "guest_update_available": "update available",
+        "cert_expiring": "certificate expiring",
+        "login_failed": "failed logins",
     }
     title = f"[{app_name}] " + ", ".join(f"{n} {short.get(k, k)}" for k, n in counts.items())
     lines = [_line(e) for e in events[:MAX_EVENTS_PER_MESSAGE]]
@@ -604,7 +901,11 @@ def send_channel(channel: dict, title: str, body: str, events: list[dict], *, po
             headers[name.strip()] = value.strip()
         shaped = [{**{k: e.get(k) for k in ("id", "ts", "kind", "name", "ip", "mac", "detail", "device_id")}, "severity": severity_of(e["kind"]), "label": EVENT_LABELS.get(e["kind"], e["kind"]),
                    "group": e.get("group_name")} for e in events]
-        payload = {"source": "netlens", "event": shaped[0]} if s.get("mode") == "each" and len(shaped) == 1 else {"source": "netlens", "title": title, "message": body, "text": f"{title}\n{body}", "events": shaped}
+        payload = (
+            {"source": "netlens", "event": shaped[0]}
+            if s.get("mode") == "each" and len(shaped) == 1
+            else {"source": "netlens", "title": title, "message": body, "text": f"{title}\n{body}", "events": shaped}
+        )
         if analysis:                         # an analysis report: the whole report as JSON, for an automation system that knows what to do with it (read-only information)
             payload["analysis"] = analysis
             payload["type"] = "netlens.analysis"
@@ -663,11 +964,10 @@ def _send_analysis(ch: dict, doc: dict, e: dict, poster: Poster, mailer: Callabl
 
 async def process_channels(db_path: str, *, now: datetime | None = None, poster: Poster = http_post, mailer: Callable = send_mail) -> dict:
     """Send what each enabled channel wants to hear about. Never raises for a failing channel."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     result = {"sent": 0, "failed": 0}
     async with _lock:
-        conn = connect(db_path)
-        try:
+        with opened(db_path) as conn:
             channels = load_channels(conn)
             if not any(c["enabled"] for c in channels):
                 return result
@@ -702,7 +1002,16 @@ async def process_channels(db_path: str, *, now: datetime | None = None, poster:
                             if doc:
                                 from app import analysis as analysis_mod
 
-                                await asyncio.to_thread(send_channel, ch, analysis_mod.message_title(doc), analysis_mod.render_text(doc), [e], poster=poster, mailer=mailer, analysis=analysis_mod.payload(doc))
+                                await asyncio.to_thread(
+                                    send_channel,
+                                    ch,
+                                    analysis_mod.message_title(doc),
+                                    analysis_mod.render_text(doc),
+                                    [e],
+                                    poster=poster,
+                                    mailer=mailer,
+                                    analysis=analysis_mod.payload(doc),
+                                )
                             else:
                                 await asyncio.to_thread(send_channel, ch, "[Netlens] " + EVENT_LABELS.get(e["kind"], e["kind"]), e.get("detail") or e["name"], [e], poster=poster, mailer=mailer)
                         except ChannelError as exc:
@@ -763,8 +1072,6 @@ async def process_channels(db_path: str, *, now: datetime | None = None, poster:
                 changed = True
             if changed:
                 _save_progress(conn, channels)
-        finally:
-            conn.close()
     return result
 
 

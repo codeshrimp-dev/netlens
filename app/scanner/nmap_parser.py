@@ -1,6 +1,5 @@
-from dataclasses import dataclass, field
-from typing import Optional
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
 
 from app.scanner import nse
 
@@ -10,27 +9,27 @@ class ScanPort:
     proto: str
     port: int
     state: str
-    service: Optional[str]
-    product: Optional[str]
-    version: Optional[str]
-    extrainfo: Optional[str]
-    cpe: Optional[str] = None      # nmap's CPE name(s) for the service, space separated ("cpe:/a:openbsd:openssh:8.4p1")
+    service: str | None
+    product: str | None
+    version: str | None
+    extrainfo: str | None
+    cpe: str | None = None      # nmap's CPE name(s) for the service, space separated ("cpe:/a:openbsd:openssh:8.4p1")
 
 
 @dataclass
 class ScanHost:
     ip: str
-    mac: Optional[str]
-    vendor: Optional[str]
+    mac: str | None
+    vendor: str | None
     hostnames: list[tuple[str, str]]
     ports: list[ScanPort]
-    os_name: Optional[str]
-    os_accuracy: Optional[int]
-    os_type: Optional[str]
-    ttl: Optional[int]
+    os_name: str | None
+    os_accuracy: int | None
+    os_type: str | None
+    ttl: int | None
     via: str
     hops: list[str] = field(default_factory=list)
-    rtt_ms: Optional[float] = None
+    rtt_ms: float | None = None
     timed_out: bool = False  # nmap gave up on this host (--host-timeout): its port list is incomplete
 
 
@@ -69,8 +68,8 @@ def parse_nmap_xml(xml_text: str) -> list[ScanHost]:
             continue
 
         # MAC
-        mac: Optional[str] = None
-        vendor: Optional[str] = None
+        mac: str | None = None
+        vendor: str | None = None
         for addr_elem in host.findall("address"):
             if addr_elem.get("addrtype", "") == "mac":
                 raw_mac = addr_elem.get("addr", "")
@@ -110,11 +109,11 @@ def parse_nmap_xml(xml_text: str) -> list[ScanHost]:
                 except ValueError:
                     continue
 
-                service_name: Optional[str] = None
-                product: Optional[str] = None
-                version: Optional[str] = None
-                extrainfo: Optional[str] = None
-                cpe: Optional[str] = None
+                service_name: str | None = None
+                product: str | None = None
+                version: str | None = None
+                extrainfo: str | None = None
+                cpe: str | None = None
 
                 service_elem = port_elem.find("service")
                 if service_elem is not None:
@@ -136,13 +135,13 @@ def parse_nmap_xml(xml_text: str) -> list[ScanHost]:
                 ))
 
         # OS
-        os_name: Optional[str] = None
-        os_accuracy: Optional[int] = None
-        os_type: Optional[str] = None
+        os_name: str | None = None
+        os_accuracy: int | None = None
+        os_type: str | None = None
 
         os_elem = host.find("os")
         if os_elem is not None:
-            best_match: Optional[ET.Element] = None
+            best_match: ET.Element | None = None
             best_accuracy = -1
 
             for osmatch in os_elem.findall("osmatch"):
@@ -164,7 +163,7 @@ def parse_nmap_xml(xml_text: str) -> list[ScanHost]:
                     os_type = first_osclass.get("type")
 
         # TTL and via from status element
-        ttl: Optional[int] = None
+        ttl: int | None = None
         via = status_elem.get("reason", "")
 
         reason_ttl_str = status_elem.get("reason_ttl", "")
@@ -186,7 +185,7 @@ def parse_nmap_xml(xml_text: str) -> list[ScanHost]:
                     hops.append(hop_ip)
 
         # Smoothed round-trip time (nmap reports microseconds)
-        rtt_ms: Optional[float] = None
+        rtt_ms: float | None = None
         times_elem = host.find("times")
         if times_elem is not None:
             try:

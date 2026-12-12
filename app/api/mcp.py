@@ -7,10 +7,10 @@ import json
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from app import assistant, licence, mcp
+from app import licence, mcp
 from app.api.devices import get_conn
 from app.auth import identify
-from app.db import connect
+from app.db import opened
 from app.version import VERSION
 
 router = APIRouter(prefix="/api", tags=["mcp"])
@@ -58,11 +58,8 @@ def mcp_no_stream() -> Response:
 
 @endpoint.post("/mcp", include_in_schema=False)
 async def mcp_post(request: Request) -> Response:
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         settings = mcp.get_settings(db)
-    finally:
-        db.close()
     if not settings["enabled"]:
         return _rpc_error(404, -32000, "The MCP server is switched off. The owner can switch it on under Settings → AI → MCP server.")
     authorization = request.headers.get("authorization") or ""
@@ -73,7 +70,11 @@ async def mcp_post(request: Request) -> Response:
     if principal is None:
         return _rpc_error(401, -32001, "That token is not valid (it may have been deleted).", {"WWW-Authenticate": 'Bearer realm="netlens", error="invalid_token"'})
     if not principal.assistant:
-        return _rpc_error(403, -32001, "MCP needs an assistant token, not a full access token. Make one under Settings → AI → MCP server; it can read, or read and change, but never reaches users, secrets or backups.")
+        return _rpc_error(
+            403,
+            -32001,
+            "MCP needs an assistant token, not a full access token. Make one under Settings → AI → MCP server; it can read, or read and change, but never reaches users, secrets or backups.",
+        )
     if not mcp.rate_ok(principal.username, settings["rate_per_minute"]):
         return _rpc_error(429, -32002, "Too many calls this minute. Wait a little and try again.", {"Retry-After": "30"})
     try:

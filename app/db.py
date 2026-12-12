@@ -2,25 +2,31 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
+import logging
 import os
-import time
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+import time
+import traceback
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from app.stamps import STAMP
 
 SCHEMA_VERSION = 36
 
 
 def utcnow() -> str:
     """Return current UTC time as ISO-8601 with seconds precision and trailing 'Z'."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime(STAMP)
 
 
 def ago(**delta: float) -> str:
     """The time `delta` (days=, hours=, ...) before now, in the stored format. Use it instead of SQL date functions, which differ between engines."""
-    return (datetime.now(timezone.utc) - timedelta(**delta)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (datetime.now(UTC) - timedelta(**delta)).strftime(STAMP)
 
 
 # What the rest of the application catches. Code outside this module says `except db.Error` / `db.IntegrityError`, never the driver's own classes,
@@ -44,8 +50,6 @@ class SlowConnection(Connection):
         took = time.perf_counter() - started
         if took < self.threshold:
             return
-        import logging
-        import traceback
 
         where = next((f"{f.filename.rsplit('/app/', 1)[-1]}:{f.lineno}" for f in reversed(traceback.extract_stack()) if "/app/" in f.filename and not f.filename.endswith("/db.py")), "?")
         logging.getLogger("netlens.slowquery").warning("%.0f ms at %s: %s", took * 1000, where, " ".join(str(sql).split())[:300])
@@ -100,6 +104,16 @@ def main_file(conn: sqlite3.Connection) -> str:
     return ""
 
 
+@contextlib.contextmanager
+def opened(path: str | os.PathLike):
+    """`with opened(path) as conn:` - a connection that is closed when the block ends, however it ends."""
+    conn = connect(path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
 def connect(path: str | os.PathLike) -> sqlite3.Connection:
     """Open a SQLite connection with sensible defaults for Netlens."""
     # Create parent directory for file paths before connecting.
@@ -125,7 +139,6 @@ def connect(path: str | os.PathLike) -> sqlite3.Connection:
         pass
 
     return conn
-
 
 
 class BatchedCommits:
@@ -184,8 +197,6 @@ def _migrate_to_plugins(conn: sqlite3.Connection) -> None:
     Runs on every start but only does something while old data exists. Nothing is lost if it is interrupted:
     old rows are removed only after the new ones are written.
     """
-    import json
-
     def setting(key):
         row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
         return row["value"] if row else None
@@ -291,7 +302,9 @@ def init_db(conn: sqlite3.Connection) -> None:
     )
 
     # smart-home hubs (kind "inventory", see app/inventory.py)
-    cur.execute("CREATE TABLE IF NOT EXISTS inventory_servers (plugin_id TEXT NOT NULL, server_id TEXT NOT NULL, name TEXT NOT NULL, ip TEXT, version TEXT, online INTEGER NOT NULL DEFAULT 1, warnings TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (plugin_id, server_id))")
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS inventory_servers (plugin_id TEXT NOT NULL, server_id TEXT NOT NULL, name TEXT NOT NULL, ip TEXT, version TEXT, online INTEGER NOT NULL DEFAULT 1, warnings TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (plugin_id, server_id))"
+    )
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS inventory_devices (
@@ -772,7 +785,9 @@ def init_db(conn: sqlite3.Connection) -> None:
     )
     # the settings a router or controller reports (plugins with the optional `config` output) and what changed between two syncs (app/configchange.py)
     cur.execute("CREATE TABLE IF NOT EXISTS config_state (device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, plugin_id TEXT NOT NULL, items TEXT NOT NULL, updated TEXT NOT NULL)")
-    cur.execute("CREATE TABLE IF NOT EXISTS config_changes (id INTEGER PRIMARY KEY, device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE, ts TEXT NOT NULL, plugin_id TEXT NOT NULL, summary TEXT NOT NULL, changes TEXT NOT NULL)")
+    cur.execute(
+        "CREATE TABLE IF NOT EXISTS config_changes (id INTEGER PRIMARY KEY, device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE, ts TEXT NOT NULL, plugin_id TEXT NOT NULL, summary TEXT NOT NULL, changes TEXT NOT NULL)"
+    )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_config_changes_device ON config_changes (device_id, id)")
     _add_column_if_missing(conn, "config_state", "plugin_version", "TEXT")
     cur.execute(

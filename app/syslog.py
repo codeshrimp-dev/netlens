@@ -15,9 +15,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+from app.stamps import STAMP
+
 FILE_NAME = "netlens.log"
 MAX_BYTES, BACKUPS = 2 * 1024 * 1024, 2
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 LEVELS = {"debug": 10, "info": 20, "warning": 30, "error": 40}
 LINE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) (DEBUG|INFO|WARNING|ERROR|CRITICAL) ([^ :]+): (.*)$")
 _HANDLER_ATTR = "_netlens_syslog"

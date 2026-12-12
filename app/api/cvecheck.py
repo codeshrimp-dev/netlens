@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from app import cvecheck, licence
 from app.api.devices import get_conn
-from app.db import connect
+from app.db import opened
 
 router = APIRouter(prefix="/api/cve-check", tags=["vulnerabilities"])
 _running = threading.Lock()
@@ -34,11 +34,8 @@ def run_in_background(db_path: str) -> bool:
         return False
 
     def work() -> None:
-        conn = connect(db_path)
-        try:
+        with opened(db_path) as conn:
             cvecheck.run(conn)
-        finally:
-            conn.close()
             _running.release()
 
     threading.Thread(target=work, daemon=True).start()

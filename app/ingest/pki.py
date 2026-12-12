@@ -17,10 +17,11 @@ import re
 import secrets
 
 from cryptography import x509
-from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+from app.stamps import STAMP
 
 CA_NAME = "Netlens agent ingest CA"
 CA_YEARS = 10
@@ -37,7 +38,7 @@ class PkiError(ValueError):
 
 
 def _now() -> dt.datetime:
-    return dt.datetime.now(dt.timezone.utc)
+    return dt.datetime.now(dt.UTC)
 
 
 def fingerprint(der: bytes) -> str:
@@ -76,10 +77,6 @@ def create_ca(days: int | None = None) -> tuple[str, str]:
 
 def cert_der(cert_pem: str) -> bytes:
     return load_cert(cert_pem).public_bytes(serialization.Encoding.DER)
-
-
-def pem_blocks(text: str) -> list[str]:
-    return re.findall(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", text, re.S)
 
 
 def check_names(names: list[str]) -> list[str]:
@@ -165,7 +162,7 @@ def sign_csr(ca_pem: str, ca_key_pem: str, csr_text: str, common_name: str, days
             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
             .sign(ca_key, hashes.SHA256()))
-    return pem(cert), fingerprint(cert.public_bytes(serialization.Encoding.DER)), end.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return pem(cert), fingerprint(cert.public_bytes(serialization.Encoding.DER)), end.strftime(STAMP)
 
 
 def parse_bundle(text: str) -> list[x509.Certificate]:
@@ -254,9 +251,3 @@ def valid_identity(text: str) -> str:
     return f"{kind}:{value}"
 
 
-def signature_ok(cert: x509.Certificate, ca: x509.Certificate) -> bool:
-    try:
-        ca.public_key().verify(cert.signature, cert.tbs_certificate_bytes, *( (ec.ECDSA(cert.signature_hash_algorithm),) if isinstance(ca.public_key(), ec.EllipticCurvePublicKey) else () ))
-        return True
-    except (InvalidSignature, TypeError, ValueError):
-        return False

@@ -19,14 +19,13 @@ import html
 import json
 import logging
 import re
-import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.db import add_event, connect, get_setting, insert_id, set_setting, utcnow
+from app.db import add_event, get_setting, insert_id, opened, set_setting, utcnow
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 AUTO_AFTER = timedelta(minutes=10)         # an incident is analysed this long after it started (or at once when it is over)
 DONE_KEY = "analysis.done"
 BASE_URL_KEY = "analysis.base_url"
@@ -204,7 +203,7 @@ def listing(conn, limit: int = 30, incident_id: int | None = None, device_id: in
 
 
 def prune(conn, days: int = 365) -> None:
-    conn.execute("DELETE FROM analysis_reports WHERE created < ?", ((datetime.now(timezone.utc) - timedelta(days=days)).strftime(STAMP),))
+    conn.execute("DELETE FROM analysis_reports WHERE created < ?", ((datetime.now(UTC) - timedelta(days=days)).strftime(STAMP),))
     conn.commit()
 
 
@@ -257,7 +256,12 @@ def render_chat(doc: dict[str, Any]) -> str:
         lines.append(doc["words"])
     top = [f["text"] for f in doc["findings"] if f["level"] in ("cause", "warn") and f["text"] != doc.get("probable_cause")][:4]
     lines += [f"- {t}" for t in top]
-    lines += [f"Full report: {doc['links']['report_html']}" if doc["links"]["report_html"].startswith("http") else f"Fetch it: GET /api/analysis/{doc['report_id']} or MCP get_analysis_report({doc['report_id']})", "Information only: nothing was changed on any host."]
+    lines += [
+        f"Full report: {doc['links']['report_html']}"
+        if doc["links"]["report_html"].startswith("http")
+        else f"Fetch it: GET /api/analysis/{doc['report_id']} or MCP get_analysis_report({doc['report_id']})",
+        "Information only: nothing was changed on any host.",
+    ]
     return "\n".join(lines)
 
 
@@ -266,47 +270,124 @@ def render_html(doc: dict[str, Any]) -> str:
     parts = ['<!doctype html><html><body style="margin:0;background:#f2f4f7;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#101828">'
              '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">'
              '<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="max-width:640px;background:#fff;border-radius:10px;overflow:hidden;border:1px solid #e4e7ec">']
-    parts.append(f'<tr><td style="background:#1d2939;color:#fff;padding:18px 24px"><div style="font-size:12px;letter-spacing:.08em;opacity:.75">NETLENS · DIGITAL ENGINEER</div>'
-                 f'<div style="font-size:20px;font-weight:600;margin-top:4px">{e(doc["title"])}</div>'
-                 f'<div style="font-size:13px;margin-top:6px;opacity:.85">{e(doc["report_ref"])}' + (f' · incident {e(doc["incident_ref"])}' if doc.get("incident_ref") else "")
-                 + (f' · {e(doc["window"]["start"].replace("T", " ")[:16])}' + (f' to {e(doc["window"]["end"].replace("T", " ")[:16])}' if doc["window"]["end"] != doc["window"]["start"] else "") + f' UTC · {"over" if doc["window"]["resolved"] else "still going"}' if doc.get("window") else "") + '</div></td></tr>')
+    parts.append(
+        f'<tr><td style="background:#1d2939;color:#fff;padding:18px 24px"><div style="font-size:12px;letter-spacing:.08em;opacity:.75">NETLENS · DIGITAL ENGINEER</div>'
+        f'<div style="font-size:20px;font-weight:600;margin-top:4px">{e(doc["title"])}</div>'
+        f'<div style="font-size:13px;margin-top:6px;opacity:.85">{e(doc["report_ref"])}'
+        + (f" · incident {e(doc['incident_ref'])}" if doc.get("incident_ref") else "")
+        + (
+            f" · {e(doc['window']['start'].replace('T', ' ')[:16])}"
+            + (
+                f" to {e(doc['window']['end'].replace('T', ' ')[:16])}"
+                if doc["window"]["end"] != doc["window"]["start"]
+                else ""
+            )
+            + f" UTC · {'over' if doc['window']['resolved'] else 'still going'}"
+            if doc.get("window")
+            else ""
+        )
+        + "</div></td></tr>"
+    )
     if doc.get("words"):
-        parts.append(f'<tr><td style="padding:18px 24px 0"><div style="font-size:12px;font-weight:700;color:#475467;letter-spacing:.06em">IN SHORT</div><div style="margin-top:6px;font-size:15px;line-height:1.5;color:#101828">{e(doc["words"])}</div>'
-                     '<div style="margin-top:4px;font-size:11px;color:#98a2b3">Written by a language model from the findings below.</div></td></tr>')
+        parts.append(
+            f'<tr><td style="padding:18px 24px 0"><div style="font-size:12px;font-weight:700;color:#475467;letter-spacing:.06em">IN SHORT</div><div style="margin-top:6px;font-size:15px;line-height:1.5;color:#101828">{e(doc["words"])}</div>'
+            '<div style="margin-top:4px;font-size:11px;color:#98a2b3">Written by a language model from the findings below.</div></td></tr>'
+        )
     if doc.get("probable_cause"):
-        parts.append(f'<tr><td style="padding:20px 24px 4px"><div style="font-size:12px;font-weight:700;color:#b42318;letter-spacing:.06em">PROBABLE CAUSE</div>'
-                     f'<div style="margin-top:6px;padding:12px 14px;background:#fef3f2;border-left:4px solid #b42318;border-radius:6px;font-size:16px;line-height:1.45">{e(doc["probable_cause"].removeprefix("Probable cause: "))}</div></td></tr>')
+        parts.append(
+            f'<tr><td style="padding:20px 24px 4px"><div style="font-size:12px;font-weight:700;color:#b42318;letter-spacing:.06em">PROBABLE CAUSE</div>'
+            f'<div style="margin-top:6px;padding:12px 14px;background:#fef3f2;border-left:4px solid #b42318;border-radius:6px;font-size:16px;line-height:1.45">{e(doc["probable_cause"].removeprefix("Probable cause: "))}</div></td></tr>'
+        )
     shown = [f for f in doc["findings"] if f["text"] != doc.get("probable_cause") and not f["text"].startswith("Ruled out")]
     for heading, items in (("Other possible causes", [f for f in shown if f["level"] == "cause"]), ("What was found", [f for f in shown if not f.get("unusual") and f["level"] != "cause"]),
                            ("Different from normal", [f for f in shown if f.get("unusual") and f["level"] != "cause"])):
         if not items:
             continue
-        rows = "".join(f'<tr><td style="padding:6px 0;vertical-align:top;width:18px;color:{_COLORS.get(f["level"], "#344054")}">●</td><td style="padding:6px 0;font-size:14px;line-height:1.45;color:#344054">{e(f["text"].removeprefix("Probable cause: "))}'
-                       + (f' <span style="color:#98a2b3;font-size:12px">[{e(", ".join(f["probes"]))}]</span>' if f.get("probes") else "") + "</td></tr>" for f in items)
-        parts.append(f'<tr><td style="padding:16px 24px 0"><div style="font-size:12px;font-weight:700;color:#475467;letter-spacing:.06em">{e(heading.upper())}</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:4px">{rows}</table></td></tr>')
+        rows = "".join(
+            f'<tr><td style="padding:6px 0;vertical-align:top;width:18px;color:{_COLORS.get(f["level"], "#344054")}">●</td><td style="padding:6px 0;font-size:14px;line-height:1.45;color:#344054">{e(f["text"].removeprefix("Probable cause: "))}'
+            + (
+                f' <span style="color:#98a2b3;font-size:12px">[{e(", ".join(f["probes"]))}]</span>'
+                if f.get("probes")
+                else ""
+            )
+            + "</td></tr>"
+            for f in items
+        )
+        parts.append(
+            f'<tr><td style="padding:16px 24px 0"><div style="font-size:12px;font-weight:700;color:#475467;letter-spacing:.06em">{e(heading.upper())}</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:4px">{rows}</table></td></tr>'
+        )
     if doc.get("ruled_out"):
         parts.append(f'<tr><td style="padding:12px 24px 0;font-size:13px;color:#027a48">✓ {e(doc["ruled_out"])}</td></tr>')
     if doc.get("left_out"):
         parts.append('<tr><td style="padding:12px 24px 0;font-size:13px;color:#667085">Left out as unrelated: ' + e("; ".join(f"{u['name']} ({u['why']})" for u in doc["left_out"][:4])) + "</td></tr>")
     if doc.get("notified"):
-        parts.append('<tr><td style="padding:8px 24px 0;font-size:13px;color:#667085">Alerts: ' + e("; ".join(f"{n['kind']}: " + (", ".join(n["channels"]) if n["channels"] else "reached nobody") for n in doc["notified"][:4])) + "</td></tr>")
+        parts.append(
+            '<tr><td style="padding:8px 24px 0;font-size:13px;color:#667085">Alerts: '
+            + e(
+                "; ".join(
+                    f"{n['kind']}: " + (", ".join(n["channels"]) if n["channels"] else "reached nobody")
+                    for n in doc["notified"][:4]
+                )
+            )
+            + "</td></tr>"
+        )
     link = doc["links"]
-    parts.append('<tr><td style="padding:20px 24px 0"><div style="font-size:12px;font-weight:700;color:#475467;letter-spacing:.06em">FOR OTHER SYSTEMS</div>'
-                 f'<div style="margin-top:6px;font-size:13px;line-height:1.6;color:#344054">Report <b>{e(doc["report_ref"])}</b>' + (f' of incident <b>{e(doc["incident_ref"])}</b>' if doc.get("incident_ref") else "")
-                 + f'<br>JSON: <a href="{e(link["report"])}" style="color:#1570ef">{e(link["report"])}</a><br>Assistant (MCP): <code>get_analysis_report</code> with <code>report_id={doc["report_id"]}</code>'
-                 + (f' or <code>get_incident_analysis</code> with <code>incident_id={doc["incident_id"]}</code>' if doc.get("incident_id") else "") + "</div></td></tr>")
-    parts.append(f'<tr><td style="padding:20px 24px 24px"><div style="padding:10px 12px;background:#f9fafb;border:1px solid #e4e7ec;border-radius:6px;font-size:12px;line-height:1.5;color:#475467">'
-                 f'<b>Information only.</b> {e(NOTE_BODY)}</div><div style="margin-top:10px;font-size:11px;color:#98a2b3">Created {e(doc["created"].replace("T", " ")[:16])} UTC by Netlens</div></td></tr>')
+    parts.append(
+        '<tr><td style="padding:20px 24px 0"><div style="font-size:12px;font-weight:700;color:#475467;letter-spacing:.06em">FOR OTHER SYSTEMS</div>'
+        f'<div style="margin-top:6px;font-size:13px;line-height:1.6;color:#344054">Report <b>{e(doc["report_ref"])}</b>'
+        + (f" of incident <b>{e(doc['incident_ref'])}</b>" if doc.get("incident_ref") else "")
+        + f'<br>JSON: <a href="{e(link["report"])}" style="color:#1570ef">{e(link["report"])}</a><br>Assistant (MCP): <code>get_analysis_report</code> with <code>report_id={doc["report_id"]}</code>'
+        + (
+            f" or <code>get_incident_analysis</code> with <code>incident_id={doc['incident_id']}</code>"
+            if doc.get("incident_id")
+            else ""
+        )
+        + "</div></td></tr>"
+    )
+    parts.append(
+        f'<tr><td style="padding:20px 24px 24px"><div style="padding:10px 12px;background:#f9fafb;border:1px solid #e4e7ec;border-radius:6px;font-size:12px;line-height:1.5;color:#475467">'
+        f'<b>Information only.</b> {e(NOTE_BODY)}</div><div style="margin-top:10px;font-size:11px;color:#98a2b3">Created {e(doc["created"].replace("T", " ")[:16])} UTC by Netlens</div></td></tr>'
+    )
     parts.append("</table></td></tr></table></body></html>")
     return "".join(parts)
 
 
 def payload(doc: dict[str, Any]) -> dict[str, Any]:
     """The report for another system (a webhook, an automation platform): the whole document, flat and stable."""
-    return {"type": "netlens.analysis", "version": 1, "read_only": True, "report_id": doc["report_id"], "report_ref": doc["report_ref"], "incident_id": doc.get("incident_id"), "incident_ref": doc.get("incident_ref"),
-            "kind": doc["kind"], "title": doc["title"], "created": doc["created"], "devices": doc["devices"], "device_ids": doc["device_ids"], "window": doc.get("window"), "symptom": doc.get("symptom", ""),
-            "probable_cause": doc.get("probable_cause"), "summary": doc.get("words"), "summary_source": doc.get("words_source", "rules"), "chains": doc.get("chains", []), "findings": [{"level": f["level"], "text": f["text"], "probes": f["probes"], "unusual": f["unusual"], "weight": f["weight"]} for f in doc["findings"]],
-            "ruled_out": doc.get("ruled_out"), "notified": doc.get("notified", []), "links": doc["links"], "note": NOTE}
+    return {
+        "type": "netlens.analysis",
+        "version": 1,
+        "read_only": True,
+        "report_id": doc["report_id"],
+        "report_ref": doc["report_ref"],
+        "incident_id": doc.get("incident_id"),
+        "incident_ref": doc.get("incident_ref"),
+        "kind": doc["kind"],
+        "title": doc["title"],
+        "created": doc["created"],
+        "devices": doc["devices"],
+        "device_ids": doc["device_ids"],
+        "window": doc.get("window"),
+        "symptom": doc.get("symptom", ""),
+        "probable_cause": doc.get("probable_cause"),
+        "summary": doc.get("words"),
+        "summary_source": doc.get("words_source", "rules"),
+        "chains": doc.get("chains", []),
+        "findings": [
+            {
+                "level": f["level"],
+                "text": f["text"],
+                "probes": f["probes"],
+                "unusual": f["unusual"],
+                "weight": f["weight"],
+            }
+            for f in doc["findings"]
+        ],
+        "ruled_out": doc.get("ruled_out"),
+        "notified": doc.get("notified", []),
+        "links": doc["links"],
+        "note": NOTE,
+    }
 
 
 # ----------------------------------------------------------------------------- telling people and systems
@@ -341,13 +422,13 @@ def auto_analyse(conn, now: datetime | None = None) -> list[dict[str, Any]]:
     """Analyse the incidents that are old enough (or over) and have no report yet; announce the ones with something to say. Returns the new reports."""
     from app import incidents, licence
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     if not auto_enabled(conn) or not licence.allows(conn, "insights"):
         return []
     done = _done(conn)
     current = incidents.incidents(conn, 2, now=now)
     if get_setting(conn, DONE_KEY) is None:          # the first time: what already happened is history, not news (only incidents from now on are analysed by themselves)
-        old = [i["id"] for i in current if i["resolved"] or now - datetime.strptime(i["start"], STAMP).replace(tzinfo=timezone.utc) >= AUTO_AFTER]
+        old = [i["id"] for i in current if i["resolved"] or now - datetime.strptime(i["start"], STAMP).replace(tzinfo=UTC) >= AUTO_AFTER]
         set_setting(conn, DONE_KEY, json.dumps(old[-300:]))
         conn.commit()
         return []
@@ -355,7 +436,7 @@ def auto_analyse(conn, now: datetime | None = None) -> list[dict[str, Any]]:
     for inc in current:
         if inc["id"] in done:
             continue
-        started = datetime.strptime(inc["start"], STAMP).replace(tzinfo=timezone.utc)
+        started = datetime.strptime(inc["start"], STAMP).replace(tzinfo=UTC)
         if not inc["resolved"] and now - started < AUTO_AFTER:
             continue
         doc = create_for_incident(conn, inc["id"], "auto", now)
@@ -374,15 +455,12 @@ async def loop(db_path: str, interval: float = 60.0) -> None:
     await asyncio.sleep(45)
     while True:
         try:
-            conn = connect(db_path)
-            try:
+            with opened(db_path) as conn:
                 made = await asyncio.to_thread(auto_analyse, conn)
                 if made:
                     from app.notify.channels import process_channels
 
                     await process_channels(db_path)
-            finally:
-                conn.close()
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001

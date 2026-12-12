@@ -15,11 +15,19 @@ while its interface still exists. An installation that had its own list of range
 from __future__ import annotations
 
 import ipaddress
+import json
 import sqlite3
 from typing import Any
 
 from app.config import normalize_ranges
-from app.db import add_event, delete_setting, get_setting, insert_id, set_setting, utcnow
+from app.db import (
+    add_event,
+    delete_setting,
+    get_setting,
+    insert_id,
+    set_setting,
+    utcnow,
+)
 
 MAX_TRACKED_PREFIX = 30       # a /31 or a single address is not a network: a host that stops answering is a device that went offline
 QUIET_SCANS = 2               # scans in a row that look wrong before anything is said
@@ -213,7 +221,11 @@ def add(conn: sqlite3.Connection, cidr: str, name: str = "") -> int:
     row = _find(conn, cidr)
     if row is not None:
         raise ValueError(f"{cidr} is in the list already" + ("" if row["scan"] else ": tick Scan to use it"))
-    new = insert_id(conn, "INSERT INTO networks (cidr, name, source, scan, present, active, status, first_seen, low_scans) VALUES (?, ?, 'manual', 1, 0, 0, 'empty', ?, 0)", (cidr, name or None, utcnow()))
+    new = insert_id(
+        conn,
+        "INSERT INTO networks (cidr, name, source, scan, present, active, status, first_seen, low_scans) VALUES (?, ?, 'manual', 1, 0, 0, 'empty', ?, 0)",
+        (cidr, name or None, utcnow()),
+    )
     conn.commit()
     return int(new)
 
@@ -291,8 +303,6 @@ MAX_UNSEEN = 100
 def unseen_clients(conn: sqlite3.Connection) -> dict[str, Any]:
     """The clients a router, controller or DHCP server reports (a lease, a connected client) in a scanned network that the scan did not find: no device has
     that MAC address or that IP address. They are asleep, switched off, or they ignore every probe. Only listed, never added: the scan stays the source of devices."""
-    import json
-
     scanned = parse([r["cidr"] for r in conn.execute("SELECT cidr FROM networks WHERE scan = 1 AND (source != 'detected' OR present = 1)")], 32)
     if not scanned:
         return {"count": 0, "clients": []}

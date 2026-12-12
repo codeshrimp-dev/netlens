@@ -21,6 +21,7 @@ import secrets
 import sqlite3
 import struct
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app import vault
 from app.db import insert_id, utcnow
+from app.stamps import STAMP
 
 DIR_NAME = "recordings"
 MAX_PLAIN_BYTES = 20 * 1024 * 1024
@@ -60,7 +62,14 @@ class Recorder:
         self.plain = 0
         self.truncated = False
         self.failed = False
-        self.id = insert_id(conn, "INSERT INTO session_recordings (user, device_id, device, proto, started, status, file) VALUES (?,?,?,?,?, 'recording', '')", (user[:60], device_id, device[:120], proto, utcnow())) or 0
+        self.id = (
+            insert_id(
+                conn,
+                "INSERT INTO session_recordings (user, device_id, device, proto, started, status, file) VALUES (?,?,?,?,?, 'recording', '')",
+                (user[:60], device_id, device[:120], proto, utcnow()),
+            )
+            or 0
+        )
         conn.commit()
         self.name = f"{self.id}-{secrets.token_hex(6)}.rec"
         self.path = _dir(data_dir) / self.name
@@ -111,8 +120,15 @@ class Recorder:
         from app import audit
 
         row = self.conn.execute("SELECT * FROM session_recordings WHERE id = ?", (self.id,)).fetchone()
-        audit.record_by(self.conn, audit_user, ip, "WS", f"/api/recordings/{self.id}", 200,
-                        f"Recorded the terminal session #{self.id} of {row['user']} on {row['device']} ({row['proto'].upper()}, {row['bytes']} bytes of output{', cut at the size limit' if self.truncated else ''}); file sha256 {digest[:24]}…")
+        audit.record_by(
+            self.conn,
+            audit_user,
+            ip,
+            "WS",
+            f"/api/recordings/{self.id}",
+            200,
+            f"Recorded the terminal session #{self.id} of {row['user']} on {row['device']} ({row['proto'].upper()}, {row['bytes']} bytes of output{', cut at the size limit' if self.truncated else ''}); file sha256 {digest[:24]}…",
+        )
 
 
 def _read_frames(conn: sqlite3.Connection, data_dir: Path, row) -> tuple[list[list], bool, str]:
@@ -170,7 +186,7 @@ def get(conn: sqlite3.Connection, data_dir: Path, rec_id: int) -> dict[str, Any]
 def asciicast(conn: sqlite3.Connection, data_dir: Path, rec_id: int) -> str:
     """The recording as asciinema v2 text (one header line, then [time, "o", text] lines), for tools that play it."""
     rec = get(conn, data_dir, rec_id)
-    started = int(time.mktime(time.strptime(rec["started"], "%Y-%m-%dT%H:%M:%SZ")))
+    started = int(time.mktime(time.strptime(rec["started"], STAMP)))
     lines = [json.dumps({"version": 2, "width": 120, "height": 30, "timestamp": started, "title": f"{rec['user']} on {rec['device']}"})]
     lines += [json.dumps([f[0], "o", f[2]]) for f in rec["frames"] if f[1] == "o"]
     return "\n".join(lines) + "\n"
@@ -191,9 +207,7 @@ def delete(conn: sqlite3.Connection, data_dir: Path, rec_id: int) -> bool:
 
 def prune(conn: sqlite3.Connection, data_dir: Path, days: int) -> int:
     """Delete recordings older than `days` (and files that no row knows)."""
-    from datetime import datetime, timedelta, timezone
-
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = (datetime.now(UTC) - timedelta(days=days)).strftime(STAMP)
     gone = 0
     for row in conn.execute("SELECT id FROM session_recordings WHERE started < ? AND status != 'recording'", (cutoff,)).fetchall():
         gone += 1 if delete(conn, data_dir, row["id"]) else 0

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.hostprobe import analyze, baseline, parse, scripts, service
@@ -47,7 +47,7 @@ def plan(symptom: str | None, metrics: list[str] | None = None) -> list[str]:
 
 
 def _epoch(stamp: str) -> float:
-    return datetime.strptime(stamp, service.STAMP).replace(tzinfo=timezone.utc).timestamp()
+    return datetime.strptime(stamp, service.STAMP).replace(tzinfo=UTC).timestamp()
 
 
 def _pick(conn, device_id: int, probe: str, around: tuple[float, float] | None, now: float) -> dict[str, Any] | None:
@@ -67,7 +67,7 @@ def _pick(conn, device_id: int, probe: str, around: tuple[float, float] | None, 
 
 def _storage_evidence(conn, device_id: int, name: str, around: tuple[float, float] | None, now: float) -> list[dict[str, Any]]:
     out = []
-    iso = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime(service.STAMP)
+    iso = lambda t: datetime.fromtimestamp(t, UTC).strftime(service.STAMP)
     if around:
         found = service.explain(conn, device_id, iso(around[0]), iso(around[1]))
     else:
@@ -87,7 +87,17 @@ def _storage_evidence(conn, device_id: int, name: str, around: tuple[float, floa
         tags = ["disk_full", "disk_growth"]
         if top["kind"] == "container log":
             tags.append(f"log_growth:{top['path']}")
-        out.append(analyze.ev("storage", "cause", 85, first, tags, private=True, llm_text=f"Probable cause: on {name} one {top['kind']} grew by {parse.nice_bytes(top['bytes'])} {span} (names withheld)."))
+        out.append(
+            analyze.ev(
+                "storage",
+                "cause",
+                85,
+                first,
+                tags,
+                private=True,
+                llm_text=f"Probable cause: on {name} one {top['kind']} grew by {parse.nice_bytes(top['bytes'])} {span} (names withheld).",
+            )
+        )
         for g, line in zip(found["growth"][1:3], lines[1:]):
             tags = [f"log_growth:{g['path']}"] if g["kind"] == "container log" else []
             out.append(analyze.ev("storage", "fact", 50, f"Also on {name}: {line[0].lower() + line[1:]}.", tags, private=True,
@@ -101,8 +111,24 @@ def _storage_evidence(conn, device_id: int, name: str, around: tuple[float, floa
         if full and not out:
             m = full[0]
             top = [d for d in m["dirs"] if d["path"] != m["mount"]][:2]
-            out.append(analyze.ev("storage", "warn", 60, f"{m['mount']} is {round(100 * m['used'] / m['size'])}% full" + (f"; the biggest folders are {top[0]['path']} ({parse.nice_bytes(top[0]['bytes'])})" + (f" and {top[1]['path']}" if len(top) > 1 else "") if top else "") + ".",
-                                  ["disk_full"], private=True, llm_text=f"{m['mount']} is {round(100 * m['used'] / m['size'])}% full (names withheld)."))
+            out.append(
+                analyze.ev(
+                    "storage",
+                    "warn",
+                    60,
+                    f"{m['mount']} is {round(100 * m['used'] / m['size'])}% full"
+                    + (
+                        f"; the biggest folders are {top[0]['path']} ({parse.nice_bytes(top[0]['bytes'])})"
+                        + (f" and {top[1]['path']}" if len(top) > 1 else "")
+                        if top
+                        else ""
+                    )
+                    + ".",
+                    ["disk_full"],
+                    private=True,
+                    llm_text=f"{m['mount']} is {round(100 * m['used'] / m['size'])}% full (names withheld).",
+                )
+            )
         elif full:
             for e in out:
                 if "disk_full" not in e["tags"]:
@@ -151,7 +177,16 @@ def findings(result: dict[str, Any], name: str) -> list[dict[str, Any]]:
     """The report as findings in the form the investigation uses: {"level", "text", "private", "llm_text"}."""
     out = []
     for i, c in enumerate(result["chains"][:2]):
-        out.append({"level": "cause", "text": f"Probable cause: {c['text']}", "private": c["private"], "llm_text": f"Probable cause: {c['llm_text']}" if c.get("llm_text") else None, "probes": c["probes"], "weight": c["weight"]})
+        out.append(
+            {
+                "level": "cause",
+                "text": f"Probable cause: {c['text']}",
+                "private": c["private"],
+                "llm_text": f"Probable cause: {c['llm_text']}" if c.get("llm_text") else None,
+                "probes": c["probes"],
+                "weight": c["weight"],
+            }
+        )
     for e in sorted(result["evidence"], key=lambda e: -e["weight"]):
         if any(t.startswith("ok:") for t in e["tags"]) or (e["level"] == "fact" and e["weight"] < 25 and "cannot_read" not in e["tags"]):
             continue
@@ -185,8 +220,17 @@ def diagnose(conn, device_id: int, symptom: str | None = None, now: float | None
     probes = plan(symptom)
     res = analyze_device(conn, device_id, name, probes, None, now)
     fl = findings(res, name)
-    return {"device_id": device_id, "device": name, "symptom": symptom or "", "probes": probes, "taken": res["taken"], "missing": res["missing"], "chains": [{k: c[k] for k in ("text", "weight", "probes", "private", "llm_text")} for c in res["chains"]],
-            "findings": fl, "cause": fl[0]["text"] if fl and fl[0]["level"] == "cause" else None}
+    return {
+        "device_id": device_id,
+        "device": name,
+        "symptom": symptom or "",
+        "probes": probes,
+        "taken": res["taken"],
+        "missing": res["missing"],
+        "chains": [{k: c[k] for k in ("text", "weight", "probes", "private", "llm_text")} for c in res["chains"]],
+        "findings": fl,
+        "cause": fl[0]["text"] if fl and fl[0]["level"] == "cause" else None,
+    }
 
 
 async def diagnose_live(db_path: str, device_id: int, symptom: str | None, actor=None, probes: list[str] | None = None) -> dict[str, Any]:

@@ -16,9 +16,11 @@ assignment that would create a loop is skipped in favour of the next candidate.
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any
 
 # lower number = stronger
 SOURCE_RANK = {"manual": 0, "hypervisor": 1, "uplink": 2, "guess": 3, "route": 4, "gateway": 5}
@@ -191,8 +193,6 @@ def load_hierarchy(conn: sqlite3.Connection) -> tuple[dict[int, dict], dict[int,
 
 def _guest_nodes(conn: sqlite3.Connection, devices: dict) -> list[dict[str, Any]]:
     """Containers and apps a plugin reports that are not a device of their own (a virtual machine is one, or has not been seen)."""
-    import json
-
     out = []
     for r in conn.execute(
         """SELECT plugin_id, guest_id, name, kind, status, host_device_id, details FROM hypervisor_guests

@@ -7,20 +7,57 @@ import json
 import logging
 import sqlite3
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from app import containers, imageupdates, linkgroups, usagecfg
-from app.db import Error as db_Error, add_event, connect, delete_setting, get_setting, set_setting, utcnow
-from app.plugins.contract import ContractError, clean_config, default_config, migrate_servers, missing_required, validate_output
+from app.db import Error as db_Error
+from app.db import (
+    add_event,
+    connect,
+    delete_setting,
+    get_setting,
+    opened,
+    set_setting,
+    utcnow,
+)
 from app.plugins import enrich, reach, runs
-from app.plugins.enrich import device_lookup, record_client_hints, record_client_links, record_firewall, record_router_names, record_node_health, record_switch_ports, record_usage, record_wifi
-from app.plugins.matching import match_hypervisor, norm_mac, topology_links
+from app.plugins.contract import (
+    ContractError,
+    clean_config,
+    default_config,
+    migrate_servers,
+    missing_required,
+    validate_output,
+)
+from app.plugins.enrich import (
+    device_lookup,
+    record_client_hints,
+    record_client_links,
+    record_firewall,
+    record_node_health,
+    record_router_names,
+    record_switch_ports,
+    record_usage,
+    record_wifi,
+)
+from app.plugins.matching import match_hypervisor, topology_links
 from app.plugins.registry import Plugin, discover
 from app.plugins.runner import PluginRunError, run_subprocess
 
 log = logging.getLogger(__name__)
-KIND_ORDER = {"hypervisor": 0, "topology": 1, "proxy": 2, "dns": 3, "backup": 4, "inventory": 5, "vulnerability": 6, "storage": 7, "metrics": 8}   # a backup plugin is matched against the guests, so it runs after the hypervisors  # hypervisor links first: they rank higher in the hierarchy anyway
+KIND_ORDER = {
+    "hypervisor": 0,
+    "topology": 1,
+    "proxy": 2,
+    "dns": 3,
+    "backup": 4,
+    "inventory": 5,
+    "vulnerability": 6,
+    "storage": 7,
+    "metrics": 8,
+}  # a backup plugin is matched against the guests, so it runs after the hypervisors  # hypervisor links first: they rank higher in the hierarchy anyway
 
 
 def source_of(plugin_id: str) -> str:
@@ -349,22 +386,16 @@ class PluginService:
         if kind == "topology":
             from app import usagecfg
 
-            conn = connect(self.db_path)
-            try:
+            with opened(self.db_path) as conn:
                 from app import airspace
 
                 return {**config, "collect_usage": usagecfg.enabled(conn), "wifi_scan_due": airspace.scan_due(conn, plugin.id)}
-            finally:
-                conn.close()
         if kind != "dns":
             return config
         from app.dns.service import plugin_config_extra
 
-        conn = connect(self.db_path)
-        try:
+        with opened(self.db_path) as conn:
             return {**config, **plugin_config_extra(conn)}
-        finally:
-            conn.close()
 
     async def _call(self, plugin: Plugin, action: str, config: dict, payload=None):
         config = self._with_extras(plugin, config)
@@ -382,11 +413,8 @@ class PluginService:
         """Hand approved changes to a DNS plugin. Raises PluginRunError / ContractError; per-change failures are in the results."""
         from app.plugins.contract import validate_dns_results
 
-        conn = connect(self.db_path)
-        try:
+        with opened(self.db_path) as conn:
             config = get_state(conn, plugin)["config"]
-        finally:
-            conn.close()
         raw = await self._call(plugin, "apply", config, payload=changes)
         return validate_dns_results(raw, [c["id"] for c in changes])
 
@@ -401,8 +429,7 @@ class PluginService:
         plugin = self.plugins().get(plugin_id)
         if plugin is None or plugin.manifest is None:
             return {"error": plugin.problem if plugin else "no such plugin", "auth_failed": False}
-        conn = connect(self.db_path)
-        try:
+        with opened(self.db_path) as conn:
             state = get_state(conn, plugin)
             missing = missing_required(plugin.manifest, state["config"])
             if missing:
@@ -434,7 +461,8 @@ class PluginService:
             summary = apply_plugin(conn, plugin)
             if plugin.manifest["kind"] == "dns":
                 try:  # the grace clock and the generated names are kept per scan, not when somebody looks at the page
-                    from app.dns.service import get_settings as dns_settings, make_plan
+                    from app.dns.service import get_settings as dns_settings
+                    from app.dns.service import make_plan
 
                     if dns_settings(conn)["networks"].strip():       # nothing to plan until a network and zone are set
                         plan = make_plan(conn, plugin.id, data, persist=True)
@@ -471,8 +499,6 @@ class PluginService:
             set_status(conn, plugin.id, ok=True, **summary)
             runs.record(conn, plugin.id, True, (time.monotonic() - started) * 1000)
             return summary
-        finally:
-            conn.close()
 
     def _ask_registries(self, data: dict) -> None:
         """Look up the images of the containers just fetched (answers are cached, so most syncs ask nobody). Never fails a sync."""
@@ -485,11 +511,8 @@ class PluginService:
             conn.close()
 
     def reapply(self, plugin: Plugin) -> None:
-        conn = connect(self.db_path)
-        try:
+        with opened(self.db_path) as conn:
             apply_plugin(conn, plugin)
-        finally:
-            conn.close()
 
     async def after_scan(self) -> None:
         """Scan hook: refresh every enabled plugin, then put back the links the scan's inference just replaced.
@@ -497,8 +520,7 @@ class PluginService:
         A plugin whose last attempt was a refused login is not asked again until the user saves or syncs it (so a
         wrong password cannot get an account locked). A plugin waiting for a host that is offline is only tried once an hour, and at once when the host is back. A failing plugin keeps its last good links.
         """
-        conn = connect(self.db_path)
-        try:
+        with opened(self.db_path) as conn:
             enabled = []
             for plugin in sorted(self.plugins().values(), key=lambda p: KIND_ORDER.get((p.manifest or {}).get("kind"), 9)):
                 if plugin.manifest is None:
@@ -507,8 +529,6 @@ class PluginService:
                     status = get_status(conn, plugin.id) or {}
                     paused = bool(status.get("auth_failed")) or (status.get("reason") == reach.HOST_DOWN and not reach.due_again(conn, status))
                     enabled.append((plugin, paused))
-        finally:
-            conn.close()
         for plugin, paused in enabled:
             ok = False
             if not paused:
@@ -525,5 +545,3 @@ class PluginService:
                 self.reapply(plugin)
 
 
-async def plugins_after_scan(db_path: str, data_dir: Path | str | None = None) -> None:
-    await PluginService(db_path, data_dir).after_scan()

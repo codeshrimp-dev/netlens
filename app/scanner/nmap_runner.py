@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from app.scanner.options import ScanOptions, option_args
 
 if TYPE_CHECKING:
-    from app.config import is_scannable_range
+    pass
 
 
 class ScanError(RuntimeError):
@@ -195,7 +195,7 @@ async def run_nmap(
 
     try:
         stdout, stderr = await asyncio.wait_for(run(), timeout=timeout)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         process.kill()
         raise ScanError("nmap timed out")
     except asyncio.CancelledError:  # the user cancelled the scan: do not leave nmap running

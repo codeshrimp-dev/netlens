@@ -4,14 +4,14 @@ investigation of an incident. Same shape as app/ask_more.py: a read-only tool, t
 from __future__ import annotations
 
 import re
-import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from app import ask
-from app.ask import LIMIT, _days
+from app.ask import _days
 from app.db import main_file
+from app.stamps import STAMP
 
 
 def t_vulnerabilities(conn, args, now=None) -> dict:
@@ -54,7 +54,13 @@ def t_traffic(conn, args, now=None) -> dict:
     d = t["devices"]
     if d.get("now"):
         peak = lambda pts: max((p[1] for p in pts), default=0)
-        out["devices"] = {"count": d["count"], "in_mbps_now": _mbps(d["now"]["rx"]), "out_mbps_now": _mbps(d["now"]["tx"]), "in_mbps_peak": round(peak(d["rx"]) / 1e6, 2), "out_mbps_peak": round(peak(d["tx"]) / 1e6, 2)}
+        out["devices"] = {
+            "count": d["count"],
+            "in_mbps_now": _mbps(d["now"]["rx"]),
+            "out_mbps_now": _mbps(d["now"]["tx"]),
+            "in_mbps_peak": round(peak(d["rx"]) / 1e6, 2),
+            "out_mbps_peak": round(peak(d["tx"]) / 1e6, 2),
+        }
     w = t.get("wan")
     if w:
         out["internet"] = {"device": w["device"], "interface": w["label"], "in_mbps_now": _mbps(w["now"]["rx"]), "out_mbps_now": _mbps(w["now"]["tx"]),
@@ -68,10 +74,14 @@ def r_traffic(r: dict) -> str:
     parts = []
     if r["internet"]:
         i = r["internet"]
-        parts.append(f"Internet ({i['device']} {i['interface']}): {i['in_mbps_now']} Mbit/s in and {i['out_mbps_now']} out now; peaks {i['in_mbps_peak']} in and {i['out_mbps_peak']} out over {r['range']}.")
+        parts.append(
+            f"Internet ({i['device']} {i['interface']}): {i['in_mbps_now']} Mbit/s in and {i['out_mbps_now']} out now; peaks {i['in_mbps_peak']} in and {i['out_mbps_peak']} out over {r['range']}."
+        )
     if r["devices"]:
         d = r["devices"]
-        parts.append(f"The {d['count']} monitored devices together: {d['in_mbps_now']} Mbit/s in and {d['out_mbps_now']} out now; peaks {d['in_mbps_peak']} and {d['out_mbps_peak']} over {r['range']}.")
+        parts.append(
+            f"The {d['count']} monitored devices together: {d['in_mbps_now']} Mbit/s in and {d['out_mbps_now']} out now; peaks {d['in_mbps_peak']} and {d['out_mbps_peak']} over {r['range']}."
+        )
     return " ".join(parts)
 
 
@@ -99,13 +109,11 @@ def r_notifications(r: dict) -> str:
 
 def t_muted(conn, args, now=None) -> dict:
     """Events that were recorded but not sent, and the alert rules behind them: the answer to "why was I not told?"."""
-    from datetime import timedelta
-
     from app import alertrules
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     days = _days(args.get("days"), 1)
-    since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (now - timedelta(days=days)).strftime(STAMP)
     needle = str(args.get("device") or "").strip().lower()
     rows = conn.execute("SELECT e.ts, e.kind, e.detail, e.maintenance, COALESCE(d.custom_name, d.hostname, d.primary_ip) AS name FROM events e LEFT JOIN devices d ON d.id = e.device_id "
                         "WHERE e.ts >= ? AND e.maintenance IS NOT NULL ORDER BY e.id DESC LIMIT 400", (since,)).fetchall()
@@ -121,7 +129,11 @@ def t_muted(conn, args, now=None) -> dict:
 
 def r_muted(r: dict) -> str:
     if not r["held_back"]:
-        return f"Nothing was held back in the last {r['days']} day(s): every event that was recorded was also sent." + (f" There are {len(r['rules'])} alert rule(s) (Settings → Notifications → Alert rules)." if r["rules"] else "")
+        return f"Nothing was held back in the last {r['days']} day(s): every event that was recorded was also sent." + (
+            f" There are {len(r['rules'])} alert rule(s) (Settings → Notifications → Alert rules)."
+            if r["rules"]
+            else ""
+        )
     text = f"{r['held_back']} event(s) were recorded but not sent in the last {r['days']} day(s): " + "; ".join(f"{x['events']} by {x['reason']}" for x in r["by_reason"]) + "."
     if r["examples"]:
         text += " For example: " + "; ".join(f"{e['device'] or 'something'} ({e['kind'].replace('_', ' ')})" for e in r["examples"][:3]) + "."
@@ -202,7 +214,8 @@ def r_investigate(r: dict) -> str:
 
 def t_storage_use(conn, args, now=None) -> dict:
     """What uses the disk space of a host, from its storage snapshots (Settings → Host probes)."""
-    from app.hostprobe import parse, service as probes
+    from app.hostprobe import parse
+    from app.hostprobe import service as probes
 
     name = str(args.get("device") or "").strip().lower()
     rows = conn.execute("SELECT id, COALESCE(custom_name, hostname, primary_ip) AS n FROM devices").fetchall()
@@ -222,9 +235,19 @@ def t_storage_use(conn, args, now=None) -> dict:
     mounts = []
     for m in data["mounts"][:3]:
         top = [d for d in m["dirs"] if d["path"] != m["mount"]][:6]
-        mounts.append({"mount": m["mount"], "used_pct": round(100 * m["used"] / m["size"]) if m["size"] else None, "used": parse.nice_bytes(m["used"]),
-                       "biggest": [{"path": d["path"], "size": parse.nice_bytes(d["bytes"])} for d in top], "big_files": [{"path": f["path"], "size": parse.nice_bytes(f["bytes"])} for f in m["files"][:4]]})
-    docker = [{"container": c["name"], "log": parse.nice_bytes(c["log_bytes"]), "layer": parse.nice_bytes(c["layer_bytes"])} for c in sorted(data["docker"]["containers"], key=lambda c: -(c["log_bytes"] + c["layer_bytes"]))[:4]]
+        mounts.append(
+            {
+                "mount": m["mount"],
+                "used_pct": round(100 * m["used"] / m["size"]) if m["size"] else None,
+                "used": parse.nice_bytes(m["used"]),
+                "biggest": [{"path": d["path"], "size": parse.nice_bytes(d["bytes"])} for d in top],
+                "big_files": [{"path": f["path"], "size": parse.nice_bytes(f["bytes"])} for f in m["files"][:4]],
+            }
+        )
+    docker = [
+        {"container": c["name"], "log": parse.nice_bytes(c["log_bytes"]), "layer": parse.nice_bytes(c["layer_bytes"])}
+        for c in sorted(data["docker"]["containers"], key=lambda c: -(c["log_bytes"] + c["layer_bytes"]))[:4]
+    ]
     first = probes.snapshots(conn, pick["id"], 40)
     grew = None
     older = next((x for x in first[1:] if x["ok"]), None)
@@ -277,7 +300,7 @@ def _device_pick(conn, name: str):
 
 def t_host_activity(conn, args, now=None) -> dict:
     """What the host probes saw on one host (processor, memory, network, applications, changes, scheduled jobs, hardware, security) and the probable cause."""
-    from app.hostprobe import diagnose, service as probes
+    from app.hostprobe import diagnose
 
     name = str(args.get("device") or "").strip().lower()
     symptom = str(args.get("symptom") or "").strip()
@@ -300,14 +323,21 @@ def t_host_activity(conn, args, now=None) -> dict:
     allow = svc._load(conn)["names_to_llm"]
     hide = model and not allow
     pick_text = lambda f: (f.get("llm_text") or "A finding with names was withheld.") if f.get("private") and hide else f["text"]
-    return {"device": rep["device"], "looked_at": rep["taken"], "not_yet_looked_at": rep["missing"], "probable_cause": [(c.get("llm_text") or "A cause with names was withheld.") if c["private"] and hide else c["text"] for c in rep["chains"]],
-            "findings": [{"level": f["level"], "text": pick_text(f)} for f in rep["findings"]]}
+    return {
+        "device": rep["device"],
+        "looked_at": rep["taken"],
+        "not_yet_looked_at": rep["missing"],
+        "probable_cause": [
+            (c.get("llm_text") or "A cause with names was withheld.") if c["private"] and hide else c["text"]
+            for c in rep["chains"]
+        ],
+        "findings": [{"level": f["level"], "text": pick_text(f)} for f in rep["findings"]],
+    }
 
 
 def t_interface_errors(conn, args, now=None) -> dict:
     """Errors and dropped packets on network interfaces, of every host at once: the counters of the read-only host probes (a Linux or Windows host)
     and the error rate of switch ports and SNMP interfaces. Answers "which systems have errors on eth0" without naming a host."""
-    import json as _json
 
     from app import tsdb
     from app.hostprobe import service as probes
@@ -332,7 +362,7 @@ def t_interface_errors(conn, args, now=None) -> dict:
                 found.append({"device": name, "interface": n["name"], "errors": n["rx_err_total"] + n["tx_err_total"], "dropped": n["rx_drop_total"] + n["tx_drop_total"],
                               "percent_of_packets": round(100 * bad / pk, 2) if pk else None, "since_boot": True, "source": "host probe", "seen": snap["taken"]})
     store = tsdb.for_conn(conn)
-    stamp = int((now or datetime.now(timezone.utc)).timestamp())
+    stamp = int((now or datetime.now(UTC)).timestamp())
     for did, series in (store.metrics_of_many("device", [i for i in names if keep is None or i in keep]) if store else {}).items():
         if only and only not in (names.get(did) or "").lower():
             continue
@@ -359,7 +389,11 @@ def r_interface_errors(r: dict) -> str:
         if "errors_per_second" in f:
             parts.append(f"{f['device']} {f['interface']}: {f['errors_per_second']} errors/s now")
         else:
-            parts.append(f"{f['device']} {f['interface']}: {f['errors']} errors, {f['dropped']} dropped" + (f" ({f['percent_of_packets']}% of packets)" if f["percent_of_packets"] is not None else "") + " since the host started")
+            parts.append(
+                f"{f['device']} {f['interface']}: {f['errors']} errors, {f['dropped']} dropped"
+                + (f" ({f['percent_of_packets']}% of packets)" if f["percent_of_packets"] is not None else "")
+                + " since the host started"
+            )
     return f"{len(rows)} of {r['hosts_with_interface_data']} systems have errors or dropped packets{where}: " + "; ".join(parts) + "."
 
 
@@ -429,21 +463,71 @@ def r_storage_use(r: dict) -> str:
 
 
 TOOLS = {
-    "interface_errors": (t_interface_errors, "ERRORS AND DROPPED PACKETS on network interfaces of ALL hosts at once (host probes, switch ports, SNMP). Use for 'which systems have errors or drops on eth0', 'any bad cable or port', 'packet loss on the network cards'. args: interface (optional, such as eth0), device (optional name)"),
-    "vulnerabilities": (t_vulnerabilities, "security weaknesses found by the vulnerability scanners (Greenbone, Tenable ...): counts by severity, known-exploited ones, the worst devices and the critical findings. args: none"),
-    "traffic": (t_traffic, "network traffic: bandwidth in and out now and the peak, of the internet line and of the monitored devices together. args: range (1h, 6h, 24h or 7d)"),
-    "muted": (t_muted, "events that were RECORDED BUT NOT SENT (muted by an alert rule, a maintenance window or a snooze) and the alert rules: the answer to 'why was I not told about X'. args: device (optional name), days (1-30)"),
-    "notifications": (t_notifications, "who is told about what: the alert channels (e-mail, Telegram ...) and the kinds of event that nobody would hear about. args: none"),
-    "coverage": (t_coverage, "which hosts are monitored and how: which can be reached over SSH or WinRM but have no health monitor, which monitors cannot log in, where the read-only probes are on and where their script is old. args: none"),
+    "interface_errors": (
+        t_interface_errors,
+        "ERRORS AND DROPPED PACKETS on network interfaces of ALL hosts at once (host probes, switch ports, SNMP). Use for 'which systems have errors or drops on eth0', 'any bad cable or port', 'packet loss on the network cards'. args: interface (optional, such as eth0), device (optional name)",
+    ),
+    "vulnerabilities": (
+        t_vulnerabilities,
+        "security weaknesses found by the vulnerability scanners (Greenbone, Tenable ...): counts by severity, known-exploited ones, the worst devices and the critical findings. args: none",
+    ),
+    "traffic": (
+        t_traffic,
+        "network traffic: bandwidth in and out now and the peak, of the internet line and of the monitored devices together. args: range (1h, 6h, 24h or 7d)",
+    ),
+    "muted": (
+        t_muted,
+        "events that were RECORDED BUT NOT SENT (muted by an alert rule, a maintenance window or a snooze) and the alert rules: the answer to 'why was I not told about X'. args: device (optional name), days (1-30)",
+    ),
+    "notifications": (
+        t_notifications,
+        "who is told about what: the alert channels (e-mail, Telegram ...) and the kinds of event that nobody would hear about. args: none",
+    ),
+    "coverage": (
+        t_coverage,
+        "which hosts are monitored and how: which can be reached over SSH or WinRM but have no health monitor, which monitors cannot log in, where the read-only probes are on and where their script is old. args: none",
+    ),
     "oncall": (t_oncall, "who is on call now and the coming shifts. args: none"),
-    "system_log": (t_system_log, "warnings and errors in Netlens' own log (why a sync, a monitor or a notification failed). args: level (warning or error)"),
-    "storage_use": (t_storage_use, "WHAT USES the disk space of a host (needs Storage inspection on that device): the biggest directories and files, Docker logs and layers, files deleted but still open, and what grew since the previous snapshot. args: device (name, optional)"),
-    "storage_map": (t_storage_map, "WHERE THE DATA LIVES across the whole network (the storage map): per device its pools, disks and shares with size, capacity and growth over 30 days, what fills up first, the biggest folders and shares, data without a known backup, and what kind of data (media, backups, VM disks ...). Use for 'where does my data live', 'which storage fills up first', 'how much storage do we use', 'what is growing'. args: none"),
-    "analysis": (t_analysis, "an ANALYSIS REPORT of the digital engineer by id (AR-12), or the analysis of an incident by its id (INC-345), or the newest one: probable cause, findings, what was ruled out. Information only. args: ref (AR-12, INC-345 or empty)"),
-    "host_activity": (t_host_activity, "WHAT IS GOING ON on one host according to the read-only host probes: what uses the processor, memory and network, which applications or containers are failing or restarting, what changed or was scheduled lately, hardware and security state, chained into a probable cause. Use for 'why is X slow', 'what is using the CPU/memory/network on X', 'why did X restart'. args: device (name), symptom (optional words such as slow, memory, network, restart)"),
-    "investigate": (t_investigate, "ROOT CAUSE of the latest incident (or of one device's): what started it, which device moved first, what was running at the time, what else broke, whether anybody was told. args: device (optional name), days (1-30)"),
+    "system_log": (
+        t_system_log,
+        "warnings and errors in Netlens' own log (why a sync, a monitor or a notification failed). args: level (warning or error)",
+    ),
+    "storage_use": (
+        t_storage_use,
+        "WHAT USES the disk space of a host (needs Storage inspection on that device): the biggest directories and files, Docker logs and layers, files deleted but still open, and what grew since the previous snapshot. args: device (name, optional)",
+    ),
+    "storage_map": (
+        t_storage_map,
+        "WHERE THE DATA LIVES across the whole network (the storage map): per device its pools, disks and shares with size, capacity and growth over 30 days, what fills up first, the biggest folders and shares, data without a known backup, and what kind of data (media, backups, VM disks ...). Use for 'where does my data live', 'which storage fills up first', 'how much storage do we use', 'what is growing'. args: none",
+    ),
+    "analysis": (
+        t_analysis,
+        "an ANALYSIS REPORT of the digital engineer by id (AR-12), or the analysis of an incident by its id (INC-345), or the newest one: probable cause, findings, what was ruled out. Information only. args: ref (AR-12, INC-345 or empty)",
+    ),
+    "host_activity": (
+        t_host_activity,
+        "WHAT IS GOING ON on one host according to the read-only host probes: what uses the processor, memory and network, which applications or containers are failing or restarting, what changed or was scheduled lately, hardware and security state, chained into a probable cause. Use for 'why is X slow', 'what is using the CPU/memory/network on X', 'why did X restart'. args: device (name), symptom (optional words such as slow, memory, network, restart)",
+    ),
+    "investigate": (
+        t_investigate,
+        "ROOT CAUSE of the latest incident (or of one device's): what started it, which device moved first, what was running at the time, what else broke, whether anybody was told. args: device (optional name), days (1-30)",
+    ),
 }
-RENDERERS = {"interface_errors": r_interface_errors, "analysis": r_analysis, "host_activity": r_host_activity, "storage_use": r_storage_use, "storage_map": r_storage_map, "vulnerabilities": r_vulnerabilities, "traffic": r_traffic, "muted": r_muted, "notifications": r_notifications, "oncall": r_oncall, "coverage": r_coverage, "system_log": r_system_log, "investigate": r_investigate}
+RENDERERS = {
+    "interface_errors": r_interface_errors,
+    "analysis": r_analysis,
+    "host_activity": r_host_activity,
+    "storage_use": r_storage_use,
+    "storage_map": r_storage_map,
+    "vulnerabilities": r_vulnerabilities,
+    "traffic": r_traffic,
+    "muted": r_muted,
+    "notifications": r_notifications,
+    "oncall": r_oncall,
+    "coverage": r_coverage,
+    "system_log": r_system_log,
+    "investigate": r_investigate,
+}
 PRESETS = [
     {"id": "nicerrors", "text": "Which systems have errors or dropped packets on their network interface?", "tool": "interface_errors", "args": {}},
     {"id": "coverage", "text": "Which hosts are not monitored yet?", "tool": "coverage", "args": {}},
@@ -457,18 +541,45 @@ PRESETS = [
     {"id": "log", "text": "Are there errors in the Netlens log?", "tool": "system_log", "args": {"level": "error"}},
 ]
 RULES = [
-    ("interface_errors", r"(errors?|dropped|drops?|discards?|collisions?|packet loss).{0,50}(interfaces?|nics?|network cards?|\beth\d|\bens\d+|\benp\w+|ports?)\b|(interfaces?|nics?|\beth\d|\bens\d+|\benp\w+|ports?).{0,40}(errors?|drop(s|ped|ping)?|discards?|packet loss)|dropped packets|bad cable"),
+    (
+        "interface_errors",
+        r"(errors?|dropped|drops?|discards?|collisions?|packet loss).{0,50}(interfaces?|nics?|network cards?|\beth\d|\bens\d+|\benp\w+|ports?)\b|(interfaces?|nics?|\beth\d|\bens\d+|\benp\w+|ports?).{0,40}(errors?|drop(s|ped|ping)?|discards?|packet loss)|dropped packets|bad cable",
+    ),
     ("analysis", r"\b(inc|ar)-\d+\b|analysis report|latest analysis|the report of (the )?incident"),
-    ("host_activity", r"why is .{0,40}(slow|sluggish|laggy|unresponsive|hanging|overloaded|busy)|what('s| is| are) (using|eating|hogging|consuming|taking) .{0,20}(cpu|processor|memory|ram|bandwidth|network)|what('s| is) (going on|wrong|happening) (on|with) |why did .{0,40}(restart|reboot|crash)|what('s| is| are) (killing|crashing)|(cpu|memory|ram|network) (usage|hog|hogs|spike)|who is using the (cpu|memory|network|bandwidth)|diagnos"),
-    ("storage_use", r"what (is|are|was|has been) (using|taking|eating|filling|consuming|hogging)\b.{0,30}(space|disk|storage)|where (did|does|is) (the |my )?(disk|space|storage).{0,20}(go|going|gone)|what filled|(biggest|largest) (files?|folders?|directories|dirs?)|disk space (is )?(used|taken|used up) by|what.{0,12}(uses|using) (the )?(disk|space)"),
-    ("storage_map", r"where (does|do|is|are) (the |my |our |all )?(data|files|storage)\b.{0,20}(live|sit|stored|kept|located)|storage map|(fills?|filling|will be full|run out).{0,20}first|which (pool|disk|nas|storage|volume|share)s? .{0,20}(fill(s|ing)? up|growing|grows)|how much (storage|disk space|space) (do|does|are|is) (we|i|my|our)|(data|storage|what).{0,30}(no|without a?) (known )?backup|(fastest|most) growing (data|storage|folders?|shares?)|storage (overview|growth)"),
-    ("investigate", r"root cause|investigat|what caused|cause of|post-?mortem|what went wrong|why did .{0,40}(stop|fail|crash|go down|go offline|jump|spike|slow)|why was .{0,40}(slow|full|overloaded|busy)"),
+    (
+        "host_activity",
+        r"why is .{0,40}(slow|sluggish|laggy|unresponsive|hanging|overloaded|busy)|what('s| is| are) (using|eating|hogging|consuming|taking) .{0,20}(cpu|processor|memory|ram|bandwidth|network)|what('s| is) (going on|wrong|happening) (on|with) |why did .{0,40}(restart|reboot|crash)|what('s| is| are) (killing|crashing)|(cpu|memory|ram|network) (usage|hog|hogs|spike)|who is using the (cpu|memory|network|bandwidth)|diagnos",
+    ),
+    (
+        "storage_use",
+        r"what (is|are|was|has been) (using|taking|eating|filling|consuming|hogging)\b.{0,30}(space|disk|storage)|where (did|does|is) (the |my )?(disk|space|storage).{0,20}(go|going|gone)|what filled|(biggest|largest) (files?|folders?|directories|dirs?)|disk space (is )?(used|taken|used up) by|what.{0,12}(uses|using) (the )?(disk|space)",
+    ),
+    (
+        "storage_map",
+        r"where (does|do|is|are) (the |my |our |all )?(data|files|storage)\b.{0,20}(live|sit|stored|kept|located)|storage map|(fills?|filling|will be full|run out).{0,20}first|which (pool|disk|nas|storage|volume|share)s? .{0,20}(fill(s|ing)? up|growing|grows)|how much (storage|disk space|space) (do|does|are|is) (we|i|my|our)|(data|storage|what).{0,30}(no|without a?) (known )?backup|(fastest|most) growing (data|storage|folders?|shares?)|storage (overview|growth)",
+    ),
+    (
+        "investigate",
+        r"root cause|investigat|what caused|cause of|post-?mortem|what went wrong|why did .{0,40}(stop|fail|crash|go down|go offline|jump|spike|slow)|why was .{0,40}(slow|full|overloaded|busy)",
+    ),
     ("vulnerabilities", r"vulnerab|\bcves?\b|exploit|greenbone|openvas|nessus|unpatched|security (hole|weakness)"),
-    ("muted", r"\bmuted\b|alert rules?|why (didn.?t|did not|wasn.?t|was not) i (get|receive|hear|told|alerted|warned|notified)|(didn.?t|did not) (get|receive) (an? )?(alert|notification|e-?mail|message|warning)|held back|suppressed alerts?"),
-    ("notifications", r"notification|alert channel|who (is|gets|would get) (told|alerted|notified)|would i (get|be) (a |told|alerted|warned|notified)|was i (told|warned|alerted|notified)|e-?mail alerts?|quiet hours|nobody (is |was )?told"),
+    (
+        "muted",
+        r"\bmuted\b|alert rules?|why (didn.?t|did not|wasn.?t|was not) i (get|receive|hear|told|alerted|warned|notified)|(didn.?t|did not) (get|receive) (an? )?(alert|notification|e-?mail|message|warning)|held back|suppressed alerts?",
+    ),
+    (
+        "notifications",
+        r"notification|alert channel|who (is|gets|would get) (told|alerted|notified)|would i (get|be) (a |told|alerted|warned|notified)|was i (told|warned|alerted|notified)|e-?mail alerts?|quiet hours|nobody (is |was )?told",
+    ),
     ("oncall", r"on[- ]?call"),
-    ("coverage", r"(which|what) (hosts?|servers?|devices?|machines?).{0,30}(not |un)?monitored|monitoring coverage|(not|isn'?t|aren'?t|un)monitored|without monitoring|(is|are) .{0,30}(being )?monitored|probes? (installed|on|enabled)|where (are|is) the probes?"),
-    ("traffic", r"\btraffic\b|throughput|top talkers?|how much (data|bandwidth)|bandwidth (use|usage|is being)|wan (load|usage)"),
+    (
+        "coverage",
+        r"(which|what) (hosts?|servers?|devices?|machines?).{0,30}(not |un)?monitored|monitoring coverage|(not|isn'?t|aren'?t|un)monitored|without monitoring|(is|are) .{0,30}(being )?monitored|probes? (installed|on|enabled)|where (are|is) the probes?",
+    ),
+    (
+        "traffic",
+        r"\btraffic\b|throughput|top talkers?|how much (data|bandwidth)|bandwidth (use|usage|is being)|wan (load|usage)",
+    ),
     ("system_log", r"system log|netlens log|error log|errors? in (the )?log|log (says|shows)|exceptions?"),
 ]
 
@@ -487,7 +598,19 @@ def route(q: str, names: list[str]) -> tuple[str, dict] | None:
                 args = {"ref": m.group(0).upper()} if m else {}
             elif tool == "host_activity":
                 name = next((n for n in sorted(names, key=len, reverse=True) if len(n) > 2 and n.lower() in q), "")
-                symptom = next((w for w, pat in (("memory", r"memory|ram|oom"), ("cpu", r"cpu|processor|slow|sluggish|busy|overload"), ("network", r"network|bandwidth|latency|connect"), ("restart", r"restart|reboot|crash|die|stop|go down|killing")) if re.search(pat, q)), "")
+                symptom = next(
+                    (
+                        w
+                        for w, pat in (
+                            ("memory", r"memory|ram|oom"),
+                            ("cpu", r"cpu|processor|slow|sluggish|busy|overload"),
+                            ("network", r"network|bandwidth|latency|connect"),
+                            ("restart", r"restart|reboot|crash|die|stop|go down|killing"),
+                        )
+                        if re.search(pat, q)
+                    ),
+                    "",
+                )
                 args = {k: v for k, v in (("device", name), ("symptom", symptom)) if v}
             elif tool == "interface_errors":
                 m = re.search(r"\b(eth\d+|ens\d+\w*|enp\w+|wlan\d|eno\d+|bond\d+)\b", q)

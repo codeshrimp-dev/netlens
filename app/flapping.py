@@ -14,26 +14,23 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
-import re
 import sqlite3
 import statistics
 import time
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app import actions, multiip
 from app.hierarchy import descendants, load_hierarchy
 from app.scanner.nmap_parser import parse_nmap_xml
 from app.scanner.nmap_runner import build_args
+from app.stamps import STAMP
+from app.stamps import parse as _ts
 
 DAYS = (1, 3, 7, 14, 30)
 MIN_OUTAGES = 3        # fewer than this is not "flapping"
 RESPONSIVE = 0.8       # share of its outages during which the devices behind it were up
-
-
-def _ts(text: str) -> datetime:
-    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
 def _fmt_duration(seconds: float) -> str:
@@ -142,16 +139,32 @@ def _several_addresses(conn: sqlite3.Connection, device_id: int, device: sqlite3
     primary = device["primary_ip"] or "?"
     found = []
     if mode["flag"]:
-        found.append(_finding("info", "Several addresses on purpose", f"This device is marked as having several addresses ({names}). Netlens uses {primary} for monitoring and DNS and does not report the others as changes."))
+        found.append(
+            _finding(
+                "info",
+                "Several addresses on purpose",
+                f"This device is marked as having several addresses ({names}). Netlens uses {primary} for monitoring and DNS and does not report the others as changes.",
+            )
+        )
     else:
-        found.append(_finding(
-            "warn", "It answers on several addresses at the same time",
-            f"{names} answer with the same MAC address ({device['mac'] or '?'}), so this is one network card (or one virtual one) with more than one address. Netlens keeps {primary} as its address and no longer reports the others as changes. "
-            "If it is meant to be like this (a virtual or failover address, a second service address), tick \u201cSeveral addresses on purpose\u201d on this device. "
-            "If not, run `ip -4 addr` (Linux) or `ipconfig /all` (Windows) on the device and remove the one you do not want: switch off DHCP on that interface, or delete its lease or reservation in the router. " + _guest_hint(conn, device_id, device)))
+        found.append(
+            _finding(
+                "warn",
+                "It answers on several addresses at the same time",
+                f"{names} answer with the same MAC address ({device['mac'] or '?'}), so this is one network card (or one virtual one) with more than one address. Netlens keeps {primary} as its address and no longer reports the others as changes. "
+                "If it is meant to be like this (a virtual or failover address, a second service address), tick \u201cSeveral addresses on purpose\u201d on this device. "
+                "If not, run `ip -4 addr` (Linux) or `ipconfig /all` (Windows) on the device and remove the one you do not want: switch off DHCP on that interface, or delete its lease or reservation in the router. "
+                + _guest_hint(conn, device_id, device),
+            )
+        )
     if mode["pinned"] and mode["pinned"] != device["primary_ip"]:
-        found.append(_finding("warn", "The address you chose is not answering",
-                              f"You chose {mode['pinned']} as this device's address, but it has not answered for a while, so Netlens uses {primary} instead. DNS follows the address Netlens uses. Check the device, or choose another address."))
+        found.append(
+            _finding(
+                "warn",
+                "The address you chose is not answering",
+                f"You chose {mode['pinned']} as this device's address, but it has not answered for a while, so Netlens uses {primary} instead. DNS follows the address Netlens uses. Check the device, or choose another address.",
+            )
+        )
     return found
 
 
@@ -218,8 +231,8 @@ def analyze(conn: sqlite3.Connection, device_id: int, days: int = 7, now: str | 
     if device is None:
         raise KeyError(device_id)
     days = days if days in DAYS else 7
-    current = _ts(now) if now else datetime.now(timezone.utc)
-    since = (current - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    current = _ts(now) if now else datetime.now(UTC)
+    since = (current - timedelta(days=days)).strftime(STAMP)
     rows = conn.execute("SELECT ts, up, rtt_ms, beat FROM checks WHERE device_id = ? AND ts >= ? ORDER BY ts, id", (device_id, since)).fetchall()
     from app import beats
 
@@ -326,7 +339,13 @@ def analyze(conn: sqlite3.Connection, device_id: int, days: int = 7, now: str | 
     window = max(range(24), key=lambda h: sum(hours.get((h + k) % 24, 0) for k in range(4)))
     share = sum(hours.get((window + k) % 24, 0) for k in range(4)) / len(down)
     if len(down) >= 10 and share >= 0.6:
-        findings.append(_finding("info", f"Mostly between {window:02d}:00 and {(window + 4) % 24:02d}:00", f"{round(100 * share)} % of the missed scans fall in this 4-hour window (your browser's time zone)."))
+        findings.append(
+            _finding(
+                "info",
+                f"Mostly between {window:02d}:00 and {(window + 4) % 24:02d}:00",
+                f"{round(100 * share)} % of the missed scans fall in this 4-hour window (your browser's time zone).",
+            )
+        )
 
     # ---- slow before it drops?
     rtts = [r["rtt_ms"] for r in rows if r["up"] and r["rtt_ms"] is not None]
@@ -338,7 +357,13 @@ def analyze(conn: sqlite3.Connection, device_id: int, days: int = 7, now: str | 
         normal, last = statistics.median(rtts), statistics.median(before)
         result["rtt_normal_ms"], result["rtt_before_drop_ms"] = round(normal, 2), round(last, 2)
         if normal > 0 and last >= 3 * normal and last - normal > 5:
-            findings.append(_finding("warn", "It slows down before it drops", f"Its answer takes {last:.0f} ms just before a gap, against {normal:.1f} ms normally: overload, a congested link or a failing port."))
+            findings.append(
+                _finding(
+                    "warn",
+                    "It slows down before it drops",
+                    f"Its answer takes {last:.0f} ms just before a gap, against {normal:.1f} ms normally: overload, a congested link or a failing port.",
+                )
+            )
 
     # ---- things that are typical for the kind of device
     kind = device["type_override"] or device["device_type"]
@@ -410,9 +435,21 @@ def probe_findings(methods: list[dict[str, Any]], scan: dict[str, Any] | None = 
     if arp["answered"] == asked:
         out.append(_finding("ok", "ARP: always answered", f"All {asked} ARP requests were answered. On the local network this is what Netlens' scans depend on."))
     elif arp["answered"] >= asked * 0.5:
-        out.append(_finding("warn", f"ARP: answered {arp['answered']} of {asked}", "The device does not always answer ARP requests. A scan that asks at a bad moment concludes it is offline. This is the usual cause of a device that flaps while everything behind it keeps working."))
+        out.append(
+            _finding(
+                "warn",
+                f"ARP: answered {arp['answered']} of {asked}",
+                "The device does not always answer ARP requests. A scan that asks at a bad moment concludes it is offline. This is the usual cause of a device that flaps while everything behind it keeps working.",
+            )
+        )
     else:
-        out.append(_finding("warn", f"ARP: answered only {arp['answered']} of {asked}", "It mostly ignores ARP requests. Netlens will keep thinking it is offline. A busy management processor or a rate limit on the device is likely."))
+        out.append(
+            _finding(
+                "warn",
+                f"ARP: answered only {arp['answered']} of {asked}",
+                "It mostly ignores ARP requests. Netlens will keep thinking it is offline. A busy management processor or a rate limit on the device is likely.",
+            )
+        )
     if icmp["answered"] < asked and arp["answered"] > icmp["answered"]:
         out.append(_finding("info", f"Ping: answered {icmp['answered']} of {asked}", "It answers ARP better than ping; it gives ICMP a low priority, which is normal for switches."))
     if scan is not None and scan["up"] and (arp["answered"] or icmp["answered"]):
@@ -421,7 +458,13 @@ def probe_findings(methods: list[dict[str, Any]], scan: dict[str, Any] | None = 
             "So the device is reachable and Netlens can find it. If it is still missed in the regular scans, the big sweep gives up on it before its (late) answer arrives. "
             "Netlens now asks for a device the sweep missed once more on its own before marking it offline (Settings → Scan performance → Look again before marking a device offline)."))
     elif scan is not None and not scan["up"] and (arp["answered"] or icmp["answered"]):
-        out.append(_finding("warn", "A scan aimed only at this device did NOT see it", "It answers the probes above, yet a Netlens quick scan of it reports nothing. Check the scan settings (Settings → Scan performance), for example a very short host time-out."))
+        out.append(
+            _finding(
+                "warn",
+                "A scan aimed only at this device did NOT see it",
+                "It answers the probes above, yet a Netlens quick scan of it reports nothing. Check the scan settings (Settings → Scan performance), for example a very short host time-out.",
+            )
+        )
     if tcp["answered"] == 0 and arp["answered"] > 0:
         out.append(_finding("info", "No TCP answer on ports 80, 443 and 22", "It has no (reachable) web or SSH service on these ports, so TCP probes cannot be used as a backup."))
     return out

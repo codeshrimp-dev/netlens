@@ -14,11 +14,16 @@ Linux is done through SSH with sudo (or root). Windows through the OpenSSH serve
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import gzip
 import re
 import shlex
+import uuid
 from typing import Any
 
-from app.hostmetrics import service as hm, ssh
+from app.hostmetrics import service as hm
+from app.hostmetrics import ssh
 from app.hostprobe import credentials, scripts, service
 
 BLOCK_BEGIN = "# >>> netlens-probe"
@@ -40,8 +45,8 @@ def linux_script(action: str, user: str, ca_public_key: str, password: str | Non
     sudo = '"$@"' if as_root else "printf '%s\\n' \"$PW\" | sudo -S -p '' \"$@\""
     wrapper, entry, sudoers, ca = setup["script"], setup["entry"], setup["sudoers"], setup["ca_public_key"]
     sshd_global = f"{BLOCK_BEGIN} (global) >>>\nTrustedUserCAKeys {CA_FILE}\n{BLOCK_END} (global) <<<\n"
-    sshd_match = (f"{BLOCK_BEGIN} >>>\nMatch User {user}\n    ForceCommand {scripts.ENTRY_PATH}\n    PermitTTY no\n    X11Forwarding no\n    AllowTcpForwarding no\n    AllowAgentForwarding no\n{BLOCK_END} <<<\n")
-    return f'''PW={pw}
+    sshd_match = f"{BLOCK_BEGIN} >>>\nMatch User {user}\n    ForceCommand {scripts.ENTRY_PATH}\n    PermitTTY no\n    X11Forwarding no\n    AllowTcpForwarding no\n    AllowAgentForwarding no\n{BLOCK_END} <<<\n"
+    return f"""PW={pw}
 S() {{ {sudo}; }}
 say() {{ echo "NETLENS: $*"; }}
 ACTION={shlex.quote(action)}
@@ -114,7 +119,7 @@ else
   say "result installed_version=$NEW"
   say "done $ACTION"
 fi
-'''
+"""
 
 
 WINDOWS_TEMPLATE = r"""$ErrorActionPreference = 'Stop'
@@ -233,8 +238,6 @@ say ('done ' + $action)
 def windows_script(action: str, user: str, ca_public_key: str, enable_sshd: bool = False, allow_from: str = "", defer_restart: bool = False) -> str:
     """PowerShell for a Windows host (run as an administrator): over WinRM, or over SSH on stdin when the OpenSSH server is already there. Uses the OpenSSH server as the locked-down way in:
     when Netlens has to install it, it restricts it to the probe account and (when known) to this Netlens in the firewall."""
-    import base64
-
     return (WINDOWS_TEMPLATE.replace("@@ACTION@@", action).replace("@@USER@@", user).replace("@@ENABLE@@", "true" if enable_sshd else "false").replace("@@ALLOW@@", allow_from)
             .replace("@@DEFER@@", "true" if defer_restart else "false").replace("@@VERSION@@", str(scripts.SCRIPT_VERSION))
             .replace("@@PROBE_B64@@", base64.b64encode(scripts.windows_wrapper().encode()).decode()).replace("@@CA_B64@@", base64.b64encode((ca_public_key.strip() + "\n").encode()).decode()))
@@ -242,15 +245,16 @@ def windows_script(action: str, user: str, ca_public_key: str, enable_sshd: bool
 
 def winrm_upload_and_run(script: str, session_factory, total: float = 900.0, chunk: int = 2000) -> tuple[str, str, int]:
     """Run a long PowerShell script over WinRM, which only takes short command lines: the script is compressed, sent in small pieces into a temporary file and run from there."""
-    import base64
-    import gzip
-    import uuid
-
     packed = base64.b64encode(gzip.compress(script.encode("utf-8"))).decode()
     name = f"netlens-install-{uuid.uuid4().hex[:10]}"
     parts = [packed[i:i + chunk] for i in range(0, len(packed), chunk)]
     for n, piece in enumerate(parts):
-        out, err, code = session_factory().run_powershell(f"$f = Join-Path $env:TEMP '{name}.b64'; " + ("Set-Content" if n == 0 else "Add-Content") + f" -Path $f -Value '{piece}' -NoNewline -Encoding ASCII", 60)
+        out, err, code = session_factory().run_powershell(
+            f"$f = Join-Path $env:TEMP '{name}.b64'; "
+            + ("Set-Content" if n == 0 else "Add-Content")
+            + f" -Path $f -Value '{piece}' -NoNewline -Encoding ASCII",
+            60,
+        )
         if code not in (0, None):
             return out, err or "could not write the install script on the host", code
     final = (f"$f = Join-Path $env:TEMP '{name}.b64'; $b = [Convert]::FromBase64String((Get-Content $f -Raw)); Remove-Item $f -Force; "
@@ -283,8 +287,6 @@ async def administer(conn, device_id: int, action: str, admin: dict[str, Any], p
     """Check, install, update or remove the probe on a host with an administrator login that is used once (never stored). Returns {"ok", "action", "log", ...}.
     SSH hosts (Linux, or Windows with the OpenSSH server) are reached over SSH; Windows hosts that Netlens monitors over WinRM over WinRM.
     `enable_sshd`: on Windows, also install and start the OpenSSH server when it is missing (restricted to the probe account, and in the firewall to `allow_from`)."""
-    import asyncio
-
     from app.hostmetrics import winrm
 
     if action not in ACTIONS:
@@ -341,8 +343,18 @@ async def administer(conn, device_id: int, action: str, admin: dict[str, Any], p
     if not parsed["log"]:
         parsed["error"] = parsed.get("error") or "the host did not answer the way the install script does (is this a Linux host with bash, or Windows with the OpenSSH server?)"
         ok = False
-    result = {"ok": ok, "action": action, "log": parsed["log"], "error": parsed.get("error"), "installed_version": parsed.get("result", {}).get("installed_version"), "expected_version": scripts.SCRIPT_VERSION,
-              "created_ca": created, "account": user, "verified": None, "state": parsed.get("result", {})}
+    result = {
+        "ok": ok,
+        "action": action,
+        "log": parsed["log"],
+        "error": parsed.get("error"),
+        "installed_version": parsed.get("result", {}).get("installed_version"),
+        "expected_version": scripts.SCRIPT_VERSION,
+        "created_ca": created,
+        "account": user,
+        "verified": None,
+        "state": parsed.get("result", {}),
+    }
     if ok and action in ("install", "update"):
         if row["method"] == "winrm":
             await asyncio.sleep(3)                                                      # the SSH server has just been (re)started
@@ -362,7 +374,18 @@ async def verify(conn, device_id: int, user: str) -> dict[str, Any]:
         cred = await credentials.issue(conn, "netlens_ca", {"username": user, "ttl_s": 120}, {})
         from app.terminal.hostkeys import get_fingerprint
 
-        out, status, _fp = await ssh.run_command(row["address"], port, cred.username, None, cred.private_key, None, scripts.locked_command("changes"), get_fingerprint(conn, device_id), timeout=60.0, certificate=cred.certificate)
+        out, status, _fp = await ssh.run_command(
+            row["address"],
+            port,
+            cred.username,
+            None,
+            cred.private_key,
+            None,
+            scripts.locked_command("changes"),
+            get_fingerprint(conn, device_id),
+            timeout=60.0,
+            certificate=cred.certificate,
+        )
     except (credentials.CredentialError, ssh.SshError) as exc:
         return {"ok": False, "error": str(exc)}
     from app.hostprobe import parsers

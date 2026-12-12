@@ -49,7 +49,13 @@ def switches(request: Request) -> dict:
         names = linkgroups._names(db)
         out = []
         for row in db.execute("SELECT DISTINCT device_id FROM switch_ports").fetchall():
-            ports = [{"port": r["port"], "name": r["name"], "up": bool(r["up"]), "speed_mbps": r["speed_mbps"]} for r in db.execute("SELECT port, name, up, speed_mbps FROM switch_ports WHERE device_id = ? ORDER BY port", (row["device_id"],))]
+            ports = [
+                {"port": r["port"], "name": r["name"], "up": bool(r["up"]), "speed_mbps": r["speed_mbps"]}
+                for r in db.execute(
+                    "SELECT port, name, up, speed_mbps FROM switch_ports WHERE device_id = ? ORDER BY port",
+                    (row["device_id"],),
+                )
+            ]
             out.append({"id": row["device_id"], "name": names.get(row["device_id"]), "ports": ports})
         return {"switches": sorted(out, key=lambda x: (x["name"] or "").lower())}
     finally:

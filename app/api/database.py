@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app import dbmaint
-from app.db import connect
+from app.db import connect, opened
 
 router = APIRouter(prefix="/api/database", tags=["database"])
 _busy = threading.Lock()
@@ -46,11 +46,8 @@ def _work(request: Request, job, remember: str | None = None) -> dict[str, Any]:
 
 @router.get("")
 def get_overview(request: Request) -> dict[str, Any]:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return {**dbmaint.overview(conn), "busy": _busy.locked()}
-    finally:
-        conn.close()
 
 
 @router.put("/retention")

@@ -13,13 +13,14 @@ Each host is handled on its own: one that fails never stops the others, and ever
 from __future__ import annotations
 
 import asyncio
-import json
 from typing import Any
 
 from app import audit, credstore
-from app.db import connect
-from app.hostmetrics import service as hm, winrm
-from app.hostprobe import installer, scripts, service as probes
+from app.db import connect, opened
+from app.hostmetrics import service as hm
+from app.hostmetrics import winrm
+from app.hostprobe import installer, scripts
+from app.hostprobe import service as probes
 
 LEVELS = ("basic", "probes", "update", "unprobe", "remove")
 CONCURRENCY = 3
@@ -38,7 +39,7 @@ async def live_ports(ip: str | None, timeout: float = PROBE_TIMEOUT) -> set[int]
     async def one(port: int) -> int | None:
         try:
             _r, w = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout)
-        except (OSError, asyncio.TimeoutError):
+        except (TimeoutError, OSError):
             return None
         w.close()
         return port
@@ -75,8 +76,15 @@ def overview(conn) -> list[dict[str, Any]]:
         if row is not None and row["method"] in ("ssh", "winrm"):
             pub = hm.public(conn, row)
             cred = credstore.peek_bound(conn, pub["credential_id"]) if pub.get("credential_id") else None
-            mon = {"method": row["method"], "enabled": bool(row["enabled"]), "ok": pub["last_ok"], "error": pub["last_error"], "login": cred["name"] if cred else ("typed in" if pub.get("username") else None),
-                   "managed": row["source"] == "central", "via": (hm._STATES.get(row["id"]) or {}).get("via")}
+            mon = {
+                "method": row["method"],
+                "enabled": bool(row["enabled"]),
+                "ok": pub["last_ok"],
+                "error": pub["last_error"],
+                "login": cred["name"] if cred else ("typed in" if pub.get("username") else None),
+                "managed": row["source"] == "central",
+                "via": (hm._STATES.get(row["id"]) or {}).get("via"),
+            }
         elif row is not None:
             mon = {"method": row["method"], "other": True}
         cfg = probes.device_config(conn, d["id"])
@@ -117,21 +125,54 @@ async def _one(db_path, device_id: int, level: str, opts: dict[str, Any], who, i
         if level in ("basic", "probes"):
             if row is not None and row["source"] == "central":
                 return {"device_id": device_id, "name": name, "ok": False, "steps": steps, "error": "this monitor is managed by the central Netlens"}
-            method = opts.get("method") if opts.get("method") in ("ssh", "winrm") else (row["method"] if row is not None and row["method"] in ("ssh", "winrm") else _method_of(conn, device_id, d["primary_ip"]))
+            method = (
+                opts.get("method")
+                if opts.get("method") in ("ssh", "winrm")
+                else (
+                    row["method"]
+                    if row is not None and row["method"] in ("ssh", "winrm")
+                    else _method_of(conn, device_id, d["primary_ip"])
+                )
+            )
             live: set[int] = set()
             if method is None or method == "winrm":
                 live = await live_ports(d["primary_ip"])                    # the scan does not record 5986: ask the host
                 method = method or _method_of(conn, device_id, d["primary_ip"], live)
             if method is None:
-                return {"device_id": device_id, "name": name, "ok": False, "steps": steps, "error": "neither SSH nor WinRM answers on this host (22, 5986" + (", 5985" if winrm.ALLOW_PLAIN_HTTP else "") + ")"}
+                return {
+                    "device_id": device_id,
+                    "name": name,
+                    "ok": False,
+                    "steps": steps,
+                    "error": "neither SSH nor WinRM answers on this host (22, 5986"
+                    + (", 5985" if winrm.ALLOW_PLAIN_HTTP else "")
+                    + ")",
+                }
             if opts.get("credential_id"):
                 if credstore.peek(conn, user, str(opts["credential_id"])) is None:
                     return {"device_id": device_id, "name": name, "ok": False, "steps": steps, "error": "no such stored login"}
             elif row is None or not hm.raw_secret(conn, row):
-                return {"device_id": device_id, "name": name, "ok": False, "steps": steps, "error": "this host has no health monitor yet: choose \"Login for the basic monitoring\" (a login from Settings → Credentials; add one there first if the list is empty)"}
+                return {
+                    "device_id": device_id,
+                    "name": name,
+                    "ok": False,
+                    "steps": steps,
+                    "error": 'this host has no health monitor yet: choose "Login for the basic monitoring" (a login from Settings → Credentials; add one there first if the list is empty)',
+                }
             if row is None or opts.get("credential_id") or row["method"] != method:
-                data = {"method": method, "address": d["primary_ip"], **({"port": _winrm_port(conn, device_id, live), **({"auth": "basic"} if _winrm_port(conn, device_id, live) == 5985 else {})} if method == "winrm" else {}),
-                        **({"credential_id": opts["credential_id"]} if opts.get("credential_id") else {})}
+                data = {
+                    "method": method,
+                    "address": d["primary_ip"],
+                    **(
+                        {
+                            "port": _winrm_port(conn, device_id, live),
+                            **({"auth": "basic"} if _winrm_port(conn, device_id, live) == 5985 else {}),
+                        }
+                        if method == "winrm"
+                        else {}
+                    ),
+                    **({"credential_id": opts["credential_id"]} if opts.get("credential_id") else {}),
+                }
                 try:
                     hm.save_monitor(conn, device_id, data)
                 except hm.MonitorError as exc:
@@ -170,7 +211,14 @@ async def _one(db_path, device_id: int, level: str, opts: dict[str, Any], who, i
                     if result.get("verified") and not result["verified"].get("ok"):
                         steps.append(f"Installed, but the check afterwards failed: {result['verified'].get('error')}")
                     first = await probes.first_look(db_path, device_id, actor=(who, ip))
-                    steps.append("Looked at the host once: " + (f"it runs script version {(first.get('data') or {}).get('script_version') or '?'}" if first.get("ok") else f"that look failed: {str(first.get('error'))[:120]}"))
+                    steps.append(
+                        "Looked at the host once: "
+                        + (
+                            f"it runs script version {(first.get('data') or {}).get('script_version') or '?'}"
+                            if first.get("ok")
+                            else f"that look failed: {str(first.get('error'))[:120]}"
+                        )
+                    )
                 elif level in ("unprobe", "remove"):
                     probes.save_settings(conn, {"devices": {str(device_id): {"enabled": False, "provider": "static"}}})
                     steps.append("Probes switched off")
@@ -197,8 +245,7 @@ async def apply(db_path, device_ids: list[int], level: str, opts: dict[str, Any]
     async def guarded(device_id: int) -> dict[str, Any]:
         async with sem:
             result = await _one(db_path, device_id, level, opts, who, ip)
-        conn = connect(db_path)
-        try:
+        with opened(db_path) as conn:
             monitor_login = ""
             if opts.get("credential_id"):
                 found = credstore.peek_bound(conn, str(opts["credential_id"]))
@@ -210,11 +257,15 @@ async def apply(db_path, device_ids: list[int], level: str, opts: dict[str, Any]
                     admin_login = f", administrator login \"{found['name']}\" from the store" if found else ""
                 elif opts.get("admin_username"):
                     admin_login = f", administrator login '{str(opts['admin_username'])[:40]}' (typed, used once, not stored)"
-            words = {"basic": "set up basic monitoring", "probes": "installed the read-only probe", "update": "updated the probe script", "unprobe": "took the probe off", "remove": "removed the probe and the monitoring"}[level]
+            words = {
+                "basic": "set up basic monitoring",
+                "probes": "installed the read-only probe",
+                "update": "updated the probe script",
+                "unprobe": "took the probe off",
+                "remove": "removed the probe and the monitoring",
+            }[level]
             outcome = ("done: " if result["ok"] else f"FAILED ({str(result['error'])[:100]}): ") + "; ".join(result["steps"])
             audit.record_by(conn, who, ip, "POST", "/api/hosts/apply", 200 if result["ok"] else 502, f"Host setup, {result['name']}: {words}{monitor_login}{admin_login}. {outcome}")
-        finally:
-            conn.close()
         return result
 
     return list(await asyncio.gather(*(guarded(i) for i in device_ids)))

@@ -13,6 +13,7 @@ Pruning (retention) removes the oldest lines; it keeps the chain value of the la
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -159,8 +160,6 @@ def check(conn: sqlite3.Connection) -> dict:
 
 async def loop(db_path: str) -> None:
     """Hourly: an anchor line when there is something new; every six hours: a full check."""
-    import asyncio
-
     from app.db import connect
 
     def work(n: int) -> None:

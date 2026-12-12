@@ -12,7 +12,7 @@ import json
 import re
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
 
@@ -131,12 +131,25 @@ def parse_index(data: Any, official: bool = False) -> tuple[list[dict], int]:
             continue
         releases.sort(key=lambda r: version_tuple(r["version"]), reverse=True)
         seen.add(raw["id"])
-        entries.append({
-            "id": raw["id"], "name": _text(raw["name"], 60), "kind": kind, "category": category_of(kind, raw.get("category")), "description": _text(raw.get("description"), 500),
-            "author": _text(raw.get("author"), 80), "license": _text(raw.get("license"), 40), "homepage": raw["homepage"] if isinstance(raw.get("homepage"), str) and raw["homepage"].startswith("https://") else "",
-            "supports": [_text(s, 80) for s in raw.get("supports", []) if isinstance(s, str)][:30] if isinstance(raw.get("supports"), list) else [],
-            "builtin": builtin, "releases": releases,
-        })
+        entries.append(
+            {
+                "id": raw["id"],
+                "name": _text(raw["name"], 60),
+                "kind": kind,
+                "category": category_of(kind, raw.get("category")),
+                "description": _text(raw.get("description"), 500),
+                "author": _text(raw.get("author"), 80),
+                "license": _text(raw.get("license"), 40),
+                "homepage": raw["homepage"]
+                if isinstance(raw.get("homepage"), str) and raw["homepage"].startswith("https://")
+                else "",
+                "supports": [_text(s, 80) for s in raw.get("supports", []) if isinstance(s, str)][:30]
+                if isinstance(raw.get("supports"), list)
+                else [],
+                "builtin": builtin,
+                "releases": releases,
+            }
+        )
     return entries, skipped
 
 
@@ -278,7 +291,11 @@ def view(entries: list[dict], installed: dict[str, dict], netlens_version: str) 
 
 
 def level_text(level: str) -> str:
-    return {"verified": "Verified (code read and tested on real hardware)", "reviewed": "Reviewed (code read, not tested on hardware)", "community": "Community (automatic checks only)"}.get(level, level)
+    return {
+        "verified": "Verified (code read and tested on real hardware)",
+        "reviewed": "Reviewed (code read, not tested on hardware)",
+        "community": "Community (automatic checks only)",
+    }.get(level, level)
 
 
 def category_map(conn) -> dict[str, str]:

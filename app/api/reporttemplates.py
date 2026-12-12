@@ -1,11 +1,14 @@
 """Report templates and the reports made from them (app/reporttemplates.py, app/reportdoc.py). Administrators only."""
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
-from app import groups as groups_mod, pdfimage, reportdoc, reportjobs, reporttemplates as rt
+from app import groups as groups_mod
+from app import reportdoc, reportjobs
+from app import reporttemplates as rt
 from app.api.devices import get_conn
 from app.db import get_setting
 from app.notify import channels as ch
@@ -37,34 +40,37 @@ def _need(conn, template_id: str) -> dict:
 @router.get("/report-templates")
 def list_templates(conn=Depends(get_conn)) -> dict:
     mails = [{"id": c["id"], "name": c["name"], "enabled": c["enabled"]} for c in ch.load_channels(conn) if c["type"] == "email"]
-    return {"templates": [_present(conn, t) for t in rt.load(conn)], "sections": [{"key": k, "label": v} for k, v in rt.SECTIONS.items()], "periods": [{"key": k, "label": v} for k, v in rt.PERIODS.items()],
-            "channels": mails, "groups": [{"id": g["id"], "name": g["name"]} for g in groups_mod.list_groups(conn)], "max_templates": rt.MAX_TEMPLATES, "max_logo": rt.MAX_LOGO}
+    return {
+        "templates": [_present(conn, t) for t in rt.load(conn)],
+        "sections": [{"key": k, "label": v} for k, v in rt.SECTIONS.items()],
+        "periods": [{"key": k, "label": v} for k, v in rt.PERIODS.items()],
+        "channels": mails,
+        "groups": [{"id": g["id"], "name": g["name"]} for g in groups_mod.list_groups(conn)],
+        "max_templates": rt.MAX_TEMPLATES,
+        "max_logo": rt.MAX_LOGO,
+    }
 
 
 @router.post("/report-templates", status_code=201)
 def create_template(body: dict[str, Any], conn=Depends(get_conn)) -> dict:
-    from datetime import datetime, timezone
-
     body = {k: v for k, v in body.items() if k != "id"}
     try:
         tpl = rt.upsert(conn, body)
     except rt.TemplateError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    rt.mark_sent(conn, tpl["id"], datetime.now(timezone.utc))        # a new schedule counts from now: the first report comes at the next slot, not at once
+    rt.mark_sent(conn, tpl["id"], datetime.now(UTC))        # a new schedule counts from now: the first report comes at the next slot, not at once
     return _present(conn, tpl)
 
 
 @router.put("/report-templates/{template_id}")
 def change_template(template_id: str, body: dict[str, Any], conn=Depends(get_conn)) -> dict:
-    from datetime import datetime, timezone
-
     before = _need(conn, template_id)
     try:
         tpl = rt.upsert(conn, {**body, "id": template_id})
     except rt.TemplateError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     if tpl["schedule"] != before["schedule"] or (tpl["enabled"] and not before["enabled"]):
-        rt.mark_sent(conn, tpl["id"], datetime.now(timezone.utc))    # changing when it is sent restarts the count: nothing is sent for a slot that has already passed
+        rt.mark_sent(conn, tpl["id"], datetime.now(UTC))    # changing when it is sent restarts the count: nothing is sent for a slot that has already passed
     return _present(conn, tpl)
 
 

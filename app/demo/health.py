@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from app import tsdb, vault
-from app.db import insert_id, utcnow
+from app.db import insert_id
 from app.demo.network import BY_KEY, ip
+from app.stamps import STAMP
 
 GB = 1024 ** 3
 TB = 1024 ** 4
@@ -124,7 +125,7 @@ def _uptime_fix(points: list[tuple], t: float, key: str, now: float) -> list[tup
 def seed(conn, ids: dict[str, int], now: datetime, days: int = 14) -> None:
     """Monitors for the demo devices, two weeks of readings and the levels they are at now."""
     store = tsdb.for_conn(conn)
-    stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = now.strftime(STAMP)
     end = now.timestamp()
     for key, (method, groups, _kind) in MONITORS.items():
         device_id = ids.get(key)
@@ -137,20 +138,23 @@ def seed(conn, ids: dict[str, int], now: datetime, days: int = 14) -> None:
             "credential = excluded.credential, interval_s = excluded.interval_s, groups = excluded.groups, alerts = excluded.alerts, enabled = 1, last_ts = excluded.last_ts, "
             "last_ok = 1, since = excluded.since, created = excluded.created",
             (device_id, method, ip(BY_KEY[key]), 161 if method == "snmp" else 22, vault.encrypt(conn, json.dumps(secret)), 60, json.dumps(groups), 1, stamp,
-             (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ"), stamp))
+             (now - timedelta(days=days)).strftime(STAMP), stamp))
         monitor_id = conn.execute("SELECT id FROM host_monitors WHERE device_id = ?", (device_id,)).fetchone()[0]
         for metric, label, value, _unit in _uptime_fix(readings(key, end, end), end, key, end):
             level = "ok"
-            since = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            since = (now - timedelta(days=days)).strftime(STAMP)
             if metric == "disk_pct" and value >= 85:
-                level, since = "warning", (now - timedelta(days=3, hours=4)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                level, since = "warning", (now - timedelta(days=3, hours=4)).strftime(STAMP)
             if metric == "supply_pct" and label == "Black toner" and value <= 15:
-                level, since = "warning", (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                level, since = "warning", (now - timedelta(days=2)).strftime(STAMP)
             if metric == "storage_status" and value >= 1:
-                level, since = ("critical" if value >= 2 else "warning"), (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                level, since = ("critical" if value >= 2 else "warning"), (now - timedelta(days=2)).strftime(STAMP)
             if metric in ("disk_pct", "cpu_pct", "mem_pct", "temp_c", "supply_pct", "battery_pct", "storage_status"):
-                conn.execute("INSERT INTO metric_state (monitor_id, metric, label, level, since, value) VALUES (?,?,?,?,?,?) "
-                             "ON CONFLICT (monitor_id, metric, label) DO UPDATE SET level = excluded.level, since = excluded.since, value = excluded.value", (monitor_id, metric, label, level, since, value))
+                conn.execute(
+                    "INSERT INTO metric_state (monitor_id, metric, label, level, since, value) VALUES (?,?,?,?,?,?) "
+                    "ON CONFLICT (monitor_id, metric, label) DO UPDATE SET level = excluded.level, since = excluded.since, value = excluded.value",
+                    (monitor_id, metric, label, level, since, value),
+                )
     if store is not None:
         rows = []
         step = 300
@@ -183,7 +187,7 @@ def tick(conn, ids: dict[str, int], now: datetime) -> None:
         for metric, label, value, unit in _uptime_fix(readings(key, t, t), t, key, t):
             rows.append((int(t), "device", device_id, metric, value, label, unit))
     store.record_bulk(rows)
-    stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = now.strftime(STAMP)
     conn.execute("UPDATE host_monitors SET last_ts = ?, last_ok = 1", (stamp,))
     conn.commit()
 
@@ -207,33 +211,32 @@ SITE_SERVICES = [("svc:1", "Branch router web", "http", "http://10.20.0.1/", "up
 
 
 def seed_remote(conn, now: datetime, days: int = 7) -> None:
-    from app.db import add_event
 
     token = vault.encrypt(conn, "demo")[-24:]
-    stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = now.strftime(STAMP)
     summary = {
         "problems": [{"device_key": "00:11:32:00:00:03", "device": "nas-branch", "metric": "disk_pct", "label": "/volume1", "level": "warning", "value": 87.0, "title": "Disk full", "unit": "%",
-                      "since": (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")}],
+                      "since": (now - timedelta(days=2)).strftime(STAMP)}],
         "monitors": [{"device_key": "00:11:32:00:00:03", "device": "nas-branch", "method": "snmp", "ok": True, "error": None, "level": "warning",
                       "latest": {"cpu": 12.0, "mem": 58.0, "disk": 87.0, "temp": 44.0}, "disk_label": "/volume1"}],
         "scan": {"finished": stamp, "running": False, "hosts": 8}, "counts": {"devices": len(SITE_DEVICES), "services": len(SITE_SERVICES), "samples": 0},
     }
     probe_id = insert_id(conn, "INSERT INTO probes (name, token_hash, created, last_seen, last_ip, version, interval_s, snapshot_ts, summary) VALUES (?,?,?,?,?,?,?,?,?)",
-                         (SITE_NAME, "demo-" + token, (now - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ"), stamp, "203.0.113.45", "0.4.0", 60, stamp, json.dumps(summary)))
+                         (SITE_NAME, "demo-" + token, (now - timedelta(days=30)).strftime(STAMP), stamp, "203.0.113.45", "0.4.0", 60, stamp, json.dumps(summary)))
     dev_ids = {}
     for key, name, ip_, vendor, kind, always_on, ports, online in SITE_DEVICES:
         dev_ids[key] = insert_id(conn, "INSERT INTO remote_devices (probe_id, key, mac, ip, name, vendor, type, online, always_on, ports, first_seen, last_seen) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                                 (probe_id, key, key, ip_, name, vendor, kind, int(online), int(always_on), json.dumps(ports), (now - timedelta(days=25)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                  stamp if online else (now - timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")))
+                                 (probe_id, key, key, ip_, name, vendor, kind, int(online), int(always_on), json.dumps(ports), (now - timedelta(days=25)).strftime(STAMP),
+                                  stamp if online else (now - timedelta(hours=5)).strftime(STAMP)))
     svc_ids = {}
     for key, name, kind, target, state, ms in SITE_SERVICES:
         svc_ids[key] = insert_id(conn, "INSERT INTO remote_services (probe_id, key, name, kind, target, state, ms, detail, since, checked) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                                 (probe_id, key, name, kind, target, state, ms, "valid for 40 more days" if kind == "cert" else "answered", (now - timedelta(days=9)).strftime("%Y-%m-%dT%H:%M:%SZ"), stamp))
+                                 (probe_id, key, name, kind, target, state, ms, "valid for 40 more days" if kind == "cert" else "answered", (now - timedelta(days=9)).strftime(STAMP), stamp))
     for when, kind, text in ((now - timedelta(hours=5), "remote_offline", f"{SITE_NAME}: manager-laptop (10.20.0.23) went offline"),
                              (now - timedelta(days=2), "remote_metric_warning", f"{SITE_NAME}: nas-branch: disk full on /volume1 is 87% (limit 85%)"),
                              (now - timedelta(days=4, hours=3), "remote_service_down", f"{SITE_NAME}: Printer queue (10.20.0.30:9100) is down: timed out"),
                              (now - timedelta(days=4, hours=2), "remote_service_up", f"{SITE_NAME}: Printer queue (10.20.0.30:9100) is up")):
-        conn.execute("INSERT INTO events (ts, device_id, kind, detail) VALUES (?, NULL, ?, ?)", (when.strftime("%Y-%m-%dT%H:%M:%SZ"), kind, text))
+        conn.execute("INSERT INTO events (ts, device_id, kind, detail) VALUES (?, NULL, ?, ?)", (when.strftime(STAMP), kind, text))
     store = tsdb.for_conn(conn)
     if store is not None:
         rows = []
@@ -262,7 +265,7 @@ def seed_remote(conn, now: datetime, days: int = 7) -> None:
 
 def tick_remote(conn, now: datetime) -> None:
     """The remote site keeps reporting in the demo."""
-    stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = now.strftime(STAMP)
     conn.execute("UPDATE probes SET last_seen = ?, snapshot_ts = ? WHERE name = ?", (stamp, stamp, SITE_NAME))
     conn.execute("UPDATE remote_devices SET last_seen = ? WHERE online = 1 AND probe_id IN (SELECT id FROM probes WHERE name = ?)", (stamp, SITE_NAME))
     conn.execute("UPDATE remote_services SET checked = ? WHERE probe_id IN (SELECT id FROM probes WHERE name = ?)", (stamp, SITE_NAME))

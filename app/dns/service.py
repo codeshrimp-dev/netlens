@@ -9,7 +9,15 @@ from typing import Any
 
 from app.db import add_event, get_setting, set_setting, utcnow
 from app.dns import names
-from app.dns.plan import ACTIONABLE, MARKER, DnsAlias, DnsDevice, DnsSettings, build_plan, parse_networks
+from app.dns.plan import (
+    ACTIONABLE,
+    MARKER,
+    DnsAlias,
+    DnsDevice,
+    DnsSettings,
+    build_plan,
+    parse_networks,
+)
 
 SETTINGS_KEY = "dns.settings"
 DEFAULTS: dict[str, Any] = {

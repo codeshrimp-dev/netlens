@@ -1,11 +1,14 @@
-from pydantic import BaseModel
+import json
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
 
-from app.api.devices import get_conn
 from app import portmap
+from app.api.devices import get_conn
 from app.db import utcnow
 from app.hierarchy import ancestors, device_name, load_hierarchy, would_loop
+from app.stamps import STAMP
 from app.stats import _ago
 
 router = APIRouter(prefix="/api", tags=["switch ports"])
@@ -14,9 +17,7 @@ COUNTERS = ("tx_packets", "rx_packets", "tx_errors", "rx_errors")
 
 
 def _seconds(a: str, b: str) -> float:
-    from datetime import datetime
-
-    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    fmt = STAMP
     return (datetime.strptime(b, fmt) - datetime.strptime(a, fmt)).total_seconds()
 
 
@@ -123,9 +124,6 @@ def clear_connection(device_id: int, request: Request, conn=Depends(get_conn)) -
 @router.get("/devices/{device_id}/firewall")
 def device_firewall(device_id: int, conn=Depends(get_conn)) -> dict:
     """What a firewall plugin reports about this device: version, high availability, VPN tunnels and licences (days left worked out now)."""
-    import json
-    from datetime import date
-
     row = conn.execute("SELECT data, updated, plugin_id FROM firewall_state WHERE device_id = ?", (device_id,)).fetchone()
     if row is None:
         return {"firewall": None}

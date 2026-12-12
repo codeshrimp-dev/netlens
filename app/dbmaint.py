@@ -11,22 +11,21 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import shutil
 import sqlite3
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from app import dbengine, tsdb
 from app.db import get_setting, set_setting
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 
 RETENTION_KEY = "maintenance.retention"
 LAST_KEY = "maintenance.last"
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 # name -> (default days, lowest, highest); 0 for "keep for ever" is allowed where the default is not 0 only for events and scans
 RETENTION = {
     "events_days": (730, 30, 3650, "Events (alerts, changes)"),
@@ -158,7 +157,7 @@ def last_run(conn: sqlite3.Connection) -> dict[str, Any] | None:
 
 def _remember(conn: sqlite3.Connection, what: str, result: dict[str, Any]) -> None:
     last = last_run(conn) or {}
-    last[what] = {"ts": datetime.now(timezone.utc).strftime(STAMP), **result}
+    last[what] = {"ts": datetime.now(UTC).strftime(STAMP), **result}
     set_setting(conn, LAST_KEY, json.dumps(last))
     conn.commit()
 
@@ -184,7 +183,7 @@ def _delete_old(conn: sqlite3.Connection, table: str, column: str, cutoff: str, 
 
 def purge(conn: sqlite3.Connection, dry_run: bool = False, now: datetime | None = None) -> dict[str, int]:
     """Remove what is older than the retention. With dry_run only count it."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     keep = retention(conn)
     jobs = [("events", "events", "ts", keep["events_days"]), ("scans", "scans", "started", keep["scans_days"]), ("checks", "checks", "ts", keep["checks_days"]),
             ("service_results", "service_results", "ts", keep["service_results_days"]), ("audit", "audit_log", "ts", keep["audit_days"])]
@@ -383,11 +382,11 @@ def run_tidy(conn: sqlite3.Connection) -> dict[str, Any]:
 
 def due(conn: sqlite3.Connection, now: datetime | None = None) -> bool:
     """The automatic run: once a week, on the first check after Sunday 03:30 UTC has passed since the last one."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     last = (last_run(conn) or {}).get("tidy", {}).get("ts")
     if last:
         try:
-            if now - datetime.strptime(last, STAMP).replace(tzinfo=timezone.utc) < timedelta(days=6, hours=20):
+            if now - datetime.strptime(last, STAMP).replace(tzinfo=UTC) < timedelta(days=6, hours=20):
                 return False
         except ValueError:
             pass

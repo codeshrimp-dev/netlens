@@ -7,9 +7,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app import audit, hosts
-from app.hostmetrics import service as hm
 from app.api.devices import get_conn
 from app.auth import client_ip, identify, require_admin
+from app.hostmetrics import service as hm
 from app.terminal.access import ensure_allowed
 
 router = APIRouter(prefix="/api", tags=["hosts"])

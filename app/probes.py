@@ -18,24 +18,53 @@ import re
 import secrets
 import sqlite3
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app import relay, tsdb
 from app.db import add_event, insert_id, utcnow
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 
 TOKEN_PREFIX = "nlp_"
 MAX_DEVICES, MAX_SERVICES, MAX_SAMPLES, MAX_PROBLEMS = 3000, 500, 30000, 200
 SILENT_AFTER_S = 240              # a probe that has not reported for this long is "not heard from"
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 ALERT_MODES = {"auto": "always-on devices when the site marks any, otherwise all", "core": "only always-on devices", "all": "all devices", "none": "no device alerts"}
 KEEP_DAYS = (7, 3650)
 NAME_RE = re.compile(r"^[^\x00-\x1f]{1,60}$")
 # the measurements a site may report: the names Netlens itself produces, so a misbehaving site cannot fill the store with its own
-ALLOWED_METRICS = frozenset({"up", "rtt_ms", "response_ms", "cert_days", "cpu_pct", "load1", "mem_pct", "swap_pct", "disk_pct", "disk_free_b", "net_rx_bps",
-                             "net_tx_bps", "if_util_pct", "if_err_ps", "if_up", "storage_status", "temp_c", "fan_rpm", "voltage_v", "sensor_fault", "ups_load_pct", "uptime_s", "supply_pct", "battery_pct", "battery_minutes", "on_battery", "service_stopped"})
+ALLOWED_METRICS = frozenset(
+    {
+        "up",
+        "rtt_ms",
+        "response_ms",
+        "cert_days",
+        "cpu_pct",
+        "load1",
+        "mem_pct",
+        "swap_pct",
+        "disk_pct",
+        "disk_free_b",
+        "net_rx_bps",
+        "net_tx_bps",
+        "if_util_pct",
+        "if_err_ps",
+        "if_up",
+        "storage_status",
+        "temp_c",
+        "fan_rpm",
+        "voltage_v",
+        "sensor_fault",
+        "ups_load_pct",
+        "uptime_s",
+        "supply_pct",
+        "battery_pct",
+        "battery_minutes",
+        "on_battery",
+        "service_stopped",
+    }
+)
 
 
 class LicenceLimit(ValueError):
@@ -79,7 +108,9 @@ def create(conn: sqlite3.Connection, name: str) -> tuple[dict, str]:
     name = clean_name(name)
     limit = licence.site_limit(conn)
     if limit is not None and conn.execute("SELECT COUNT(*) FROM probes").fetchone()[0] >= limit:
-        raise LicenceLimit(f"The {licence.status(conn)['name']} edition takes in {limit} remote site{'s' if limit != 1 else ''}. Add a licence key (Settings → Licence) or start the free 30-day trial for more.")
+        raise LicenceLimit(
+            f"The {licence.status(conn)['name']} edition takes in {limit} remote site{'s' if limit != 1 else ''}. Add a licence key (Settings → Licence) or start the free 30-day trial for more."
+        )
     if conn.execute("SELECT 1 FROM probes WHERE LOWER(name) = LOWER(?)", (name,)).fetchone():
         raise ProbeError("there is already a remote site with that name")
     if conn.execute("SELECT COUNT(*) FROM probes").fetchone()[0] >= 50:
@@ -144,7 +175,7 @@ def trim_history(conn: sqlite3.Connection, now: float | None = None, dry_run: bo
             for table, entity in (("remote_devices", "remote"), ("remote_services", "remote_service")):
                 ids = [r[0] for r in conn.execute(f"SELECT id FROM {table} WHERE probe_id = ?", (row["id"],))]
                 out["site_points"] += store.trim(entity, ids, before, dry_run=dry_run)
-        cutoff = datetime.fromtimestamp(before, timezone.utc).strftime(STAMP)
+        cutoff = datetime.fromtimestamp(before, UTC).strftime(STAMP)
         old = [e["id"] for e in site_events(conn, row["id"], limit=10**9) if e["ts"] < cutoff]
         out["site_events"] += len(old)
         if old and not dry_run:
@@ -159,7 +190,7 @@ def _parse(ts: str | None) -> float | None:
     if not ts:
         return None
     try:
-        return datetime.strptime(ts, STAMP).replace(tzinfo=timezone.utc).timestamp()
+        return datetime.strptime(ts, STAMP).replace(tzinfo=UTC).timestamp()
     except ValueError:
         return None
 
@@ -189,13 +220,28 @@ def present(conn: sqlite3.Connection, row: sqlite3.Row, now: float | None = None
         state = "connected"
     problems = summary.get("problems") or []
     return {
-        "id": row["id"], "name": row["name"], "customer": row["customer"] or "", "enabled": bool(row["enabled"]), "locked": row["id"] in locked_ids(conn), "created": row["created"], "last_seen": row["last_seen"],
-        "last_ip": row["last_ip"], "version": row["version"], "interval_s": row["interval_s"], "state": state,
+        "id": row["id"],
+        "name": row["name"],
+        "customer": row["customer"] or "",
+        "enabled": bool(row["enabled"]),
+        "locked": row["id"] in locked_ids(conn),
+        "created": row["created"],
+        "last_seen": row["last_seen"],
+        "last_ip": row["last_ip"],
+        "version": row["version"],
+        "interval_s": row["interval_s"],
+        "state": state,
         "devices": {"total": counts["total"], "online": counts["online"], "core_down": counts["core_down"]},
         "services": {"total": services["total"], "down": services["down"]},
         "problems": {"count": len(problems), "critical": sum(1 for p in problems if p.get("level") == "critical")},
         "view": {"allowed": bool(summary.get("accepts_view")), "connected": relay.HUB.connected(row["id"])},
-        "scan": summary.get("scan"), "skew_s": summary.get("skew_s"), "keep_days": row["keep_days"], "alert_mode": row["alert_mode"] or "auto", "muted": _muted(row["muted"]), "backups": summary.get("backups") or {"configured": False}, "vulns": _vulns_view(conn, summary),
+        "scan": summary.get("scan"),
+        "skew_s": summary.get("skew_s"),
+        "keep_days": row["keep_days"],
+        "alert_mode": row["alert_mode"] or "auto",
+        "muted": _muted(row["muted"]),
+        "backups": summary.get("backups") or {"configured": False},
+        "vulns": _vulns_view(conn, summary),
     }
 
 
@@ -386,11 +432,31 @@ def ingest(conn: sqlite3.Connection, probe: sqlite3.Row, payload: dict, now: str
     if not baseline and new_vulns["configured"] and old_vulns.get("configured"):
         more = new_vulns["counts"]["critical"] - (old_vulns.get("counts") or {}).get("critical", 0)
         if more > 0:
-            events.append(("vuln_critical", f"{site}: {more} new critical vulnerabilit{'ies' if more != 1 else 'y'}" + (", at least one known to be exploited" if new_vulns["exploited"] > (old_vulns.get("exploited") or 0) else "")))
-    summary = {"vulns": new_vulns, "problems": problems, "monitors": _monitors(payload.get("monitors")), "scan": _scan(payload.get("scan")), "backups": guestbackups.clean_report(payload.get("backups")),
-               "counts": {"devices": len(devices), "services": len(services), "samples": recorded},
-               "accepts_config": bool(payload.get("accepts_config")), "accepts_view": bool(payload.get("accepts_view")), "skew_s": _skew(payload.get("sent"), now),
-               "config_rev": payload.get("config_rev") if isinstance(payload.get("config_rev"), int) and not isinstance(payload.get("config_rev"), bool) else 0}
+            events.append(
+                (
+                    "vuln_critical",
+                    f"{site}: {more} new critical vulnerabilit{'ies' if more != 1 else 'y'}"
+                    + (
+                        ", at least one known to be exploited"
+                        if new_vulns["exploited"] > (old_vulns.get("exploited") or 0)
+                        else ""
+                    ),
+                )
+            )
+    summary = {
+        "vulns": new_vulns,
+        "problems": problems,
+        "monitors": _monitors(payload.get("monitors")),
+        "scan": _scan(payload.get("scan")),
+        "backups": guestbackups.clean_report(payload.get("backups")),
+        "counts": {"devices": len(devices), "services": len(services), "samples": recorded},
+        "accepts_config": bool(payload.get("accepts_config")),
+        "accepts_view": bool(payload.get("accepts_view")),
+        "skew_s": _skew(payload.get("sent"), now),
+        "config_rev": payload.get("config_rev")
+        if isinstance(payload.get("config_rev"), int) and not isinstance(payload.get("config_rev"), bool)
+        else 0,
+    }
     conn.execute(
         "UPDATE probes SET last_seen = ?, last_ip = ?, version = ?, interval_s = ?, snapshot_ts = ?, summary = ?, offline_notified = 0 WHERE id = ?",
         (now, remote_ip, _text(payload.get("version"), 40), interval, now, json.dumps(summary), probe_id))
@@ -447,8 +513,13 @@ def check_silent(conn: sqlite3.Connection, now: float | None = None) -> list[str
         if seen is not None and now - seen > max(SILENT_AFTER_S, row["interval_s"] * 4):
             conn.execute("UPDATE probes SET offline_notified = 1 WHERE id = ?", (row["id"],))
             conn.commit()
-            add_event(conn, "probe_offline", f"{row['customer'] + ' / ' if row['customer'] else ''}{row['name']} has not reported since {row['last_seen']}: its devices are not being watched", now=datetime.fromtimestamp(now, timezone.utc).strftime(STAMP),
-                      subject=f"site:{row['id']}")
+            add_event(
+                conn,
+                "probe_offline",
+                f"{row['customer'] + ' / ' if row['customer'] else ''}{row['name']} has not reported since {row['last_seen']}: its devices are not being watched",
+                now=datetime.fromtimestamp(now, UTC).strftime(STAMP),
+                subject=f"site:{row['id']}",
+            )
             raised.append(row["name"])
     return raised
 
@@ -508,8 +579,11 @@ def site_events(conn: sqlite3.Connection, probe_id: int, limit: int = 30) -> lis
         return []
     label = f"{row['customer']} / {row['name']}" if row["customer"] else row["name"]
     like = label.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    rows = conn.execute("SELECT id, ts, kind, detail, maintenance FROM events WHERE (detail LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\') AND (kind LIKE 'remote\\_%' ESCAPE '\\' OR kind LIKE 'probe\\_%' ESCAPE '\\' OR kind = 'vuln_critical') "
-                        "ORDER BY id DESC LIMIT ?", (like + ": %", like + " has not reported%", limit)).fetchall()
+    rows = conn.execute(
+        "SELECT id, ts, kind, detail, maintenance FROM events WHERE (detail LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\') AND (kind LIKE 'remote\\_%' ESCAPE '\\' OR kind LIKE 'probe\\_%' ESCAPE '\\' OR kind = 'vuln_critical') "
+        "ORDER BY id DESC LIMIT ?",
+        (like + ": %", like + " has not reported%", limit),
+    ).fetchall()
     return [dict(r) for r in rows]
 
 

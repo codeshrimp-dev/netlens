@@ -21,8 +21,8 @@ Only network trouble raises (`NetError` and its subclasses); an HTTP answer such
 from __future__ import annotations
 
 import base64
-import http.client
 import hashlib
+import http.client
 import http.cookiejar
 import ipaddress
 import json as _json

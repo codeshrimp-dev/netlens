@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import json
 import zlib
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from app import probes as probes_mod
 from app.api.devices import get_conn
 from app.auth import LoginLimiter, client_ip, sites_of
-from app.db import connect
+from app.db import opened
 
 router = APIRouter(prefix="/api", tags=["remote-sites"])
 push_router = APIRouter(tags=["remote-sites"])
@@ -49,8 +51,11 @@ def search_remote_devices(q: str = "", conn=Depends(get_conn)) -> list[dict]:
         return []
     like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     locked = probes_mod.locked_ids(conn)
-    rows = conn.execute("SELECT d.id, d.probe_id, d.name, d.ip, d.vendor, p.name AS site FROM remote_devices d JOIN probes p ON p.id = d.probe_id "
-                        "WHERE lower(d.name || ' ' || COALESCE(d.ip, '') || ' ' || COALESCE(d.mac, '') || ' ' || COALESCE(d.vendor, '')) LIKE ? ESCAPE '\\' ORDER BY LOWER(d.name) LIMIT 30", (like,)).fetchall()
+    rows = conn.execute(
+        "SELECT d.id, d.probe_id, d.name, d.ip, d.vendor, p.name AS site FROM remote_devices d JOIN probes p ON p.id = d.probe_id "
+        "WHERE lower(d.name || ' ' || COALESCE(d.ip, '') || ' ' || COALESCE(d.mac, '') || ' ' || COALESCE(d.vendor, '')) LIKE ? ESCAPE '\\' ORDER BY LOWER(d.name) LIMIT 30",
+        (like,),
+    ).fetchall()
     return [{"id": r["id"], "probe_id": r["probe_id"], "name": r["name"], "ip": r["ip"], "vendor": r["vendor"], "site": r["site"]} for r in rows if r["probe_id"] not in locked][:10]
 
 
@@ -86,12 +91,10 @@ def probe_detail(probe_id: int, conn=Depends(get_conn)) -> dict[str, Any]:
 
 
 def _availability(conn, probe_id: int, month: str | None, scope: str, services: bool) -> dict:
-    from datetime import datetime, timezone
-
     from app import reports, siteavail
 
     _row(conn, probe_id)
-    month = month or datetime.now(timezone.utc).strftime("%Y-%m")
+    month = month or datetime.now(UTC).strftime("%Y-%m")
     if scope not in reports.SCOPES:
         raise HTTPException(status_code=422, detail=f"scope must be one of {', '.join(reports.SCOPES)}")
     try:
@@ -112,13 +115,15 @@ def site_availability(probe_id: int, month: str | None = None, scope: str = "all
 
 @router.get("/probes/{probe_id}/availability.csv")
 def site_availability_csv(probe_id: int, month: str | None = None, scope: str = "all", services: bool = True, conn=Depends(get_conn)):
-    from fastapi.responses import PlainTextResponse
-
     from app import reports
 
     out = _availability(conn, probe_id, month, scope, services)
     name = "".join(c if c.isalnum() else "-" for c in _row(conn, probe_id)["name"]).strip("-").lower() or "site"
-    return PlainTextResponse(reports.availability_csv(out), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="netlens-{name}-availability-{out["month"]}.csv"'})
+    return PlainTextResponse(
+        reports.availability_csv(out),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="netlens-{name}-availability-{out["month"]}.csv"'},
+    )
 
 
 class CommandBody(BaseModel):
@@ -213,8 +218,7 @@ async def push(request: Request) -> dict:
     if declared and declared.isdigit() and int(declared) > MAX_BODY:
         raise HTTPException(status_code=413, detail="the report is too large")
     body = await request.body()            # read it before answering, so a refusal does not cut the connection off in the sender's face
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         probe = probes_mod.find_by_token(conn, token) if token else None
         if probe is None or not probe["enabled"]:
             limiter.record_failure(host)
@@ -249,8 +253,6 @@ async def push(request: Request) -> dict:
                 commands = probes_mod.take_commands(conn, probe["id"])
                 if commands:
                     result["commands"] = commands
-    finally:
-        conn.close()
     # the events this report raised should reach the channels now, not at the next scan
     if result.get("events") or result.get("ok"):
         from app.notify.channels import process_channels

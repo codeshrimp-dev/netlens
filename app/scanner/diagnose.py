@@ -94,16 +94,20 @@ def diagnose(error_text: str = "") -> dict[str, Any]:
     elif wanted and nics and wanted not in nics:
         cause = f"The interface {wanted} is not visible inside the container: it is not using the host network. Add network_mode: host and re-create the container."
     elif not root and file_cap is False and fs == "aufs":
-        cause = ("The container has NET_RAW and NET_ADMIN, but Docker here uses the aufs storage driver (on a Synology that is a volume formatted as ext4), and aufs does not "
-                 "keep the file capability that the image puts on nmap, which runs as a normal user. A btrfs volume does not have this problem (best fix: install Container Manager on a btrfs volume; the README section \"Synology: scans fail on an ext4 volume (aufs)\" explains both fixes). Work-around, weaker than the default: "
-                 "add user: \"0:0\" to the netlens service AND DAC_OVERRIDE to its cap_add list, then re-create it (tested on aufs). Without DAC_OVERRIDE a root container cannot write "
-                 "its data folder. Read the README (Troubleshooting) for what this costs.")
+        cause = (
+            "The container has NET_RAW and NET_ADMIN, but Docker here uses the aufs storage driver (on a Synology that is a volume formatted as ext4), and aufs does not "
+            'keep the file capability that the image puts on nmap, which runs as a normal user. A btrfs volume does not have this problem (best fix: install Container Manager on a btrfs volume; the README section "Synology: scans fail on an ext4 volume (aufs)" explains both fixes). Work-around, weaker than the default: '
+            'add user: "0:0" to the netlens service AND DAC_OVERRIDE to its cap_add list, then re-create it (tested on aufs). Without DAC_OVERRIDE a root container cannot write '
+            "its data folder. Read the README (Troubleshooting) for what this costs."
+        )
     elif not root and file_cap is False:
-        cause = ("The container has NET_RAW and NET_ADMIN, but the file system under it dropped the capability that the image puts on nmap, and nmap runs as a normal "
-                 "user. (Some storage set-ups do this; it does not happen on a current Synology DSM 7.2 with Container Manager 24, where the standard file works.) Work-around, weaker than the default: add user: \"0:0\" to the netlens service AND DAC_OVERRIDE "
-                 "to its cap_add list, then re-create it. Without DAC_OVERRIDE a root container cannot write its data folder. Read the README (Troubleshooting) for what this costs.")
+        cause = (
+            "The container has NET_RAW and NET_ADMIN, but the file system under it dropped the capability that the image puts on nmap, and nmap runs as a normal "
+            'user. (Some storage set-ups do this; it does not happen on a current Synology DSM 7.2 with Container Manager 24, where the standard file works.) Work-around, weaker than the default: add user: "0:0" to the netlens service AND DAC_OVERRIDE '
+            "to its cap_add list, then re-create it. Without DAC_OVERRIDE a root container cannot write its data folder. Read the README (Troubleshooting) for what this costs."
+        )
     elif not root and eff_raw is False and file_cap is None:
-        cause = "The container has the capabilities, but nmap, running as a normal user, did not get them. Try running the container as root: add user: \"0:0\" to the netlens service and re-create it."
+        cause = 'The container has the capabilities, but nmap, running as a normal user, did not get them. Try running the container as root: add user: "0:0" to the netlens service and re-create it.'
     findings.append(f"Container capabilities: NET_RAW {'yes' if raw else 'no' if raw is False else '?'}, NET_ADMIN {'yes' if admin else 'no' if admin is False else '?'}")
     findings.append(f"Running as {'root' if root else 'a normal user (uid %d)' % os.geteuid()}; no-new-privileges {'ON' if no_new else 'off'}")
     findings.append(f"nmap file capability: {'present' if file_cap else 'MISSING' if file_cap is False else 'unknown'}" + (f"; container file system: {fs}" if fs else ""))

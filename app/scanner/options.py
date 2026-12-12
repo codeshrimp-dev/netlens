@@ -1,7 +1,6 @@
-import re
 import json
-from dataclasses import dataclass, asdict, fields, replace
-from typing import Any
+import re
+from dataclasses import asdict, dataclass, fields, replace
 
 # Device types whose firmware reacts badly to service detection (a printer prints the probe, a camera or smart plug hangs or
 # reboots, a TV asks its owner for permission). Deep scans only check which ports are open on these (see ScanOptions.gentle_types).

@@ -9,10 +9,12 @@ import json
 import re
 import secrets
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.db import get_setting, set_setting
+from app.stamps import STAMP
+from app.stamps import parse as _parse
 
 KEY = "report.templates"
 LOGO_KEY = "report.logo."
@@ -167,7 +169,18 @@ def set_logo(conn: sqlite3.Connection, template_id: str, data: bytes) -> dict:
     except pdfimage.ImageError as exc:
         raise TemplateError(str(exc)) from None
     kind = pdfimage.sniff(data)
-    set_setting(conn, LOGO_KEY + template_id, json.dumps({"type": "image/png" if kind == "png" else "image/jpeg", "data": base64.b64encode(data).decode(), "width": image["width"], "height": image["height"]}))
+    set_setting(
+        conn,
+        LOGO_KEY + template_id,
+        json.dumps(
+            {
+                "type": "image/png" if kind == "png" else "image/jpeg",
+                "data": base64.b64encode(data).decode(),
+                "width": image["width"],
+                "height": image["height"],
+            }
+        ),
+    )
     conn.commit()
     return {"type": kind, "width": image["width"], "height": image["height"], "bytes": len(data)}
 
@@ -186,8 +199,6 @@ def clear_logo(conn: sqlite3.Connection, template_id: str) -> None:
 
 
 # ---- the schedule ----------------------------------------------------------------------------------------------------
-def _parse(ts: str) -> datetime:
-    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
 def last_sent(conn: sqlite3.Connection, template_id: str) -> str | None:
@@ -195,7 +206,7 @@ def last_sent(conn: sqlite3.Connection, template_id: str) -> str | None:
 
 
 def mark_sent(conn: sqlite3.Connection, template_id: str, now: datetime) -> None:
-    set_setting(conn, SENT_KEY + template_id, now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    set_setting(conn, SENT_KEY + template_id, now.astimezone(UTC).strftime(STAMP))
     conn.commit()
 
 
@@ -204,7 +215,7 @@ def due(conn: sqlite3.Connection, tpl: dict, now: datetime | None = None) -> boo
     sched = tpl["schedule"]
     if not tpl["enabled"] or sched["frequency"] == "off":
         return False
-    now = (now or datetime.now(timezone.utc)).astimezone()
+    now = (now or datetime.now(UTC)).astimezone()
     if sched["frequency"] == "weekly":
         scheduled = (now - timedelta(days=(now.weekday() - sched["weekday"]) % 7)).replace(hour=sched["hour"], minute=0, second=0, microsecond=0)
         if scheduled > now:
@@ -215,4 +226,4 @@ def due(conn: sqlite3.Connection, tpl: dict, now: datetime | None = None) -> boo
             last_month = (now.replace(day=1) - timedelta(days=1)).replace(day=sched["monthday"], hour=sched["hour"], minute=0, second=0, microsecond=0)
             scheduled = last_month
     last = last_sent(conn, tpl["id"])
-    return not last or _parse(last) < scheduled.astimezone(timezone.utc)
+    return not last or _parse(last) < scheduled.astimezone(UTC)

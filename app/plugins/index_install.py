@@ -5,16 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import shutil
 from pathlib import Path
-from typing import Any
 
 from app.db import get_setting, set_setting, utcnow
 from app.plugins import registry
-from app.plugins.contract import clean_config
 from app.plugins.index import download_release
-from app.plugins.service import install_state
 from app.plugins.registry import Plugin
+from app.plugins.service import install_state
 
 KEEP_BACKUPS = 3
 

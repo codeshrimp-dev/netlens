@@ -53,7 +53,7 @@ class PasswordSafe:
         return {"ps_system": entry.get("ps_system", ""), "ps_account": entry.get("ps_account", ""), "run_as": entry.get("run_as", ""), "has_ca": bool(entry.get("ca_cert")), "auth": "API key"}
 
     @staticmethod
-    def fetch(entry: dict, ctx: "pam.Context") -> "pam.Fetched":
+    def fetch(entry: dict, ctx: pam.Context) -> pam.Fetched:
         base = _base(entry)
         session = http.Session(str(entry.get("ca_cert") or ""))
         auth = f"PS-Auth key={entry['api_key']}; runas={entry['run_as']};" + (f" pwd=[{entry['run_as_password']}];" if entry.get("run_as_password") else "")
@@ -106,7 +106,11 @@ class PasswordSafe:
 
 
 def _explain(status: int, answer: Any, default: str = "") -> str:
-    text = " ".join(str(answer.get("Message") or answer.get("message") or "").split())[:160] if isinstance(answer, dict) else (answer if isinstance(answer, str) and len(answer) < 160 and not default else "")
+    text = (
+        " ".join(str(answer.get("Message") or answer.get("message") or "").split())[:160]
+        if isinstance(answer, dict)
+        else (answer if isinstance(answer, str) and len(answer) < 160 and not default else "")
+    )
     tail = f" ({text})" if text else ""
     if status in (401, 403):
         return "Password Safe refused the request: this registration may not request that account" + tail

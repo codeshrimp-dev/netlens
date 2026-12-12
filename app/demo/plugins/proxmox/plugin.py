@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import ipaddress
 import json
 import re
 import socket
 import ssl
 import time
-from typing import Any, Callable
 import urllib.error
-from urllib.parse import urlparse
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import urlparse
 
+from app.stamps import STAMP
 
 # ----------------------------------------------------------------------------- diagnostic helpers
 KEEP_WORDS = {"type", "status", "state", "online", "template", "kind", "version", "release", "role", "model"}
@@ -184,7 +186,7 @@ class ProxmoxClient:
             if isinstance(reason, (socket.timeout, TimeoutError)):
                 raise ProxmoxError(f"connection to {self.cfg.url} timed out") from exc
             raise ProxmoxError(f"cannot reach {self.cfg.url}: {reason}") from exc
-        except (socket.timeout, TimeoutError) as exc:
+        except TimeoutError as exc:
             raise ProxmoxError(f"connection to {self.cfg.url} timed out") from exc
         except OSError as exc:
             raise ProxmoxError(f"cannot reach {self.cfg.url}: {exc}") from exc
@@ -230,7 +232,9 @@ class ProxmoxClient:
         if status == 401:
             raise ProxmoxError("authentication failed (check the credentials or API token)")
         if status == 403:
-            raise ProxmoxError("permission denied (the token needs the VM.PowerMgmt privilege, for example the PVEVMAdmin role on the guest, and 'Privilege Separation' off or the role given to the token too)")
+            raise ProxmoxError(
+                "permission denied (the token needs the VM.PowerMgmt privilege, for example the PVEVMAdmin role on the guest, and 'Privilege Separation' off or the role given to the token too)"
+            )
         return self._decode(status, raw)
 
     def _try(self, path: str) -> Any:
@@ -379,7 +383,7 @@ def _details(g: dict) -> dict:
     """Resources, uptime, tags and so on, as the guest details of the plugin contract (empty values left out)."""
     started = None
     if isinstance(g.get("uptime"), (int, float)) and g["uptime"] > 0:
-        started = datetime.fromtimestamp(time.time() - g["uptime"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        started = datetime.fromtimestamp(time.time() - g["uptime"], UTC).strftime(STAMP)
     details = {"cpus": g.get("cpus"), "memory_mb": g.get("memory_mb"), "disk_gb": g.get("disk_gb"), "started": started,
                "tags": g.get("tags"), "os": g.get("os"), "autostart": g.get("autostart")}
     return {k: v for k, v in details.items() if v not in (None, "")}

@@ -1,15 +1,14 @@
 import asyncio
 import dataclasses
 import json
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from typing import Any
-
 from app import networks
 from app.config import normalize_ranges
-from app.db import connect, delete_setting, get_setting, set_setting
+from app.db import delete_setting, get_setting, opened, set_setting
 from app.scanner.options import (
     PRESETS,
     ScanOptions,
@@ -34,8 +33,7 @@ router = APIRouter(prefix="/api", tags=["config"])
 
 def _read_overrides(db_path: str, env_ranges=()) -> dict:
     """Overrides saved through the web UI: {ranges, quick_interval, deep_interval, terminal_enabled}. The ranges are the networks that are ticked for scanning."""
-    conn = connect(db_path)
-    try:
+    with opened(db_path) as conn:
         out: dict = {}
         networks.absorb_legacy(conn, env_ranges)          # ranges set the way they used to be (an older backup, the environment) become networks
         out["ranges"] = tuple(networks.scan_targets(conn))
@@ -47,8 +45,6 @@ def _read_overrides(db_path: str, env_ranges=()) -> dict:
         if raw in ("on", "off"):
             out[TERMINAL_KEY] = raw == "on"
         return out
-    finally:
-        conn.close()
 
 
 def apply_overrides(app) -> None:
@@ -59,22 +55,16 @@ def apply_overrides(app) -> None:
     app.state.scan_manager.settings = new_settings
     app.state.overrides = set(overrides)
 
-    conn = connect(app.state.db_path)
-    try:
+    with opened(app.state.db_path) as conn:
         saved = get_setting(conn, SCAN_OPTIONS_KEY)
-    finally:
-        conn.close()
     app.state.scan_manager.options = options_from_json(saved)
 
 
 def apply_ranges(app, targets=None) -> None:
     """The networks that are ticked for scanning are the scan ranges of the rest of the program (terminal limits, the documentation, the checks between scans)."""
     if targets is None:
-        conn = connect(app.state.db_path)
-        try:
+        with opened(app.state.db_path) as conn:
             targets = networks.scan_targets(conn)
-        finally:
-            conn.close()
     new_settings = dataclasses.replace(app.state.settings, ranges=tuple(targets))
     app.state.settings = new_settings
     app.state.scan_manager.settings = new_settings
@@ -95,17 +85,14 @@ async def _detected_ranges(request: Request) -> list[str]:
 
 def _ranges_source(db_path: str) -> str:
     """Where the scanned networks come from: "ui" (added or chosen by hand), "env" (NETLENS_RANGES) or "auto" (found on the network cards)."""
-    conn = connect(db_path)
-    try:
+    with opened(db_path) as conn:
         for source, label in (("manual", "ui"), ("env", "env")):
             if conn.execute("SELECT 1 FROM networks WHERE source = ? AND scan = 1", (source,)).fetchone():
                 return label
         return "auto"
-    finally:
-        conn.close()
 
 
-def _source(request: Request, key: str, env_value) -> str:
+def _source(request: Request, key: str) -> str:
     if key == "ranges":
         return _ranges_source(request.app.state.db_path)
     if key in getattr(request.app.state, "overrides", set()):
@@ -117,12 +104,9 @@ async def _config_payload(request: Request) -> dict:
     from app import beats
     from app.terminal.access import classify
 
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         beat_interval, beat_misses = beats.settings(conn)
         beat_scope = beats.scope(conn)
-    finally:
-        conn.close()
 
     settings = request.app.state.settings
     allowed_here, why_here = classify(request, settings.terminal_remote)
@@ -130,19 +114,19 @@ async def _config_payload(request: Request) -> dict:
     return {
         "version": VERSION,
         "ranges": list(settings.ranges),
-        "ranges_source": _source(request, "ranges", env.ranges),
+        "ranges_source": _source(request, "ranges"),
         "detected_ranges": await _detected_ranges(request),
         "quick_interval": settings.quick_interval,
         "deep_interval": settings.deep_interval,
-        "quick_interval_source": _source(request, "quick_interval", env.quick_interval),
-        "deep_interval_source": _source(request, "deep_interval", env.deep_interval),
+        "quick_interval_source": _source(request, "quick_interval"),
+        "deep_interval_source": _source(request, "deep_interval"),
         "env_quick_interval": env.quick_interval,
         "env_deep_interval": env.deep_interval,
         "presence_interval": beat_interval,
         "presence_misses": beat_misses,
         "presence_scope": beat_scope,
         "terminal_enabled": settings.terminal_enabled,
-        "terminal_source": _source(request, "terminal_enabled", env.terminal_enabled),
+        "terminal_source": _source(request, "terminal_enabled"),
         "env_terminal_enabled": env.terminal_enabled,
         "terminal_remote": settings.terminal_remote,
         "terminal_allowed_here": allowed_here,
@@ -170,11 +154,8 @@ async def put_ranges(request: Request, body: RangesBody) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         networks.set_exact(conn, ranges)
-    finally:
-        conn.close()
 
     apply_ranges(request.app)
     return await _config_payload(request)
@@ -194,8 +175,7 @@ class GeneralBody(BaseModel):
 @router.put("/config/general")
 async def put_general(request: Request, body: GeneralBody) -> dict:
     fields = body.model_fields_set
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         for key in INTERVAL_KEYS:
             if key not in fields:
                 continue
@@ -213,7 +193,12 @@ async def put_general(request: Request, body: GeneralBody) -> dict:
             from app import beats
 
             try:
-                beats.save_settings(conn, body.presence_interval if "presence_interval" in fields else None, body.presence_misses if "presence_misses" in fields else None, body.presence_scope if "presence_scope" in fields else None)
+                beats.save_settings(
+                    conn,
+                    body.presence_interval if "presence_interval" in fields else None,
+                    body.presence_misses if "presence_misses" in fields else None,
+                    body.presence_scope if "presence_scope" in fields else None,
+                )
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc))
         if "terminal_enabled" in fields:
@@ -228,8 +213,6 @@ async def put_general(request: Request, body: GeneralBody) -> dict:
                 delete_setting(conn, TERMINAL_KEY)
             else:
                 set_setting(conn, TERMINAL_KEY, "on" if body.terminal_enabled else "off")
-    finally:
-        conn.close()
 
     apply_overrides(request.app)
     return await _config_payload(request)
@@ -260,21 +243,15 @@ def put_scan_options(request: Request, body: dict[str, Any]) -> dict:
         opts = options_from_dict(body, base=request.app.state.scan_manager.options)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         set_setting(conn, SCAN_OPTIONS_KEY, json.dumps(options_to_dict(opts)))
-    finally:
-        conn.close()
     request.app.state.scan_manager.options = opts
     return _scan_options_payload(request)
 
 
 @router.delete("/scan-options")
 def reset_scan_options(request: Request) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         delete_setting(conn, SCAN_OPTIONS_KEY)
-    finally:
-        conn.close()
     request.app.state.scan_manager.options = ScanOptions()
     return _scan_options_payload(request)

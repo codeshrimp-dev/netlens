@@ -99,7 +99,7 @@ async def _tcp(host: str, port: int, timeout: float = 4.0) -> float | None:
     started = time.monotonic()
     try:
         _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=timeout)
-    except (OSError, asyncio.TimeoutError):
+    except (TimeoutError, OSError):
         return None
     writer.close()
     return round((time.monotonic() - started) * 1000, 1)
@@ -108,7 +108,7 @@ async def _tcp(host: str, port: int, timeout: float = 4.0) -> float | None:
 async def _dns(name: str = DNS_NAME) -> dict[str, Any]:
     try:
         infos = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(name, 443, family=socket.AF_INET6, type=socket.SOCK_STREAM), timeout=5)
-    except (OSError, asyncio.TimeoutError):
+    except (TimeoutError, OSError):
         return {"ok": False, "name": name}
     return {"ok": bool(infos), "name": name, "answer": infos[0][4][0] if infos else None}
 
@@ -121,7 +121,7 @@ async def ping_many(addresses: list[str], nmap_path: str = "nmap", timeout: floa
     try:
         proc = await asyncio.create_subprocess_exec(nmap_path, "-6", "-sn", "-n", "-PE", "-oG", "-", *addresses, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except (FileNotFoundError, asyncio.TimeoutError, OSError):
+    except (TimeoutError, FileNotFoundError, OSError):
         return None
     up = set()
     for line in out.decode("utf-8", "replace").splitlines():
@@ -179,8 +179,11 @@ def analyse(raw: dict[str, Any], facts: dict[str, Any], answered: set[str] | Non
                 "Prefix" + ("es" if len({prefix64(a['addr']) for a in global_addrs}) > 1 else "") + " " + ", ".join(sorted({prefix64(a["addr"]) + " on " + a["iface"] for a in global_addrs}))
                 + ". Your router received this range from your provider and passes it on to the devices (router advertisement), so a device can build its own address from it.")
         else:
-            add("info", "Only private (unique-local) addresses",
-                "The addresses start with fd or fc: they work inside your network only, like 192.168.x.x. Your provider's IPv6 range is not (yet) handed out, so devices cannot use IPv6 on the internet.")
+            add(
+                "info",
+                "Only private (unique-local) addresses",
+                "The addresses start with fd or fc: they work inside your network only, like 192.168.x.x. Your provider's IPv6 range is not (yet) handed out, so devices cannot use IPv6 on the internet.",
+            )
         # 2. the way out
         defaults = [r for r in routes["defaults"] if r["dev"] in {a["iface"] for a in mine}] or routes["defaults"]
         gateways = sorted({r["via"] for r in defaults})
@@ -220,16 +223,30 @@ def analyse(raw: dict[str, Any], facts: dict[str, Any], answered: set[str] | Non
                 add("warn", "Names do not resolve to IPv6 addresses", f"The lookup of {raw['dns']['name']} gave no IPv6 answer. Your DNS server may not pass on AAAA records.")
         # 4. problems with this computer's own addresses
         if failed:
-            add("bad", "Another device uses the same IPv6 address", ", ".join(a["addr"] for a in failed) + ": duplicate address detection failed, so this address is not in use. Find the device with the same address.")
+            add(
+                "bad",
+                "Another device uses the same IPv6 address",
+                ", ".join(a["addr"] for a in failed)
+                + ": duplicate address detection failed, so this address is not in use. Find the device with the same address.",
+            )
         if global_addrs and all(a["deprecated"] for a in global_addrs):
-            add("warn", "The internet addresses are expiring", "Every global address is marked deprecated: the router stopped advertising the prefix (the provider changed it, or IPv6 was switched off there).")
+            add(
+                "warn",
+                "The internet addresses are expiring",
+                "Every global address is marked deprecated: the router stopped advertising the prefix (the provider changed it, or IPv6 was switched off there).",
+            )
         per_iface: dict[str, set[str]] = {}
         for a in global_addrs:
             if not a["deprecated"] and not a["temporary"]:
                 per_iface.setdefault(a["iface"], set()).add(prefix64(a["addr"]))
         for iface, prefixes in per_iface.items():
             if len(prefixes) > 1:
-                add("warn", f"More than one internet prefix on {iface}", ", ".join(sorted(prefixes)) + ". Normal for a short while after the provider changes the range; otherwise a second router is handing out its own range.")
+                add(
+                    "warn",
+                    f"More than one internet prefix on {iface}",
+                    ", ".join(sorted(prefixes))
+                    + ". Normal for a short while after the provider changes the range; otherwise a second router is handing out its own range.",
+                )
 
     # 5. the devices
     online = [d for d in facts["devices"] if d["online"]]
@@ -250,13 +267,27 @@ def analyse(raw: dict[str, Any], facts: dict[str, Any], answered: set[str] | Non
             add("warn", "No device shows an IPv6 address", "Discovery is on but found no device with a global or private IPv6 address. Run a scan, or check that devices are allowed to use IPv6.")
         elif mine:
             none = [d["name"] for d in online if d not in have]
-            add("good" if not none else "info", f"{len(have)} of {len(online)} online devices have an IPv6 address",
-                ("Without one: " + ", ".join(sorted(none)[:10]) + (" and more" if len(none) > 10 else "") + ". Many older devices, printers and smart plugs only speak IPv4; that is normal.") if none else "Every online device has one.")
+            add(
+                "good" if not none else "info",
+                f"{len(have)} of {len(online)} online devices have an IPv6 address",
+                (
+                    "Without one: "
+                    + ", ".join(sorted(none)[:10])
+                    + (" and more" if len(none) > 10 else "")
+                    + ". Many older devices, printers and smart plugs only speak IPv4; that is normal."
+                )
+                if none
+                else "Every online device has one.",
+            )
         if other_prefix:
             n = len(other_prefix)
-            add("warn", f"{n} device{'s' if n != 1 else ''} {'use' if n != 1 else 'uses'} a different prefix than this computer",
-                ", ".join(sorted(d["name"] for d in other_prefix)[:10]) + ". They are in another IPv6 subnet (a guest network, a second router) or hold an old address from before the provider changed the range. "
-                "They may not be able to talk to this computer over IPv6.")
+            add(
+                "warn",
+                f"{n} device{'s' if n != 1 else ''} {'use' if n != 1 else 'uses'} a different prefix than this computer",
+                ", ".join(sorted(d["name"] for d in other_prefix)[:10])
+                + ". They are in another IPv6 subnet (a guest network, a second router) or hold an old address from before the provider changed the range. "
+                "They may not be able to talk to this computer over IPv6.",
+            )
     elif not facts["discovery"]:
         add("info", "Per-device results are off", "Switch on IPv6 discovery (Settings → IPv6) and Netlens also checks which devices have addresses, which subnet they are in and whether they answer.")
 
@@ -268,8 +299,13 @@ def analyse(raw: dict[str, Any], facts: dict[str, Any], answered: set[str] | Non
             if not any(a in answered for a in addrs):
                 unreachable.append(d["name"])
         if unreachable:
-            add("info", f"{len(unreachable)} device{'s' if len(unreachable) != 1 else ''} did not answer a ping over IPv6", ", ".join(sorted(unreachable)[:10]) + (" and more" if len(unreachable) > 10 else "")
-                + ". They are online over IPv4. Often a firewall: Windows blocks ping by default, and a device with a different prefix cannot be reached from here.")
+            add(
+                "info",
+                f"{len(unreachable)} device{'s' if len(unreachable) != 1 else ''} did not answer a ping over IPv6",
+                ", ".join(sorted(unreachable)[:10])
+                + (" and more" if len(unreachable) > 10 else "")
+                + ". They are online over IPv4. Often a firewall: Windows blocks ping by default, and a device with a different prefix cannot be reached from here.",
+            )
         else:
             add("good", "Every device with an IPv6 address answers", f"{len(have)} device{'s' if len(have) != 1 else ''} replied to an ICMPv6 echo from this computer.")
 
@@ -283,7 +319,18 @@ def analyse(raw: dict[str, Any], facts: dict[str, Any], answered: set[str] | Non
         verdict, headline = "good", "IPv6 is working as it should"
     else:
         verdict, headline = "info", "IPv6 is not in use on this network"
-    subnets = sorted(({"prefix": r["prefix"], "scope": r["scope"], "devices": len(r["devices"]), "this_computer": r["prefix"] in host_prefixes} for r in ranges.values()), key=lambda r: (-r["devices"], r["prefix"]))
+    subnets = sorted(
+        (
+            {
+                "prefix": r["prefix"],
+                "scope": r["scope"],
+                "devices": len(r["devices"]),
+                "this_computer": r["prefix"] in host_prefixes,
+            }
+            for r in ranges.values()
+        ),
+        key=lambda r: (-r["devices"], r["prefix"]),
+    )
     for p in host_prefixes:
         if not any(s["prefix"] == p for s in subnets):
             subnets.append({"prefix": p, "scope": "global" if any(a["scope"] == "global" and prefix64(a["addr"]) == p for a in mine) else "ula", "devices": 0, "this_computer": True})

@@ -17,16 +17,14 @@ Outside that mode nothing changes: the last address of the scan is the primary o
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any
+
+from app.stamps import parse as _ts
 
 ENTER = 3            # scans in a row (net) with two or more answering addresses before the device counts as multi-address
 MAX_SCORE = 6        # so it takes several single-address scans to leave again: one lost probe never ends the mode
 GRACE = timedelta(minutes=15)   # a primary or pinned address that missed a scan is kept this long before the primary moves
-
-
-def _ts(text: str) -> datetime:
-    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
 def score_scan(conn: Any, device_id: int, answering: int) -> int:

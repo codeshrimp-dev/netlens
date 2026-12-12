@@ -8,11 +8,12 @@ import json
 import logging
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.backup import BackupError, create_backup, validate_backup
 from app.db import add_event, get_setting, set_setting
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ def list_backups(db_path) -> list[dict]:
     for path in folder.iterdir():
         if NAME_RE.match(path.name) and path.is_file():
             stat = path.stat()
-            items.append({"name": path.name, "size": stat.st_size, "created": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()})
+            items.append({"name": path.name, "size": stat.st_size, "created": datetime.fromtimestamp(stat.st_mtime, UTC).isoformat()})
     return sorted(items, key=lambda i: i["name"], reverse=True)
 
 
@@ -89,11 +90,11 @@ def prune(db_path, keep: int) -> None:
 
 def run_backup(conn, db_path, now: datetime | None = None, data_dir=None) -> dict:
     """Make a backup now, remember the outcome and raise a `backup_failed` event on failure."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     folder = backup_dir(db_path)
     name = "netlens-" + now.strftime("%Y%m%d-%H%M%S") + ".db"
     target = folder / name
-    result = {"at": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "ok": True, "name": name, "error": None}
+    result = {"at": now.astimezone(UTC).strftime(STAMP), "ok": True, "name": name, "error": None}
     try:
         folder.mkdir(mode=0o700, exist_ok=True)
         os.chmod(folder, 0o700)
@@ -117,7 +118,7 @@ def is_due(conn, now: datetime | None = None) -> bool:
     schedule = get_schedule(conn)
     if not schedule["enabled"]:
         return False
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     last = get_last(conn)
     if not last:
         return True

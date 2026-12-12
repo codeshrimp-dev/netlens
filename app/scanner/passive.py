@@ -40,7 +40,7 @@ class Observation:
     vendor_class: str | None = None
     seen: float = field(default_factory=time.time)
 
-    def merge(self, other: "Observation") -> None:
+    def merge(self, other: Observation) -> None:
         self.ip = other.ip or self.ip
         self.names.update(other.names)
         for hint in other.hints:

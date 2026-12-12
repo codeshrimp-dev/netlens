@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import timedelta
+from datetime import timezone, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -203,7 +203,7 @@ def client(tmp_path, monkeypatch):
 def test_other_systems_fetch_the_analysis_by_incident_id_or_report_id(client):
     tc, path = client
     db = connect(path)
-    now = analysis.datetime.now(analysis.timezone.utc)
+    now = analysis.datetime.now(timezone.utc)
     eid = add_event(db, "metric_critical", "lxc-docker1: disk full on / is 99% (limit 95%)", device_id=1, now=(now - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ"))
     db.close()
     found = tc.get(f"/api/events/{eid}/incident")
@@ -226,7 +226,7 @@ def test_other_systems_fetch_the_analysis_by_incident_id_or_report_id(client):
 def test_sending_a_report_by_the_channels_and_the_audit_trail(client, monkeypatch):
     tc, path = client
     db = connect(path)
-    eid = add_event(db, "metric_critical", "lxc-docker1: disk full on / is 99% (limit 95%)", device_id=1, now=(analysis.datetime.now(analysis.timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    eid = add_event(db, "metric_critical", "lxc-docker1: disk full on / is 99% (limit 95%)", device_id=1, now=(analysis.datetime.now(timezone.utc) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ"))
     ch.save_channels(db, [channel("email")])
     db.close()
     doc = tc.get(f"/api/insights/incidents/{eid}/analysis").json()

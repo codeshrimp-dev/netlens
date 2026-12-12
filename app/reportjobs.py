@@ -6,10 +6,13 @@ import asyncio
 import json
 import logging
 import re
-from datetime import datetime, timezone
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
-from app import reportdoc, reporttemplates as rt
+from app import reportdoc
+from app import reporttemplates as rt
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +80,7 @@ async def send_due(db_path: str, now: datetime | None = None, mailer: Callable |
     from app.db import connect, set_setting
     from app.notify import channels as ch
 
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
 
     def due_list() -> list[dict]:
         conn = connect(db_path)
@@ -102,12 +105,12 @@ async def send_due(db_path: str, now: datetime | None = None, mailer: Callable |
             conn = connect(db_path)
             try:
                 rt.mark_sent(conn, tpl["id"], now)                           # also after a failure: it is tried again at the next slot, not every minute
-                set_setting(conn, rt.RESULT_KEY + tpl["id"], json.dumps({"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "ok": outcome["ok"], "error": outcome.get("error"), "to": outcome.get("sent_to")}))
+                set_setting(conn, rt.RESULT_KEY + tpl["id"], json.dumps({"at": now.strftime(STAMP), "ok": outcome["ok"], "error": outcome.get("error"), "to": outcome.get("sent_to")}))
                 conn.commit()
                 if not outcome["ok"]:
                     from app.db import add_event
 
-                    add_event(conn, "report_failed", f"The report “{tpl['name']}” could not be sent: {outcome.get('error')}", now=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+                    add_event(conn, "report_failed", f"The report “{tpl['name']}” could not be sent: {outcome.get('error')}", now=now.strftime(STAMP))
             finally:
                 conn.close()
 

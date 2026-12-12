@@ -14,7 +14,17 @@ import struct
 import time
 
 from app.hostmetrics import snmp
-from app.hostmetrics.snmp import SnmpError, Timeout, _int, _oid, _read, _tlv, _decode_int, GET, GETBULK, GETNEXT
+from app.hostmetrics.snmp import (
+    GET,
+    GETBULK,
+    SnmpError,
+    Timeout,
+    _decode_int,
+    _int,
+    _oid,
+    _read,
+    _tlv,
+)
 
 AUTH = {            # name: (hash, length of the digest that is sent)
     "MD5": ("md5", 12), "SHA": ("sha1", 12), "SHA224": ("sha224", 16), "SHA256": ("sha256", 24), "SHA384": ("sha384", 32), "SHA512": ("sha512", 48),
@@ -53,7 +63,9 @@ def _cipher(kind: str, key: bytes, iv: bytes):
         from cryptography.hazmat.primitives.ciphers import algorithms
 
         try:
-            from cryptography.hazmat.decrepit.ciphers.modes import CFB       # where newer versions keep it
+            from cryptography.hazmat.decrepit.ciphers.modes import (
+                CFB,  # where newer versions keep it
+            )
         except ImportError:
             CFB = modes.CFB
         return Cipher(algorithms.AES(key[:16]), CFB(iv))
@@ -170,7 +182,7 @@ class AgentV3(snmp.Agent):
         flags = data[a] if b > a else 0
         pos = he
         _t, a, b = _read(data, pos)                       # security parameters (an octet string holding a sequence)
-        sec_start, sec_end = a, b
+        sec_start = a
         pos = b
         t, ds, de = _read(data, sec_start)
         q = ds

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -10,9 +12,10 @@ from fastapi.responses import PlainTextResponse
 from app import analysis, audit
 from app.api.devices import get_conn
 from app.auth import client_ip, require_admin
-from app.terminal.access import ensure_allowed
 from app.hostmetrics import service as hm
-from app.hostprobe import baseline, credentials, diagnose as engineer, installer, scripts, service
+from app.hostprobe import baseline, credentials, installer, scripts, service
+from app.hostprobe import diagnose as engineer
+from app.terminal.access import ensure_allowed
 
 router = APIRouter(prefix="/api", tags=["hostprobe"])
 
@@ -54,7 +57,10 @@ def put_settings(body: dict, request: Request, conn=Depends(get_conn)) -> dict[s
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     out = {**out, "analysis_auto": analysis.auto_enabled(conn), "base_url": analysis.base_url(conn), "analysis_words": analysis.words_mode(conn)}
-    changed = sorted([f"{name}.{k}" for name, v in (body.get("providers") or {}).items() if isinstance(v, dict) for k in v] + [k for k in ("names_to_llm", "keep_days", "analysis_auto", "analysis_words", "base_url") if k in body])
+    changed = sorted(
+        [f"{name}.{k}" for name, v in (body.get("providers") or {}).items() if isinstance(v, dict) for k in v]
+        + [k for k in ("names_to_llm", "keep_days", "analysis_auto", "analysis_words", "base_url") if k in body]
+    )
     _note(request, conn, "PUT", "Changed the host probe settings: " + (", ".join(changed) or "nothing") + " (secret values are never written to the log)")
     return out
 
@@ -138,15 +144,25 @@ def _view(conn, device_id: int) -> dict[str, Any]:
     if newest:
         snap = service.latest_ok(conn, device_id, probe=next(n for n, p in probes.items() if p is newest))
         installed = (snap["data"].get("script_version") if snap else None) if newest["mode"] == "locked" else None
-    return {"monitor_user": (hm.public(conn, monitor) or {}).get("username") if monitor else None, "installed_version": installed, "update_available": bool(installed and installed < scripts.SCRIPT_VERSION), "probes": probes, "diagnosis": diagnosis, "hidden": hidden, "script_version": scripts.SCRIPT_VERSION, "config": service.device_config(conn, device_id), "monitor": monitor["method"] if monitor else None, "snapshots": snaps,
-            "latest": {"taken": last["taken"], "mode": last["mode"], "data": last["data"]} if last else None, "growth_since_previous": growth,
-            "last_error": next((s["error"] for s in snaps[:1] if not s["ok"]), None)}
+    return {
+        "monitor_user": (hm.public(conn, monitor) or {}).get("username") if monitor else None,
+        "installed_version": installed,
+        "update_available": bool(installed and installed < scripts.SCRIPT_VERSION),
+        "probes": probes,
+        "diagnosis": diagnosis,
+        "hidden": hidden,
+        "script_version": scripts.SCRIPT_VERSION,
+        "config": service.device_config(conn, device_id),
+        "monitor": monitor["method"] if monitor else None,
+        "snapshots": snaps,
+        "latest": {"taken": last["taken"], "mode": last["mode"], "data": last["data"]} if last else None,
+        "growth_since_previous": growth,
+        "last_error": next((s["error"] for s in snaps[:1] if not s["ok"]), None),
+    }
 
 
 def _earlier(stamp: str) -> str:
-    from datetime import datetime, timedelta, timezone
-
-    return (datetime.strptime(stamp, service.STAMP).replace(tzinfo=timezone.utc) - timedelta(seconds=1)).strftime(service.STAMP)
+    return (datetime.strptime(stamp, service.STAMP).replace(tzinfo=UTC) - timedelta(seconds=1)).strftime(service.STAMP)
 
 
 @router.get("/devices/{device_id}/hostprobe")
@@ -184,7 +200,11 @@ def get_probe(device_id: int, probe: str, request: Request, conn=Depends(get_con
         from app.hostprobe import analyze
 
         evidence = analyze.analyze(probe, last["data"], {"onset": None}) + baseline.compare(probe, last["data"], service.history(conn, device_id, probe, last["taken"]))
-        findings = [{**{k: e[k] for k in ("level", "weight", "text")}, "unusual": "unusual" in e["tags"]} for e in evidence if not any(t.startswith("ok:") and t != "ok:cpu_normal" and t != "ok:mem_normal" for t in e["tags"])]
+        findings = [
+            {**{k: e[k] for k in ("level", "weight", "text")}, "unusual": "unusual" in e["tags"]}
+            for e in evidence
+            if not any(t.startswith("ok:") and t != "ok:cpu_normal" and t != "ok:mem_normal" for t in e["tags"])
+        ]
     return {"probe": probe, "title": scripts.TITLES[probe], "latest": last, "findings": findings, "history": service.snapshots(conn, device_id, 20, probe=probe)}
 
 
@@ -216,8 +236,6 @@ _LAST_LIVE: dict[int, float] = {}
 async def diagnose_now(device_id: int, body: dict, request: Request) -> dict[str, Any]:
     """The digital engineer: find the cause of a symptom ("the server is slow", "why did it restart?") with the read-only probes it calls for.
     live=true looks first (each look is in the audit log; at most one live diagnosis per host a minute); otherwise it uses the snapshots there are."""
-    import time
-
     from app.db import connect
 
     _admin(request)
@@ -268,10 +286,26 @@ async def install(device_id: int, body: dict, request: Request) -> dict[str, Any
         except installer.InstallError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
         words = {"check": "Checked", "install": "Installed", "update": "Updated", "remove": "Removed"}[action]
-        audit.record_by(db, _who(request), client_ip(request), "POST", request.url.path, 200 if result["ok"] else 502,
-                        f"{words} the host probe {'on' if action != 'check' else 'state of'} {row['name']} with the administrator account '{admin['username']}' (that login was used once and not stored)"
-                        + (f"; account '{result['account']}', script version {result.get('installed_version')}" if result["ok"] else f": failed: {str(result.get('error'))[:160]}")
-                        + ("; a new Netlens CA was created" if result.get("created_ca") else "") + ("; the OpenSSH server was installed or started by Netlens" if body.get("enable_sshd") and action in ("install", "update") and result["ok"] else ""))
+        audit.record_by(
+            db,
+            _who(request),
+            client_ip(request),
+            "POST",
+            request.url.path,
+            200 if result["ok"] else 502,
+            f"{words} the host probe {'on' if action != 'check' else 'state of'} {row['name']} with the administrator account '{admin['username']}' (that login was used once and not stored)"
+            + (
+                f"; account '{result['account']}', script version {result.get('installed_version')}"
+                if result["ok"]
+                else f": failed: {str(result.get('error'))[:160]}"
+            )
+            + ("; a new Netlens CA was created" if result.get("created_ca") else "")
+            + (
+                "; the OpenSSH server was installed or started by Netlens"
+                if body.get("enable_sshd") and action in ("install", "update") and result["ok"]
+                else ""
+            ),
+        )
         if result["ok"] and action in ("install", "update"):
             await service.first_look(request.app.state.db_path, device_id, actor=(_who(request), client_ip(request)))        # so the new script's version is known at once
         return {**result, **(_view(db, device_id) if action != "remove" or result["ok"] else {})}

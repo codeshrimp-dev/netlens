@@ -1,20 +1,19 @@
 import hmac
-from typing import Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app import secpolicy, totp, users
 from app.api import webauthn as webauthn_api
-from app.auth import COOKIE_NAME, BUILTIN, LoginLimiter, client_ip, identify, session_value
-from app.db import add_event, connect
+from app.auth import COOKIE_NAME, LoginLimiter, client_ip, identify, session_value
+from app.db import add_event, connect, opened
 
 
 class LoginBody(BaseModel):
-    token: Optional[str] = None  # the access token (administrator), or
-    username: Optional[str] = None  # a user name and password
-    password: Optional[str] = None
+    token: str | None = None  # the access token (administrator), or
+    username: str | None = None  # a user name and password
+    password: str | None = None
 
 
 class TotpLoginBody(BaseModel):
@@ -54,11 +53,8 @@ def _alarm(request: Request, text: str) -> None:
     """A login attack is an event like any other (so it reaches the notification channels). Never lets a full disk or a locked
     database turn a wrong password into a server error."""
     try:
-        conn = connect(request.app.state.db_path)
-        try:
+        with opened(request.app.state.db_path) as conn:
             add_event(conn, "login_failed", text)
-        finally:
-            conn.close()
     except Exception:  # noqa: BLE001
         pass
 
@@ -69,8 +65,6 @@ def _clean(name: str) -> str:
 
 @router.post("/login")
 async def login(request: Request, body: LoginBody) -> JSONResponse:
-    from fastapi import HTTPException
-
     settings = request.app.state.settings
     limiter: LoginLimiter = request.app.state.login_limiter
     host = client_ip(request)
@@ -83,8 +77,7 @@ async def login(request: Request, body: LoginBody) -> JSONResponse:
         raise HTTPException(status_code=429, detail="too many attempts")
 
     if body.username is not None:
-        db = connect(request.app.state.db_path)
-        try:
+        with opened(request.app.state.db_path) as db:
             row = users.authenticate(db, body.username, body.password or "")
             cookie = challenge = refusal = key_options = None
             factors = {}
@@ -102,8 +95,6 @@ async def login(request: Request, body: LoginBody) -> JSONResponse:
                     key_options = webauthn_api.login_options(request, db, row["id"], challenge) if row["webauthn_enabled"] else None
                 else:
                     cookie = users.start_session(db, row["id"], host, request.headers.get("user-agent", ""), "password")
-        finally:
-            db.close()
         if row is None:
             limiter.record_failure(host)
             user_limiter.record_failure(user_key)
@@ -152,11 +143,8 @@ def _cert_present(request: Request) -> bool:
     try:
         from app import certlogin, licence
 
-        db = connect(request.app.state.db_path)
-        try:
+        with opened(request.app.state.db_path) as db:
             return certlogin.identity_from(request, certlogin.get(db)) is not None and licence.allows(db, "privileged")
-        finally:
-            db.close()
     except Exception:  # noqa: BLE001 - the sign-in page must always load
         return False
 
@@ -171,8 +159,6 @@ def _challenges(request: Request) -> totp.Challenges:
 @router.post("/login/totp")
 async def login_totp(request: Request, body: TotpLoginBody) -> JSONResponse:
     """The second step of a sign-in: the single-use challenge from the password step, and a code from the authenticator (or a recovery code)."""
-    from fastapi import HTTPException
-
     limiter: LoginLimiter = request.app.state.login_limiter
     user_limiter: LoginLimiter = request.app.state.user_limiter
     host = client_ip(request)
@@ -183,14 +169,11 @@ async def login_totp(request: Request, body: TotpLoginBody) -> JSONResponse:
     user_key = f"user:{item['username'].lower()}"
     if not limiter.allowed(host) or not user_limiter.allowed(user_key):
         raise HTTPException(status_code=429, detail="too many attempts")
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         row = users.get_user(db, item["user_id"])
         how = totp.check_second_factor(db, item["user_id"], body.code) if row is not None and not row["disabled"] else None      # a disabled account does not use up a code
         cookie = users.start_session(db, item["user_id"], host, request.headers.get("user-agent", ""), "recovery" if how == "recovery" else "totp") if how else None
         left = db.execute("SELECT COUNT(*) FROM user_recovery_codes WHERE user_id = ? AND used = 0", (item["user_id"],)).fetchone()[0] if how == "recovery" else 0
-    finally:
-        db.close()
     name = _clean(item["username"])
     if how is None:
         limiter.record_failure(host)
@@ -219,16 +202,13 @@ async def login_totp(request: Request, body: TotpLoginBody) -> JSONResponse:
 async def login_certificate(request: Request) -> JSONResponse:
     """Sign in with a client certificate that the reverse proxy in front of Netlens has checked (app/certlogin.py). The certificate replaces the password only: a user
     with a second factor still gives it."""
-    from fastapi import HTTPException
-
     from app import certlogin, licence
 
     limiter: LoginLimiter = request.app.state.login_limiter
     host = client_ip(request)
     if not limiter.allowed(host):
         raise HTTPException(status_code=429, detail="too many attempts")
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         policy = certlogin.get(db)
         identity = certlogin.identity_from(request, policy) if licence.allows(db, "privileged") else None
         if identity is None:
@@ -251,8 +231,6 @@ async def login_certificate(request: Request) -> JSONResponse:
             key_options = webauthn_api.login_options(request, db, row["id"], challenge) if row["webauthn_enabled"] else None
         else:
             cookie = users.start_session(db, row["id"], host, request.headers.get("user-agent", ""), "certificate")
-    finally:
-        db.close()
     name = _clean(row["username"])
     if refusal:
         _audit(request, name, "", f"Refused a certificate sign-in for {name!r}: {refusal}", 403)
@@ -280,11 +258,8 @@ async def login_webauthn_options(request: Request, body: webauthn_api.LoginOptio
 
 def _alarm_kind(request: Request, kind: str, text: str) -> None:
     try:
-        conn = connect(request.app.state.db_path)
-        try:
+        with opened(request.app.state.db_path) as conn:
             add_event(conn, kind, text)
-        finally:
-            conn.close()
     except Exception:  # noqa: BLE001
         pass
 
@@ -298,11 +273,8 @@ async def logout(request: Request) -> JSONResponse:
         from app.auth import end_token_sessions
 
         end_token_sessions(request.app.state.db_path)          # an access-token cookie cannot be told apart from its copies: signing out ends them all
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         users.end_session(db, request.cookies.get(COOKIE_NAME))
-    finally:
-        db.close()
     response = JSONResponse({"ok": True})
     response.delete_cookie(
         COOKIE_NAME,
@@ -341,11 +313,8 @@ def _audit(request: Request, user: str, role: str, action: str, status: int) -> 
     try:
         from app import audit
 
-        db = connect(request.app.state.db_path)
-        try:
+        with opened(request.app.state.db_path) as db:
             audit.record(db, user, role, client_ip(request), request.method, request.url.path, status, action)
-        finally:
-            db.close()
     except Exception:  # noqa: BLE001 - the log must never stop a sign-in
         pass
 
@@ -368,11 +337,8 @@ async def session(request: Request) -> JSONResponse:
     if principal is None:
         from app.api.setup import setup_required
 
-        db = connect(request.app.state.db_path)
-        try:
+        with opened(request.app.state.db_path) as db:
             needs_setup = setup_required(request, db)
-        finally:
-            db.close()
         return JSONResponse({
             "authenticated": False,
             "setup_required": needs_setup,
@@ -384,32 +350,43 @@ async def session(request: Request) -> JSONResponse:
         })
     from app import preferences
 
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         start_page = preferences.effective(db, principal)
-    finally:
-        db.close()
-    return JSONResponse({
-        "authenticated": True,
-        "user": {"username": principal.username, "role": principal.role, "builtin": principal.builtin, **({"mfa": principal.mfa} if principal.mfa and principal.mfa["required"] else {}), **({"grants": list(principal.grants)} if principal.grants else {}), **({"scoped": True, "sites": bool(principal.sites), "devices": bool(principal.scope)} if principal.scope is not None else {})},
-        "start_page": (("#/remote-sites" if principal.sites and not principal.scope else "#/devices") if principal.scope is not None else start_page),
-        **_demo_info(request),
-        "interface": _interface(request),
-    })
+    return JSONResponse(
+        {
+            "authenticated": True,
+            "user": {
+                "username": principal.username,
+                "role": principal.role,
+                "builtin": principal.builtin,
+                **({"mfa": principal.mfa} if principal.mfa and principal.mfa["required"] else {}),
+                **({"grants": list(principal.grants)} if principal.grants else {}),
+                **(
+                    {"scoped": True, "sites": bool(principal.sites), "devices": bool(principal.scope)}
+                    if principal.scope is not None
+                    else {}
+                ),
+            },
+            "start_page": (
+                ("#/remote-sites" if principal.sites and not principal.scope else "#/devices")
+                if principal.scope is not None
+                else start_page
+            ),
+            **_demo_info(request),
+            "interface": _interface(request),
+        }
+    )
 
 
 @router.post("/me/password")
 async def change_password(request: Request, body: PasswordBody) -> JSONResponse:
     """A signed-in user changes their own password (all their other logins end)."""
-    from fastapi import HTTPException
-
     principal = identify(request)
     if principal is None:
         raise HTTPException(status_code=401, detail="authentication required")
     if principal.user_id is None:
         raise HTTPException(status_code=400, detail="the access token login has no password; change NETLENS_TOKEN instead")
-    db = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as db:
         row = users.get_user(db, principal.user_id)
         if not users.verify_password(body.current, row["password_hash"]):
             raise HTTPException(status_code=403, detail="the current password is wrong")
@@ -417,9 +394,9 @@ async def change_password(request: Request, body: PasswordBody) -> JSONResponse:
             users.update_user(db, principal.user_id, password=body.new)
         except users.UserError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
-        cookie = users.start_session(db, row["id"], client_ip(request), request.headers.get("user-agent", ""), "password")  # keep this browser signed in (the user is already authenticated; a user with a second factor could not use login())
-    finally:
-        db.close()
+        cookie = users.start_session(
+            db, row["id"], client_ip(request), request.headers.get("user-agent", ""), "password"
+        )  # keep this browser signed in (the user is already authenticated; a user with a second factor could not use login())
     response = JSONResponse({"ok": True})
     _session_cookie(response, request, cookie)
     return response

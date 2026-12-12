@@ -16,11 +16,12 @@ import json
 import re
 import secrets
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.db import add_event, get_setting, insert_id, set_setting, utcnow
 from app.ingest import pki
+from app.stamps import STAMP
 
 POLICY_KEY = "ingest.policy"
 CA_KEY = "ingest.ca"                # {"cert", "key"}: encrypted at rest (app/vault.py)
@@ -34,7 +35,6 @@ SILENT_FACTOR, SILENT_MIN_S = 3, 180
 CA_WARN_DAYS = 365                  # the ingest CA lasts 10 years; it is reported in its last year
 NEVER_SEEN_S = 3600                 # an agent that never sent anything is reported after an hour, not after three minutes
 RENEW_EVERY_S = 3600
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 DEFAULTS = {"enabled": False, "bind": "0.0.0.0", "port": 4318, "enrol_port": 4319, "server_names": [], "enrol_until": None}
 NAME_RE = re.compile(r"^[^\x00-\x1f\x7f<>]{1,80}$")
 
@@ -45,13 +45,13 @@ class IngestError(ValueError):
 
 def _parse(ts: str | None) -> float | None:
     try:
-        return datetime.strptime(ts, STAMP).replace(tzinfo=timezone.utc).timestamp() if ts else None
+        return datetime.strptime(ts, STAMP).replace(tzinfo=UTC).timestamp() if ts else None
     except ValueError:
         return None
 
 
 def _stamp(epoch: float) -> str:
-    return datetime.fromtimestamp(epoch, timezone.utc).strftime(STAMP)
+    return datetime.fromtimestamp(epoch, UTC).strftime(STAMP)
 
 
 # ----------------------------------------------------------------------------------------------- policy
@@ -211,7 +211,9 @@ def finish_rotation(conn, force: bool = False) -> None:
         raise IngestError("no rotation is running")
     if r["agents_on_old_ca"] and not force:
         n = len(r["agents_on_old_ca"])
-        raise IngestError(f"{n} agent{'s' if n != 1 else ''} still use{'' if n != 1 else 's'} a certificate from the old CA ({', '.join(r['agents_on_old_ca'][:5])}): they must renew first, or finish anyway to lock them out")
+        raise IngestError(
+            f"{n} agent{'s' if n != 1 else ''} still use{'' if n != 1 else 's'} a certificate from the old CA ({', '.join(r['agents_on_old_ca'][:5])}): they must renew first, or finish anyway to lock them out"
+        )
     set_setting(conn, CA_PREV_KEY, "")
     conn.commit()
     ensure_server(conn, rebuild=True)
@@ -546,8 +548,10 @@ def accept(conn, agent_row, device_id: int, points: list[tuple], stamp: float) -
     row = hm.get_monitor(conn, device_id)
     now = utcnow()
     if row is None:
-        conn.execute("INSERT INTO host_monitors (device_id, method, address, port, credential, interval_s, groups, alerts, enabled, created, source) VALUES (?, 'agent', '', 0, '', ?, '[]', 1, 1, ?, ?)",
-                     (device_id, agent_row["interval_s"], now, f"agent:{agent_row['id']}"))
+        conn.execute(
+            "INSERT INTO host_monitors (device_id, method, address, port, credential, interval_s, groups, alerts, enabled, created, source) VALUES (?, 'agent', '', 0, '', ?, '[]', 1, 1, ?, ?)",
+            (device_id, agent_row["interval_s"], now, f"agent:{agent_row['id']}"),
+        )
         row = hm.get_monitor(conn, device_id)
     elif row["method"] != "agent" or row["source"] != f"agent:{agent_row['id']}":
         return False

@@ -1,9 +1,9 @@
 import sqlite3
 import statistics
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from app.db import insert_id, utcnow
+from app.stamps import STAMP
 
 
 def create_scan(conn: sqlite3.Connection, kind: str, now: str | None = None, target: str | None = None) -> int:
@@ -61,7 +61,7 @@ def running_scan(conn: sqlite3.Connection) -> dict | None:
         return None
     return dict(row)
 
-_TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+_TS_FORMAT = STAMP
 
 
 def _seconds_between(start: str, end: str) -> float:
@@ -96,7 +96,7 @@ def typical_duration(conn: sqlite3.Connection, kind: str, limit: int = 20) -> tu
 def elapsed_seconds(started: str, now: datetime | None = None) -> int | None:
     """Seconds since `started` (never negative); None when the timestamp is unreadable."""
     try:
-        begin = datetime.strptime(started, _TS_FORMAT).replace(tzinfo=timezone.utc)
+        begin = datetime.strptime(started, _TS_FORMAT).replace(tzinfo=UTC)
     except (TypeError, ValueError):
         return None
-    return max(0, round(((now or datetime.now(timezone.utc)) - begin).total_seconds()))
+    return max(0, round(((now or datetime.now(UTC)) - begin).total_seconds()))

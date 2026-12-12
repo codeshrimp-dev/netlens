@@ -10,25 +10,19 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.db import add_event
+from app.stamps import STAMP
+from app.stamps import parse_or_none as _parse
 
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 DEFAULT_LATE = timedelta(hours=36)          # no interval known: a daily backup that is a day and a half old is late
 MIN_LATE = timedelta(hours=6)
 LATE_FACTOR = 2.5                           # late = older than this many usual intervals
 ACTIVE_ORPHAN = timedelta(days=14)          # a host or unmatched target that has not been backed up for this long is retired, not late
 GUEST_KINDS = {"vm": ("qemu", "vm"), "ct": ("lxc", "ct")}
 FULL_WARN_DAYS, FULL_CRITICAL_DAYS = 30, 3
-
-
-def _parse(text: str | None) -> datetime | None:
-    try:
-        return datetime.strptime(text, STAMP).replace(tzinfo=timezone.utc) if text else None
-    except (TypeError, ValueError):
-        return None
 
 
 def late_after(interval: int | None) -> timedelta:
@@ -77,7 +71,7 @@ def _label(row: dict) -> str:
 
 def apply_backup(conn: sqlite3.Connection, plugin_id: str, data: dict, config: dict | None = None, now: datetime | None = None) -> dict:
     """Store a backup plugin's output, match the targets to guests and write the events for what changed. Returns the summary."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     stamp = now.strftime(STAMP)
     before = {r["target_id"]: dict(r) for r in conn.execute("SELECT * FROM backup_targets WHERE plugin_id = ?", (plugin_id,))}
     store_before = {r["store_id"]: r["level"] for r in conn.execute("SELECT store_id, level FROM backup_stores WHERE plugin_id = ?", (plugin_id,))}
@@ -95,13 +89,37 @@ def apply_backup(conn: sqlite3.Connection, plugin_id: str, data: dict, config: d
         conn.execute(
             """INSERT INTO backup_stores (plugin_id, store_id, server_id, name, total, used, avail, full, level, gc_state, gc_at, prune_state, prune_at, verify_state, verify_at, sync_state, sync_at, updated)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (plugin_id, st["id"], st["server_id"], st["name"], st["total"], st["used"], st["avail"], st["full"], level, st["gc_state"], st["gc_at"], st["prune_state"], st["prune_at"],
-             st["verify_state"], st["verify_at"], st["sync_state"], st["sync_at"], stamp))
+            (
+                plugin_id,
+                st["id"],
+                st["server_id"],
+                st["name"],
+                st["total"],
+                st["used"],
+                st["avail"],
+                st["full"],
+                level,
+                st["gc_state"],
+                st["gc_at"],
+                st["prune_state"],
+                st["prune_at"],
+                st["verify_state"],
+                st["verify_at"],
+                st["sync_state"],
+                st["sync_at"],
+                stamp,
+            ),
+        )
         old = store_before.get(st["id"], "ok")
         if level != "ok" and level != old and (old == "ok" or level == "critical"):
             days = max(0, int((_parse(st["full"]) - now).total_seconds() // 86400))
-            add_event(conn, "capacity_critical" if level == "critical" else "capacity_warning", f"Backup store {st['name']} on {names.get(st['server_id'], st['server_id'])} is on course to be full in {days} day{'s' if days != 1 else ''}",
-                      now=stamp, subject=f"backupstore:{plugin_id}:{st['id']}")
+            add_event(
+                conn,
+                "capacity_critical" if level == "critical" else "capacity_warning",
+                f"Backup store {st['name']} on {names.get(st['server_id'], st['server_id'])} is on course to be full in {days} day{'s' if days != 1 else ''}",
+                now=stamp,
+                subject=f"backupstore:{plugin_id}:{st['id']}",
+            )
             events += 1
     guests = _guests(conn)
     late = failed = 0
@@ -144,8 +162,18 @@ def apply_backup(conn: sqlite3.Connection, plugin_id: str, data: dict, config: d
             told += 1
             events += 1
     conn.commit()
-    return {"servers": len(data["servers"]), "stores": len(data["stores"]), "targets": len(data["targets"]), "late": late, "failed": failed,
-            "problems": len(data["problems"]), "events": events, "matched": conn.execute("SELECT COUNT(*) FROM backup_targets WHERE plugin_id = ? AND guest_id IS NOT NULL", (plugin_id,)).fetchone()[0]}
+    return {
+        "servers": len(data["servers"]),
+        "stores": len(data["stores"]),
+        "targets": len(data["targets"]),
+        "late": late,
+        "failed": failed,
+        "problems": len(data["problems"]),
+        "events": events,
+        "matched": conn.execute(
+            "SELECT COUNT(*) FROM backup_targets WHERE plugin_id = ? AND guest_id IS NOT NULL", (plugin_id,)
+        ).fetchone()[0],
+    }
 
 
 def remove_plugin(conn: sqlite3.Connection, plugin_id: str) -> None:
@@ -177,7 +205,7 @@ def unprotected(conn: sqlite3.Connection) -> list[dict]:
 
 def overview(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, Any]:
     """Everything the Backups page shows."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     devices = {r["id"]: r["custom_name"] or r["hostname"] or r["primary_ip"] or f"device {r['id']}" for r in conn.execute("SELECT id, custom_name, hostname, primary_ip FROM devices")}
     servers = [{"plugin_id": r["plugin_id"], "id": r["server_id"], "name": r["name"], "ip": r["ip"], "version": r["version"], "online": bool(r["online"]), "device_id": r["device_id"],
                 "device": devices.get(r["device_id"]), "warnings": json.loads(r["warnings"] or "[]")} for r in conn.execute("SELECT * FROM backup_servers ORDER BY LOWER(name)")]
@@ -190,19 +218,55 @@ def overview(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str,
     targets = []
     for r in conn.execute("SELECT * FROM backup_targets ORDER BY LOWER(name), backup_id"):
         age = _age(r["last_backup"], now)
-        targets.append({"plugin_id": r["plugin_id"], "id": r["target_id"], "server_id": r["server_id"], "store_id": r["store_id"], "type": r["type"], "backup_id": r["backup_id"],
-                        "name": r["name"] or f"{r['type']} {r['backup_id']}", "count": r["count"], "last_backup": r["last_backup"], "age_s": age, "last_state": r["last_state"], "last_size": r["last_size"],
-                        "verify_state": r["verify_state"], "interval": r["interval"], "protected": r["protected"], "late": bool(r["stale"]), "matched": r["guest_id"] is not None,
-                        "guest_plugin_id": r["guest_plugin_id"], "guest_id": r["guest_id"], "device_id": r["device_id"], "device": devices.get(r["device_id"])})
+        targets.append(
+            {
+                "plugin_id": r["plugin_id"],
+                "id": r["target_id"],
+                "server_id": r["server_id"],
+                "store_id": r["store_id"],
+                "type": r["type"],
+                "backup_id": r["backup_id"],
+                "name": r["name"] or f"{r['type']} {r['backup_id']}",
+                "count": r["count"],
+                "last_backup": r["last_backup"],
+                "age_s": age,
+                "last_state": r["last_state"],
+                "last_size": r["last_size"],
+                "verify_state": r["verify_state"],
+                "interval": r["interval"],
+                "protected": r["protected"],
+                "late": bool(r["stale"]),
+                "matched": r["guest_id"] is not None,
+                "guest_plugin_id": r["guest_plugin_id"],
+                "guest_id": r["guest_id"],
+                "device_id": r["device_id"],
+                "device": devices.get(r["device_id"]),
+            }
+        )
     problems = [{"plugin_id": r["plugin_id"], "id": r["problem_id"], "server_id": r["server_id"], "kind": r["kind"], "state": r["state"], "at": r["at"], "text": r["text"], "target_id": r["target_id"]}
                 for r in conn.execute("SELECT * FROM backup_problems ORDER BY at DESC")]
     missing = unprotected(conn)
     guests_total = conn.execute(f"SELECT COUNT(*) FROM hypervisor_guests WHERE kind IN ('qemu', 'vm', 'lxc', 'ct') AND plugin_id IN {COVERED}").fetchone()[0]
     matched = sum(1 for t in targets if t["matched"])
-    return {"servers": servers, "stores": stores, "targets": targets, "problems": problems, "unprotected": missing,
-            "summary": {"configured": bool(servers), "guests": guests_total, "protected": guests_total - len(missing) if servers else 0, "unprotected": len(missing), "targets": len(targets), "matched": matched,
-                        "failed": sum(1 for t in targets if t["last_state"] == "failed"), "late": sum(1 for t in targets if t["late"]), "stores_at_risk": sum(1 for s in stores if s["level"] != "ok"),
-                        "problems": len(problems)}}
+    return {
+        "servers": servers,
+        "stores": stores,
+        "targets": targets,
+        "problems": problems,
+        "unprotected": missing,
+        "summary": {
+            "configured": bool(servers),
+            "guests": guests_total,
+            "protected": guests_total - len(missing) if servers else 0,
+            "unprotected": len(missing),
+            "targets": len(targets),
+            "matched": matched,
+            "failed": sum(1 for t in targets if t["last_state"] == "failed"),
+            "late": sum(1 for t in targets if t["late"]),
+            "stores_at_risk": sum(1 for s in stores if s["level"] != "ok"),
+            "problems": len(problems),
+        },
+    }
 
 
 def summary(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -223,7 +287,7 @@ def summary(conn: sqlite3.Connection) -> dict[str, Any]:
 
 def for_device(conn: sqlite3.Connection, device_id: int, now: datetime | None = None) -> dict | None:
     """The backup state of a guest device (None when no backup target is matched to it)."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     rows = conn.execute("SELECT * FROM backup_targets WHERE device_id = ? ORDER BY last_backup DESC", (device_id,)).fetchall()
     if not rows:
         return None

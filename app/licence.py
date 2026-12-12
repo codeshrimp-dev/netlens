@@ -19,12 +19,15 @@ import json
 import re
 import secrets
 import sqlite3
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from app.stamps import STAMP
+from app.stamps import parse_or_none as _parse_ts
 
 PUBLIC_KEY = "zy4IfCAsy2K7_Ev5ni9HgAFw1P4JOEKpBjWcCbXvKKM"
 PREFIX = "NLK1"
@@ -56,7 +59,6 @@ EDITIONS = {
     "business": {"name": "Small business", "sites": 10},
     "enterprise": {"name": "Enterprise", "sites": None},
 }
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 class LicenceError(ValueError):
@@ -105,16 +107,9 @@ def _store(conn: sqlite3.Connection, key: str, value: str | None) -> None:
     conn.commit()
 
 
-def _parse_ts(value: str | None) -> datetime | None:
-    try:
-        return datetime.strptime(value, STAMP).replace(tzinfo=timezone.utc) if value else None
-    except ValueError:
-        return None
-
-
 def clock(conn: sqlite3.Connection, now: datetime | None = None) -> tuple[datetime, bool]:
     """(the time to rely on, whether the system clock was set back). The newest time ever seen is kept; time never runs backwards here."""
-    real = now or datetime.now(timezone.utc)
+    real = now or datetime.now(UTC)
     seen = _parse_ts(_setting(conn, SEEN_SETTING))
     if seen is not None and seen > real:
         return seen, seen - real > timedelta(days=1)
@@ -255,9 +250,27 @@ def status(conn: sqlite3.Connection, now: datetime | None = None) -> dict[str, A
     return out
 
 
-PAID_FEATURES = ("remediation", "oncall", "sso", "siem", "vulnerabilities", "teams", "schedules", "sharing", "assistant", "agents", "mfa_policy", "privileged", "customer_views")      # beyond the free Community edition (trial and every licence include them); the digital engineer and Insights are free in every edition since the move to codeshrimp-dev
+PAID_FEATURES = (
+    "remediation",
+    "oncall",
+    "sso",
+    "siem",
+    "vulnerabilities",
+    "teams",
+    "schedules",
+    "sharing",
+    "assistant",
+    "agents",
+    "mfa_policy",
+    "privileged",
+    "customer_views",
+)  # beyond the free Community edition (trial and every licence include them); the digital engineer and Insights are free in every edition since the move to codeshrimp-dev
 BUSINESS_ONLY = ("sso", "siem", "teams", "schedules", "sharing", "mfa_policy")      # of those, the ones the Supporter edition does not have: they mostly help organisations (the trial has them)
-ENTERPRISE_ONLY = ("agents", "privileged", "customer_views")      # host agents (app/ingest) and the privileged-access controls (session limits, step-up, token governance, PAM): the Enterprise edition and the free trial, not Small business
+ENTERPRISE_ONLY = (
+    "agents",
+    "privileged",
+    "customer_views",
+)  # host agents (app/ingest) and the privileged-access controls (session limits, step-up, token governance, PAM): the Enterprise edition and the free trial, not Small business
 
 
 def allows(conn: sqlite3.Connection, feature: str, now: datetime | None = None) -> bool:

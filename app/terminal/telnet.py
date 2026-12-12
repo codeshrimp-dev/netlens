@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Optional
 
 from app.terminal.base import ConnectFailed, TerminalBackend
 
@@ -148,8 +147,8 @@ class TelnetBackend(TerminalBackend):
         self._cols = cols
         self._rows = rows
         self._connect_timeout = connect_timeout
-        self._reader: Optional[asyncio.StreamReader] = None
-        self._writer: Optional[asyncio.StreamWriter] = None
+        self._reader: asyncio.StreamReader | None = None
+        self._writer: asyncio.StreamWriter | None = None
         self._leftover: bytes = b""
         self._naws_agreed: bool = False
         self._closed: bool = False

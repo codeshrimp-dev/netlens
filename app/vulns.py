@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app import kev
 from app.db import add_event, get_setting, set_setting
+from app.stamps import STAMP
 
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 RANK = {s: i for i, s in enumerate(SEVERITIES)}
 MAX_EVENTS = 20
@@ -33,7 +33,7 @@ def serious(f: dict) -> bool:
 
 def apply_vulns(conn: sqlite3.Connection, plugin_id: str, data: dict, config: dict | None = None, now: datetime | None = None) -> dict:
     """Store a vulnerability plugin's output, match the findings to devices and announce the new serious ones. Returns the summary."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     stamp = now.strftime(STAMP)
     before = {r["finding_id"] for r in conn.execute("SELECT finding_id FROM vuln_findings WHERE plugin_id = ?", (plugin_id,))}
     baseline = get_setting(conn, _seen_key(plugin_id)) is None
@@ -67,7 +67,11 @@ def apply_vulns(conn: sqlite3.Connection, plugin_id: str, data: dict, config: di
         items.sort(key=lambda f: (RANK[f["severity"]], -(f["score"] or 0)))
         first = items[0]
         label = ", ".join(first["cve"][:2]) if first["cve"] else ""
-        text = f"{first['host']}: {len(items)} new serious vulnerabilit{'ies' if len(items) != 1 else 'y'}: {first['title']}" + (f" ({label})" if label else "") + (f" and {len(items) - 1} more" if len(items) > 1 else "")
+        text = (
+            f"{first['host']}: {len(items)} new serious vulnerabilit{'ies' if len(items) != 1 else 'y'}: {first['title']}"
+            + (f" ({label})" if label else "")
+            + (f" and {len(items) - 1} more" if len(items) > 1 else "")
+        )
         if any(f["exploited"] for f in items):
             text += ". At least one is known to be exploited"
         add_event(conn, "vuln_critical", text[:600], device_id=device_id, now=stamp, subject=f"vuln:{device_id}" if device_id is not None else None)
@@ -132,7 +136,19 @@ def top_devices(conn: sqlite3.Connection, limit: int = 8) -> list[dict[str, Any]
     per: dict[Any, dict] = {}
     for r in rows:
         key = r["device_id"] if r["device_id"] is not None else (r["host_ip"] or r["host_name"])
-        d = per.setdefault(key, {"device_id": r["device_id"], "device": names.get(r["device_id"]) or r["host_name"] or r["host_ip"], "critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0, "exploited": 0})
+        d = per.setdefault(
+            key,
+            {
+                "device_id": r["device_id"],
+                "device": names.get(r["device_id"]) or r["host_name"] or r["host_ip"],
+                "critical": 0,
+                "high": 0,
+                "medium": 0,
+                "low": 0,
+                "info": 0,
+                "exploited": 0,
+            },
+        )
         d[r["severity"]] += 1
         d["exploited"] += r["exploited"]
     ranked = sorted(per.values(), key=lambda d: (-d["critical"], -d["exploited"], -d["high"], -d["medium"], d["device"] or ""))
@@ -166,8 +182,30 @@ def clean_report(raw: Any) -> dict[str, Any]:
     num = lambda v: v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10**7 else 0      # noqa: E731
     text = lambda v, n: str(v or "")[:n]                                                                 # noqa: E731
     counts = raw.get("counts") if isinstance(raw.get("counts"), dict) else {}
-    return {"configured": True, "counts": {s: num(counts.get(s)) for s in SEVERITIES}, "exploited": num(raw.get("exploited")), "devices": num(raw.get("devices")),
-            "last_scan": text(raw.get("last_scan"), 20) or None,
-            "top": [{"device": text(x.get("device"), 100), "critical": num(x.get("critical")), "high": num(x.get("high")), "exploited": num(x.get("exploited"))} for x in (raw.get("top") or [])[:5] if isinstance(x, dict)],
-            "critical": [{"device": text(x.get("device"), 100), "title": text(x.get("title"), 200), "cve": [text(c, 20) for c in (x.get("cve") or [])[:3] if isinstance(c, str)], "exploited": bool(x.get("exploited"))}
-                         for x in (raw.get("critical") or [])[:10] if isinstance(x, dict)]}
+    return {
+        "configured": True,
+        "counts": {s: num(counts.get(s)) for s in SEVERITIES},
+        "exploited": num(raw.get("exploited")),
+        "devices": num(raw.get("devices")),
+        "last_scan": text(raw.get("last_scan"), 20) or None,
+        "top": [
+            {
+                "device": text(x.get("device"), 100),
+                "critical": num(x.get("critical")),
+                "high": num(x.get("high")),
+                "exploited": num(x.get("exploited")),
+            }
+            for x in (raw.get("top") or [])[:5]
+            if isinstance(x, dict)
+        ],
+        "critical": [
+            {
+                "device": text(x.get("device"), 100),
+                "title": text(x.get("title"), 200),
+                "cve": [text(c, 20) for c in (x.get("cve") or [])[:3] if isinstance(c, str)],
+                "exploited": bool(x.get("exploited")),
+            }
+            for x in (raw.get("critical") or [])[:10]
+            if isinstance(x, dict)
+        ],
+    }

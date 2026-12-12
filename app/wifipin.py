@@ -6,12 +6,12 @@ history (``wifi_samples``) and the outages Netlens saw, this names the access po
 
 from __future__ import annotations
 
-import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
+from app.stamps import STAMP
+
 FIXED = {"server", "nas", "printer", "tv", "camera", "iot", "speaker", "console", "appliance", "router", "switch", "ap", "access_point", "hub"}
 MIN_SAMPLES = 10          # per access point, before its average means something
 MIN_GAIN_DB = 4           # how much better the best access point must be than the one it is compared with
@@ -20,7 +20,7 @@ MIN_ROAMS = 2
 
 def advice(conn: sqlite3.Connection, device_id: int, days: int = 7, now: datetime | None = None) -> dict[str, Any] | None:
     """None when there is nothing to say (not a Wi-Fi device, one access point only, or no real difference between them)."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     since = (now - timedelta(days=days)).strftime(STAMP)
     dev = conn.execute("SELECT COALESCE(type_override, device_type) AS kind, always_on FROM devices WHERE id = ?", (device_id,)).fetchone()
     if dev is None:

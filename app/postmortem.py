@@ -10,23 +10,20 @@ import json
 import sqlite3
 import statistics
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app import insights
+from app.stamps import STAMP
+from app.stamps import parse as _ts
 
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 WINDOW = timedelta(minutes=60)
 SYSTEM = ("You write at most four plain sentences for the administrator of a small network about one automatic fix and how well it worked. "
           "Use only the facts in the JSON, invent nothing, and if the fix keeps being needed say that the real cause should be found.")
 
 
-def _ts(text: str) -> datetime:
-    return datetime.strptime(text, STAMP).replace(tzinfo=timezone.utc)
-
-
 def postmortem(conn: sqlite3.Connection, run_id: int, now: datetime | None = None) -> dict[str, Any] | None:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     run = conn.execute("SELECT * FROM remediation_runs WHERE id = ?", (run_id,)).fetchone()
     if run is None:
         return None
@@ -54,11 +51,28 @@ def postmortem(conn: sqlite3.Connection, run_id: int, now: datetime | None = Non
     if len(history) > 1:
         parts.append(f"This rule has run {len(history)} times on {name} in the last 30 days and the problem went away after {worked} of them.")
     if gaps:
-        parts.append(f"It comes back about every {statistics.median(gaps):.1f} days" + (f", most often around {usual_hour[0]:02d}:00 UTC" if usual_hour and usual_hour[1] >= 3 and usual_hour[1] >= len(times) / 2 else "") + ".")
+        parts.append(
+            f"It comes back about every {statistics.median(gaps):.1f} days"
+            + (
+                f", most often around {usual_hour[0]:02d}:00 UTC"
+                if usual_hour and usual_hour[1] >= 3 and usual_hour[1] >= len(times) / 2
+                else ""
+            )
+            + "."
+        )
     if recurring:
         parts.append("Because it keeps coming back, the fix is hiding a cause that is still there.")
-    facts = {"rule": run["rule_name"], "device": name, "event": run["kind"], "verdict": verdict, "runs_30_days": len(history), "worked_30_days": worked, "median_days_between": round(statistics.median(gaps), 1) if gaps else None,
-             "usual_hour_utc": usual_hour[0] if usual_hour and usual_hour[1] >= 3 else None, "recurring": recurring}
+    facts = {
+        "rule": run["rule_name"],
+        "device": name,
+        "event": run["kind"],
+        "verdict": verdict,
+        "runs_30_days": len(history),
+        "worked_30_days": worked,
+        "median_days_between": round(statistics.median(gaps), 1) if gaps else None,
+        "usual_hour_utc": usual_hour[0] if usual_hour and usual_hour[1] >= 3 else None,
+        "recurring": recurring,
+    }
     return {"run_id": run_id, "verdict": verdict, "recurring": recurring, "summary": " ".join(parts), "facts": facts}
 
 

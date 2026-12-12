@@ -8,8 +8,7 @@ import io
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 
-from app import audit, auditchain, roles
-from app import csvsafe
+from app import audit, auditchain, csvsafe, roles
 from app.api.devices import get_conn
 
 router = APIRouter(prefix="/api", tags=["audit"])
@@ -28,7 +27,10 @@ def integrity(request: Request, run: bool = False, conn=Depends(get_conn)) -> di
     if not roles.has(request, "audit"):
         raise HTTPException(status_code=403, detail="this needs an administrator, or a role with access to the audit log")
     result = auditchain.check(conn) if run else auditchain.last_result(conn)
-    return {"result": result, "anchors": "Audit lines that start with 'Audit chain anchor:' hold the newest chain value; log forwarding sends them to your SIEM, which keeps a copy that Netlens cannot change."}
+    return {
+        "result": result,
+        "anchors": "Audit lines that start with 'Audit chain anchor:' hold the newest chain value; log forwarding sends them to your SIEM, which keeps a copy that Netlens cannot change.",
+    }
 
 
 @router.get("/audit.csv")

@@ -5,7 +5,7 @@ vanished baseline port as `port_missing`. Devices without a baseline are not jud
 """
 
 import sqlite3
-from typing import Iterable
+from collections.abc import Iterable
 
 from app.db import utcnow
 

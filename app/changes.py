@@ -7,8 +7,10 @@ changes people made (the audit log, administrators only) and sorts them by time.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
+
+from app.stamps import STAMP
 
 CATEGORIES = {
     "devices": "Devices",
@@ -19,18 +21,47 @@ CATEGORIES = {
     "settings": "Changes made",
 }
 KIND_CATEGORY = {
-    "device_new": "devices", "device_deleted": "devices", "ip_changed": "devices", "ip_reused": "devices", "os_changed": "devices", "wifi_roamed": "devices",
+    "device_new": "devices",
+    "device_deleted": "devices",
+    "ip_changed": "devices",
+    "ip_reused": "devices",
+    "os_changed": "devices",
+    "wifi_roamed": "devices",
     "wake_sent": "devices",
-    "device_offline": "availability", "device_online": "availability", "service_up": "availability", "service_down": "availability",
-    "probe_offline": "availability", "probe_online": "availability", "central_unreachable": "availability", "central_reachable": "availability",
-    "metric_warning": "health", "metric_critical": "health", "metric_ok": "health", "capacity_warning": "health", "capacity_critical": "health", "anomaly": "health",
-    "cert_expiring": "health", "backup_failed": "health", "storage_degraded": "health", "storage_recovered": "health", "link_degraded": "health", "link_recovered": "health", "network_quiet": "health", "network_back": "health",
-    "gateway_changed": "network", "config_changed": "network", "config_advice": "security", "gateway_exposure": "security", "dns_failed": "network", "dhcp_rogue": "network",
-    "port_unexpected": "security", "login_failed": "security", "vuln_critical": "security",
+    "device_offline": "availability",
+    "device_online": "availability",
+    "service_up": "availability",
+    "service_down": "availability",
+    "probe_offline": "availability",
+    "probe_online": "availability",
+    "central_unreachable": "availability",
+    "central_reachable": "availability",
+    "metric_warning": "health",
+    "metric_critical": "health",
+    "metric_ok": "health",
+    "capacity_warning": "health",
+    "capacity_critical": "health",
+    "anomaly": "health",
+    "cert_expiring": "health",
+    "backup_failed": "health",
+    "storage_degraded": "health",
+    "storage_recovered": "health",
+    "link_degraded": "health",
+    "link_recovered": "health",
+    "network_quiet": "health",
+    "network_back": "health",
+    "gateway_changed": "network",
+    "config_changed": "network",
+    "config_advice": "security",
+    "gateway_exposure": "security",
+    "dns_failed": "network",
+    "dhcp_rogue": "network",
+    "port_unexpected": "security",
+    "login_failed": "security",
+    "vuln_critical": "security",
 }
 # routine noise a person asking "what changed" does not want between the real changes
 QUIET = {"wake_sent"}
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 PERIODS = {"6h": 6, "24h": 24, "3d": 72, "7d": 168, "30d": 720}
 
 
@@ -46,7 +77,7 @@ def timeline(conn: sqlite3.Connection, period: str = "24h", category: str = "", 
              now: datetime | None = None, only: set[int] | None = None) -> dict[str, Any]:
     """`only`: the ids of the devices that count (the always-on ones, see app/relevance.py); what happened to other devices is left out, changes people made stay."""
     hours = PERIODS.get(period, 24)
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     since = (now - timedelta(hours=hours)).strftime(STAMP)
     limit = max(1, min(int(limit), 1000))
     items: list[dict[str, Any]] = []

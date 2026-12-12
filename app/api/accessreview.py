@@ -35,7 +35,11 @@ def get_report(request: Request, conn=Depends(get_conn)) -> dict[str, Any]:
 @router.get("/access-review.csv")
 def get_csv(request: Request, conn=Depends(get_conn)) -> PlainTextResponse:
     _reader(request, conn)
-    return PlainTextResponse(accessreview.csv_text(accessreview.report(conn)), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="netlens-access-review.csv"'})
+    return PlainTextResponse(
+        accessreview.csv_text(accessreview.report(conn)),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="netlens-access-review.csv"'},
+    )
 
 
 @router.post("/access-review/pack")

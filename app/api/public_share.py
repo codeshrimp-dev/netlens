@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app import shares
 from app.auth import LoginLimiter, client_ip
-from app.db import add_event, connect
+from app.db import add_event, opened
 
 router = APIRouter(tags=["share"])
 PAGE = Path(__file__).resolve().parent.parent / "static" / "share.html"
@@ -36,11 +36,8 @@ def _missing(request: Request):
 @router.get("/share/{token}")
 def share_page(request: Request, token: str) -> FileResponse:
     _guard(request)
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         live = shares.find(conn, token, count=False) is not None  # the data request counts the visit
-    finally:
-        conn.close()
     if not live:
         _missing(request)
     return FileResponse(PAGE, headers=HEADERS)
@@ -49,8 +46,7 @@ def share_page(request: Request, token: str) -> FileResponse:
 @router.get("/share-api/{token}")
 def share_data(request: Request, token: str) -> JSONResponse:
     _guard(request)
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         link = shares.find(conn, token, count=False)
         if link is None:
             _missing(request)
@@ -58,15 +54,12 @@ def share_data(request: Request, token: str) -> JSONResponse:
             return JSONResponse(shares.locked_page(link), status_code=401, headers=HEADERS)   # the page then asks for the PIN
         shares.find(conn, token)  # counts the visit
         return JSONResponse(shares.public_data(conn, link), headers=HEADERS)
-    finally:
-        conn.close()
 
 
 @router.post("/share-api/{token}/unlock")
 def share_unlock(request: Request, token: str, body: Pin) -> JSONResponse:
     _guard(request)
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         link = shares.find(conn, token, count=False)
         if link is None:
             _missing(request)
@@ -86,5 +79,3 @@ def share_unlock(request: Request, token: str, body: Pin) -> JSONResponse:
                 conn.commit()
             raise HTTPException(status_code=403, detail="that PIN is not right")
         return JSONResponse({"key": key}, headers=HEADERS)
-    finally:
-        conn.close()

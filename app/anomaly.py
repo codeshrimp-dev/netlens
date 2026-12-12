@@ -10,6 +10,7 @@ This is statistics, no language model.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import statistics
@@ -84,7 +85,19 @@ def scan(conn, now: float | None = None) -> list[dict[str, Any]]:
                 if verdict and verdict["unusual"]:
                     device_id = entity_id if entity == "device" else snames[entity_id][1]
                     what = names.get(entity_id) if entity == "device" else snames[entity_id][0]
-                    out.append({"entity": entity, "entity_id": entity_id, "device_id": device_id, "metric": s["metric"], "label": s["label"], "title": spec[0], "unit": s["unit"], "name": what, **verdict})
+                    out.append(
+                        {
+                            "entity": entity,
+                            "entity_id": entity_id,
+                            "device_id": device_id,
+                            "metric": s["metric"],
+                            "label": s["label"],
+                            "title": spec[0],
+                            "unit": s["unit"],
+                            "name": what,
+                            **verdict,
+                        }
+                    )
     out.sort(key=lambda a: -a["score"])
     return out
 
@@ -129,8 +142,6 @@ def check(conn, now: float | None = None) -> list[str]:
 
 
 async def loop(db_path: str) -> None:
-    import asyncio
-
     from app.db import connect
 
     await asyncio.sleep(120)

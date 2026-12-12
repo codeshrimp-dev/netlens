@@ -4,7 +4,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app import alertrules, groups as groups_mod
+from app import alertrules
+from app import groups as groups_mod
 from app.api.devices import get_conn
 
 router = APIRouter(prefix="/api", tags=["alert rules"])

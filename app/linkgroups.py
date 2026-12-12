@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any
 
 from app.db import add_event, insert_id, utcnow
+from app.stamps import parse as _ts
 
 MIN_PORTS = 2
 MAX_PORTS = 16
@@ -25,10 +26,6 @@ RANK = {"ok": 0, "degraded": 1, "down": 2}
 
 class LinkGroupError(ValueError):
     """A sentence for the person who set the group up."""
-
-
-def _ts(text: str) -> datetime:
-    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
 def _ports(raw: str | None) -> list[int]:

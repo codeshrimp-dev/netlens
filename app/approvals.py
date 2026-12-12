@@ -14,28 +14,20 @@ Safety rails:
 from __future__ import annotations
 
 import sqlite3
-import time
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any
 
 from app.db import add_event, insert_id, utcnow
+from app.stamps import fmt as _iso
+from app.stamps import now as _now
 
 ACTIONS = {"terminal": "Open a terminal", "remote": "Open a remote desktop", "restore": "Restore a backup"}
 PENDING_MINUTES = 30
 MAX_PENDING_PER_USER = 5
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 class ApprovalError(ValueError):
     """A sentence the user can act on."""
-
-
-def _iso(dt: datetime) -> str:
-    return dt.strftime(STAMP)
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def needs(policy: dict[str, Any], action: str) -> bool:
@@ -53,12 +45,32 @@ def person(principal) -> bool:
 
 def _expire(conn: sqlite3.Connection) -> None:
     now = utcnow()
-    conn.execute("UPDATE approvals SET status = 'expired' WHERE (status = 'pending' AND created < ?) OR (status = 'approved' AND used_at IS NULL AND expires < ?)", (_iso(_now() - timedelta(minutes=PENDING_MINUTES)), now))
+    conn.execute(
+        "UPDATE approvals SET status = 'expired' WHERE (status = 'pending' AND created < ?) OR (status = 'approved' AND used_at IS NULL AND expires < ?)",
+        (_iso(_now() - timedelta(minutes=PENDING_MINUTES)), now),
+    )
     conn.commit()
 
 
 def _row(r) -> dict[str, Any]:
-    return {k: r[k] for k in ("id", "action", "target", "label", "reason", "requester", "status", "created", "decided_by", "decided_at", "comment", "expires", "used_at")} | {"action_text": ACTIONS.get(r["action"], r["action"])}
+    return {
+        k: r[k]
+        for k in (
+            "id",
+            "action",
+            "target",
+            "label",
+            "reason",
+            "requester",
+            "status",
+            "created",
+            "decided_by",
+            "decided_at",
+            "comment",
+            "expires",
+            "used_at",
+        )
+    } | {"action_text": ACTIONS.get(r["action"], r["action"])}
 
 
 def request(conn: sqlite3.Connection, principal, action: str, target: str, label: str, reason: str) -> dict[str, Any]:
@@ -72,7 +84,10 @@ def request(conn: sqlite3.Connection, principal, action: str, target: str, label
     _expire(conn)
     if conn.execute("SELECT COUNT(*) FROM approvals WHERE requester_id = ? AND status IN ('pending', 'approved') AND used_at IS NULL", (principal.user_id,)).fetchone()[0] >= MAX_PENDING_PER_USER:
         raise ApprovalError("you already have several requests open: cancel or use them first")
-    same = conn.execute("SELECT id FROM approvals WHERE requester_id = ? AND action = ? AND target = ? AND status IN ('pending', 'approved') AND used_at IS NULL", (principal.user_id, action, target)).fetchone()
+    same = conn.execute(
+        "SELECT id FROM approvals WHERE requester_id = ? AND action = ? AND target = ? AND status IN ('pending', 'approved') AND used_at IS NULL",
+        (principal.user_id, action, target),
+    ).fetchone()
     if same:
         return get(conn, same["id"])
     new_id = insert_id(conn, "INSERT INTO approvals (action, target, label, reason, requester_id, requester, created, status) VALUES (?,?,?,?,?,?,?, 'pending')",

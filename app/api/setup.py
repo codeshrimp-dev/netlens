@@ -4,18 +4,16 @@ Open to anyone on the network until the first user exists (and only on installs 
 owner already has administrator access and creates users under Settings). After that these routes answer 409 / 404.
 """
 
-import json
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app import users
+from app import networks, users
 from app.api.auth import _session_cookie
-from app.api.wizard import write_state
-from app import networks
 from app.api.config import apply_overrides, normalize_ranges
-from app.db import connect, set_setting
+from app.api.wizard import write_state
+from app.db import opened
 from app.scanner.orchestrator import ScanBusy
 
 router = APIRouter(prefix="/api", tags=["setup"])
@@ -34,12 +32,9 @@ class SetupBody(BaseModel):
 
 @router.get("/setup")
 async def get_setup(request: Request) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         if not setup_required(request, conn):
             raise HTTPException(status_code=404, detail="setup is already done")
-    finally:
-        conn.close()
     try:
         detected = await request.app.state.scan_manager.ranges_provider()
     except Exception:  # noqa: BLE001 - detection is only a suggestion
@@ -50,8 +45,7 @@ async def get_setup(request: Request) -> dict:
 @router.post("/setup")
 async def do_setup(request: Request, body: SetupBody) -> JSONResponse:
     app = request.app
-    conn = connect(app.state.db_path)
-    try:
+    with opened(app.state.db_path) as conn:
         if not setup_required(request, conn):
             raise HTTPException(status_code=409, detail="setup is already done")
         try:
@@ -65,8 +59,6 @@ async def do_setup(request: Request, body: SetupBody) -> JSONResponse:
             networks.set_exact(conn, ranges)
         write_state(conn, "pending")      # a fresh install is sent into the getting-started wizard
         cookie = users.login(conn, username, password)
-    finally:
-        conn.close()
     apply_overrides(app)
     started = False
     if body.start_scan:

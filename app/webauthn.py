@@ -171,7 +171,7 @@ def _verify_signature(cose: bytes, signature: bytes, signed: bytes) -> bool:
 
 
 # ----------------------------------------------------------------------------- the relying party: who we are, from the request
-def rp_for(host: str, origin: str | None, forwarded_proto: str | None = None) -> tuple[str, str]:
+def rp_for(host: str, origin: str | None) -> tuple[str, str]:
     """(rp id, expected origin). The relying party id is the host name the browser used. The origin is the one the browser sent with this request, which must be https (or
     http on localhost) and for the same host: a page on another site cannot get a signature that is good here."""
     name = (host or "").split(":")[0] if not (host or "").startswith("[") else (host or "").split("]")[0] + "]"

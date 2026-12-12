@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends
 
 from app import guestbackups
@@ -19,8 +21,6 @@ def get_guest_backups(conn=Depends(get_conn)) -> dict:
 
 def sites(conn) -> list[dict]:
     """The backups of the remote sites that report some (the roll-up of all locations)."""
-    import json
-
     from app import probes
 
     frozen = probes.locked_ids(conn)

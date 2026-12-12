@@ -1,17 +1,11 @@
-import sqlite3
 import ipaddress
-from datetime import datetime, timedelta, timezone
+import sqlite3
+from datetime import timedelta
+
 from app import checkstats, dbengine, tsdb
 from app.db import utcnow
-
-
-def _parse_ts(ts: str) -> datetime:
-    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-
-
-def _format_ts(dt: datetime) -> str:
-    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-
+from app.stamps import fmt as _format_ts
+from app.stamps import parse as _parse_ts
 
 # the little bars of the overview show the latest checks: only the last two days are looked at (the table can hold millions of rows); a device that has not been checked for longer shows no bars
 BARS_WINDOW_DAYS = 2
@@ -163,7 +157,10 @@ def device_uptime(
         # the newest check that differs from the latest state, then the first check after it (both use the (device_id, ts) index)
         diff = conn.execute("SELECT ts, id FROM checks WHERE device_id = ? AND up != ? ORDER BY ts DESC, id DESC LIMIT 1", (device_id, latest["up"])).fetchone()
         if diff is not None:
-            after = conn.execute("SELECT ts FROM checks WHERE device_id = ? AND (ts > ? OR (ts = ? AND id > ?)) ORDER BY ts ASC, id ASC LIMIT 1", (device_id, diff["ts"], diff["ts"], diff["id"])).fetchone()
+            after = conn.execute(
+                "SELECT ts FROM checks WHERE device_id = ? AND (ts > ? OR (ts = ? AND id > ?)) ORDER BY ts ASC, id ASC LIMIT 1",
+                (device_id, diff["ts"], diff["ts"], diff["id"]),
+            ).fetchone()
             status_for_seconds = int((_parse_ts(now) - _parse_ts(after["ts"])).total_seconds())
         else:
             status_for_seconds = int((_parse_ts(now) - _parse_ts(since)).total_seconds())      # nothing differs: since the oldest check
@@ -289,10 +286,6 @@ def _bucket_rows(conn: sqlite3.Connection, now: str, days: float, bars: int, dev
             item.update(n=r["n"], down=down, end=r["last"], rtt_max=round(r["rtt_max"], 1) if r["rtt_max"] is not None else None)
         out.setdefault(r["device_id"], []).append(item)
     return out
-
-
-def range_days(name: str | None) -> float | None:
-    return RANGES.get(name) if name else None
 
 
 # ---------- the always-on ("core") devices ----------

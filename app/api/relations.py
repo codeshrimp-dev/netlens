@@ -1,16 +1,15 @@
 import json
-
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
 import sqlite3
 from typing import Any
 
-from app.api.devices import get_conn
-from app import groups as groups_mod
-from app.scanner import vendor as vendor_db
-from app.hierarchy import load_hierarchy
-from app.scanner.relstore import list_relations, add_manual, delete_relation
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
+from app import groups as groups_mod
+from app.api.devices import get_conn
+from app.hierarchy import load_hierarchy
+from app.scanner import vendor as vendor_db
+from app.scanner.relstore import add_manual, delete_relation, list_relations
 
 router = APIRouter(prefix="/api", tags=["relations"])
 

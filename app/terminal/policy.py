@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
-from typing import Iterable
+from collections.abc import Iterable
 
 
 def target_allowed(ip: str, ranges: Iterable[str]) -> bool:

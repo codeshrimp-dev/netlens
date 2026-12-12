@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import asyncssh
 
@@ -124,7 +125,7 @@ async def connect(host: str, port: int, *, username: str, route: dict | None, co
             raise RouteError(f"the host key of the bastion is not the one that was pinned (it is {seen.get('fp', 'unknown')})") from None
         except asyncssh.PermissionDenied:
             raise RouteError("the bastion refused the login chosen for it") from None
-        except (asyncssh.Error, OSError, asyncio.TimeoutError) as exc:
+        except (TimeoutError, asyncssh.Error, OSError) as exc:
             raise RouteError(f"cannot reach the bastion: {exc.__class__.__name__}") from None
         try:
             conn = await asyncssh.connect(host, port=port, username=username, tunnel=bastion, **connect_args)

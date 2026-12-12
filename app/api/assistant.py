@@ -22,7 +22,9 @@ def _mode(request: Request) -> str:
 
 @router.get("/assistant")
 def assistant_status(conn=Depends(get_conn)) -> dict:
-    rows = conn.execute("SELECT t.id, t.user_id, t.name, t.created, t.last_used, t.assistant AS mode, u.username FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.assistant IS NOT NULL ORDER BY t.id").fetchall()
+    rows = conn.execute(
+        "SELECT t.id, t.user_id, t.name, t.created, t.last_used, t.assistant AS mode, u.username FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.assistant IS NOT NULL ORDER BY t.id"
+    ).fetchall()
     return {"change_allowed": licence.allows(conn, "assistant"), "tokens": [dict(r) for r in rows]}
 
 

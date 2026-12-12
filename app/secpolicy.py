@@ -14,23 +14,84 @@ Rules that keep it safe:
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import os
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.db import get_setting, set_setting, utcnow
+from app.stamps import STAMP
+from app.stamps import parse_or_none as _parse
 
 KEY = "security.policy"
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 REQUIRE_VALUES = ("off", "admins", "operators", "everyone")
-DEFAULTS: dict[str, Any] = {"require_totp": "off", "grace_days": 14, "require_since": None, "idle_minutes": 0, "absolute_hours": 0, "max_sessions": 0,
-                            "step_up": False, "step_up_minutes": 10, "static_token": "allowed", "local_login": "allowed", "api_token_max_days": 0, "min_password": 8, "admin_networks": [], "four_eyes": [], "four_eyes_minutes": 15, "record_sessions": False, "recording_days": 90, "review_days": 0}
-RANGES = {"grace_days": (0, 365), "idle_minutes": (0, 1440), "absolute_hours": (0, 720), "max_sessions": (0, 50), "step_up_minutes": (1, 120), "api_token_max_days": (0, 3650), "min_password": (8, 64), "four_eyes_minutes": (1, 240), "recording_days": (1, 3650), "review_days": (0, 365)}
+DEFAULTS: dict[str, Any] = {
+    "require_totp": "off",
+    "grace_days": 14,
+    "require_since": None,
+    "idle_minutes": 0,
+    "absolute_hours": 0,
+    "max_sessions": 0,
+    "step_up": False,
+    "step_up_minutes": 10,
+    "static_token": "allowed",
+    "local_login": "allowed",
+    "api_token_max_days": 0,
+    "min_password": 8,
+    "admin_networks": [],
+    "four_eyes": [],
+    "four_eyes_minutes": 15,
+    "record_sessions": False,
+    "recording_days": 90,
+    "review_days": 0,
+}
+RANGES = {
+    "grace_days": (0, 365),
+    "idle_minutes": (0, 1440),
+    "absolute_hours": (0, 720),
+    "max_sessions": (0, 50),
+    "step_up_minutes": (1, 120),
+    "api_token_max_days": (0, 3650),
+    "min_password": (8, 64),
+    "four_eyes_minutes": (1, 240),
+    "recording_days": (1, 3650),
+    "review_days": (0, 365),
+}
 ENUMS = {"static_token": ("allowed", "lan", "off"), "local_login": ("allowed", "break_glass_only")}
-ENTERPRISE_FIELDS = ("idle_minutes", "absolute_hours", "max_sessions", "step_up", "step_up_minutes", "static_token", "local_login", "api_token_max_days", "min_password", "admin_networks", "four_eyes", "four_eyes_minutes", "record_sessions", "recording_days", "review_days")
+ENTERPRISE_FIELDS = (
+    "idle_minutes",
+    "absolute_hours",
+    "max_sessions",
+    "step_up",
+    "step_up_minutes",
+    "static_token",
+    "local_login",
+    "api_token_max_days",
+    "min_password",
+    "admin_networks",
+    "four_eyes",
+    "four_eyes_minutes",
+    "record_sessions",
+    "recording_days",
+    "review_days",
+)
 # a restricted session (no second factor after the grace period) may use only these
-ENROL_PATHS = ("/api/session", "/api/logout", "/api/me/totp", "/api/me/totp/begin", "/api/me/totp/confirm", "/api/me/webauthn", "/api/me/webauthn/begin", "/api/me/webauthn/finish", "/api/me/webauthn/remove", "/api/me/password", "/api/me/sessions", "/api/me/stepup")
+ENROL_PATHS = (
+    "/api/session",
+    "/api/logout",
+    "/api/me/totp",
+    "/api/me/totp/begin",
+    "/api/me/totp/confirm",
+    "/api/me/webauthn",
+    "/api/me/webauthn/begin",
+    "/api/me/webauthn/finish",
+    "/api/me/webauthn/remove",
+    "/api/me/password",
+    "/api/me/sessions",
+    "/api/me/stepup",
+)
 
 _cache: dict[str, tuple[float, dict[str, Any]]] = {}
 CACHE_SECONDS = 30.0           # only this process writes the policy (and `save` and a restore forget it at once), so a long time is safe and keeps the per-request check free
@@ -46,8 +107,6 @@ def _key(conn) -> str:
 
 def get_by_path(db_path) -> dict[str, Any]:
     """The policy by database file: the cache first, so the per-request checks (the access token, step-up) open no connection when it is warm."""
-    import os
-
     if not db_path:
         return dict(DEFAULTS)
     k = os.path.realpath(str(db_path))
@@ -64,13 +123,6 @@ def get_by_path(db_path) -> dict[str, Any]:
         return get(conn)
     finally:
         conn.close()
-
-
-def _parse(ts: str | None) -> datetime | None:
-    try:
-        return datetime.strptime(ts, STAMP).replace(tzinfo=timezone.utc) if ts else None
-    except ValueError:
-        return None
 
 
 def get(conn) -> dict[str, Any]:
@@ -99,8 +151,6 @@ def forget(conn=None) -> None:
 
 
 def _networks(value) -> list[str]:
-    import ipaddress
-
     if not isinstance(value, list) or len(value) > 50 or any(not isinstance(x, str) for x in value):
         raise PolicyError("admin_networks must be a list of up to 50 networks such as 10.0.0.0/8")
     out = []
@@ -114,8 +164,6 @@ def _networks(value) -> list[str]:
 
 def admin_allowed(policy: dict[str, Any], ip: str) -> bool:
     """Whether administration may be done from this address (no networks listed = from anywhere)."""
-    import ipaddress
-
     nets = policy.get("admin_networks") or []
     if not nets:
         return True
@@ -223,10 +271,10 @@ def mfa_state(conn, row, now: datetime | None = None) -> dict[str, Any]:
     deadline = None
     restricted = False
     if required and not enrolled:
-        start = max(filter(None, (_parse(pol["require_since"]), _parse(row["created"]))), default=datetime.now(timezone.utc))
+        start = max(filter(None, (_parse(pol["require_since"]), _parse(row["created"]))), default=datetime.now(UTC))
         end = start + timedelta(days=pol["grace_days"])
         deadline = end.strftime(STAMP)
-        restricted = (now or datetime.now(timezone.utc)) >= end
+        restricted = (now or datetime.now(UTC)) >= end
     return {"required": required, "enrolled": enrolled, "deadline": deadline, "restricted": restricted, "totp": totp_on, "webauthn": key_on}
 
 

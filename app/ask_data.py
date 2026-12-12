@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app import ask
@@ -83,7 +83,7 @@ def _stats(store, did: int, metric: str, label: str, span: int, end: int) -> dic
                 j += 1
             if j > i:
                 if accepted is not None and starts[i] - accepted > tol and starts[i] >= end - span - tol:      # the new start must itself fall in the period asked about
-                    boots.append(datetime.fromtimestamp(starts[i], timezone.utc).strftime("%Y-%m-%d %H:%M"))
+                    boots.append(datetime.fromtimestamp(starts[i], UTC).strftime("%Y-%m-%d %H:%M"))
                 accepted = starts[i]
             i = j + 1
         out["reboots"] = len(boots)
@@ -142,8 +142,15 @@ def t_metric(conn, args, now=None) -> dict:
         meta.append((did, r["label"] or ""))
     if metric == "uptime_s":
         rebooted = [{"device": r["device"], **{k: r["period"][k] for k in ("reboots", "rebooted_at")}} for r in out if r.get("period", {}).get("reboots")]
-        return {"metric": metric, "what": METRICS[metric][0], "days": days, "devices_read": len(out), "rebooted": rebooted, "uptime_days": [{k: r[k] for k in ("device", "latest")} for r in out[:limit]],
-                "note": "uptime is counted since the last start; a drop in the stored counter is a reboot. Only devices whose uptime is read (SNMP, host monitor) are listed."}
+        return {
+            "metric": metric,
+            "what": METRICS[metric][0],
+            "days": days,
+            "devices_read": len(out),
+            "rebooted": rebooted,
+            "uptime_days": [{k: r[k] for k in ("device", "latest")} for r in out[:limit]],
+            "note": "uptime is counted since the last start; a drop in the stored counter is a reboot. Only devices whose uptime is read (SNMP, host monitor) are listed.",
+        }
     result = {"metric": metric, "what": METRICS[metric][0], "days": days, "devices_read": len(rows), "values": out[:limit if not needle else MAX_SERIES],
               "note": "latest is the newest stored reading; period is the minimum, average and maximum over the days asked."}
     if needle or len(out) <= GRAPH_SERIES:                    # for the graph card (never sent to the model): the history of the few series the answer is about
@@ -160,7 +167,8 @@ def t_metric(conn, args, now=None) -> dict:
 
 def t_host_findings(conn, args, now=None) -> dict:
     """What the read-only host probes found on EVERY host that has them switched on, optionally only the findings about a topic."""
-    from app.hostprobe import diagnose, service as probes
+    from app.hostprobe import diagnose
+    from app.hostprobe import service as probes
 
     topic = str(args.get("topic") or "").strip().lower()
     words = [w for w in re.findall(r"[a-z0-9]{3,}", topic) if w not in ("the", "and", "for", "any", "which", "have", "has", "with", "host", "hosts", "system", "systems")]
@@ -225,11 +233,26 @@ def t_agents(conn, args, now=None) -> dict:
 
 
 TOOLS = {
-    "agents": (t_agents, "the hosts that PUSH their readings through an agent/collector (locked-down hosts that cannot be probed): which exist, whether any is silent, when each last sent data, and how long its certificate lasts. Use for 'is the agent on X sending', 'which agents are silent', 'collector status'. args: none"),
-    "metric": (t_metric, "ANY STORED READING over time of the monitored devices: cpu, memory (ram), swap, load, disk use or free space, temperature (switches, servers), UPS battery, fans, traffic in and out, ping time, interface errors, link state, and UPTIME and REBOOTS. Ranks the devices (highest or lowest) or shows one device's minimum, average, maximum and trend over a period. Use it for 'which devices rebooted', 'how hot is the switch', 'swap in use', 'CPU of X yesterday', 'which has the least free space'. Call it without args.metric to see which readings exist. args: metric (name or plain word), device (optional name), days (0.25 to 30, default 1), order (highest or lowest), limit, label (optional, such as eth0 or C:\\)"),
-    "host_findings": (t_host_findings, "what the read-only host probes found on ALL hosts at once, filtered by a topic: failed services, who logged in, kernel or disk errors, swap, containers restarting, updates, listening ports, scheduled jobs. Use for 'which systems have ...' questions about the inside of a host. args: topic (words such as failed service, login, swap, restart)"),
-    "usage": (t_usage, "TRAFFIC PER DEVICE and PER APPLICATION (who and what uses the bandwidth) over some days, as the router counts it. args: days (1-30)"),
-    "network_health": (t_network_health, "the NETWORK HEALTH checks (IPv4 and IPv6): gateway, internet, DNS, DHCP servers, rogue DHCP, and how full each address range is with roughly how many addresses are free. Use for 'is my network in good order', 'free IP addresses', 'DHCP range'. args: none"),
+    "agents": (
+        t_agents,
+        "the hosts that PUSH their readings through an agent/collector (locked-down hosts that cannot be probed): which exist, whether any is silent, when each last sent data, and how long its certificate lasts. Use for 'is the agent on X sending', 'which agents are silent', 'collector status'. args: none",
+    ),
+    "metric": (
+        t_metric,
+        "ANY STORED READING over time of the monitored devices: cpu, memory (ram), swap, load, disk use or free space, temperature (switches, servers), UPS battery, fans, traffic in and out, ping time, interface errors, link state, and UPTIME and REBOOTS. Ranks the devices (highest or lowest) or shows one device's minimum, average, maximum and trend over a period. Use it for 'which devices rebooted', 'how hot is the switch', 'swap in use', 'CPU of X yesterday', 'which has the least free space'. Call it without args.metric to see which readings exist. args: metric (name or plain word), device (optional name), days (0.25 to 30, default 1), order (highest or lowest), limit, label (optional, such as eth0 or C:\\)",
+    ),
+    "host_findings": (
+        t_host_findings,
+        "what the read-only host probes found on ALL hosts at once, filtered by a topic: failed services, who logged in, kernel or disk errors, swap, containers restarting, updates, listening ports, scheduled jobs. Use for 'which systems have ...' questions about the inside of a host. args: topic (words such as failed service, login, swap, restart)",
+    ),
+    "usage": (
+        t_usage,
+        "TRAFFIC PER DEVICE and PER APPLICATION (who and what uses the bandwidth) over some days, as the router counts it. args: days (1-30)",
+    ),
+    "network_health": (
+        t_network_health,
+        "the NETWORK HEALTH checks (IPv4 and IPv6): gateway, internet, DNS, DHCP servers, rogue DHCP, and how full each address range is with roughly how many addresses are free. Use for 'is my network in good order', 'free IP addresses', 'DHCP range'. args: none",
+    ),
 }
 
 
@@ -240,7 +263,16 @@ def r_agents(r: dict) -> str:
         return "No agent is set up" + ("." if r["enabled"] else " and the agent ingest is switched off (Settings → Agents).")
     bad = [a for a in r["agents"] if a["silent"] or a["state"] != "active"]
     head = f"{len(r['agents'])} agent{'s' if len(r['agents']) != 1 else ''}: {len(r['agents']) - len(bad)} fine" + (f", {len(bad)} need attention." if bad else ".")
-    return head + "".join(f" {a['name']} ({', '.join(a['devices'])}): " + ("silent" if a["silent"] else a["state"]) + f", last data {a['last_seen'] or 'never'}." for a in bad[:6]) + "".join(f" {p}." for p in r["problems"] if "certificate" in p)
+    return (
+        head
+        + "".join(
+            f" {a['name']} ({', '.join(a['devices'])}): "
+            + ("silent" if a["silent"] else a["state"])
+            + f", last data {a['last_seen'] or 'never'}."
+            for a in bad[:6]
+        )
+        + "".join(f" {p}." for p in r["problems"] if "certificate" in p)
+    )
 
 
 def r_metric(r: dict) -> str:
@@ -271,8 +303,13 @@ def r_host_findings(r: dict) -> str:
 def r_usage(r: dict) -> str:
     if not r["available"]:
         return r["note"]
-    return (f"Between {r['from']} and {r['to']}: {r['total_down_gb']} GB down, {r['total_up_gb']} GB up. Most by application: " + ", ".join(f"{a['name']} {a['gb']} GB" for a in r["top_applications"][:5])
-            + ". Most by device: " + ", ".join(f"{d['name']} {d['gb']} GB" for d in r["top_devices"][:5]) + ".")
+    return (
+        f"Between {r['from']} and {r['to']}: {r['total_down_gb']} GB down, {r['total_up_gb']} GB up. Most by application: "
+        + ", ".join(f"{a['name']} {a['gb']} GB" for a in r["top_applications"][:5])
+        + ". Most by device: "
+        + ", ".join(f"{d['name']} {d['gb']} GB" for d in r["top_devices"][:5])
+        + "."
+    )
 
 
 def r_network_health(r: dict) -> str:
@@ -295,10 +332,22 @@ PRESETS = [
     {"id": "usage", "text": "Which devices and applications use the most traffic?", "tool": "usage", "args": {"days": 7}},
 ]
 RULES = [
-    ("agents", r"\bagents?\b.{0,40}(silent|sending|reporting|status|healthy|down|working)|(silent|stopped|not sending).{0,20}\b(agents?|collectors?)\b|\bcollectors?\b.{0,30}(status|silent|sending)|locked.?down hosts?|which agents"),
-    ("network_health", r"free (ip|address)|ip addresses? (are )?(free|left|available)|dhcp (range|scope|pool)|address (range|space)|network health|is my network (healthy|in good order|ok)|packet loss to .{0,20}gateway|(gateway|internet|dns) (check|ok|working)"),
-    ("usage", r"(which|what) (devices?|clients?|machines?|applications?|apps?).{0,30}(most|biggest|top).{0,20}(traffic|bandwidth|data)|(most|top|biggest) (talkers?|bandwidth|traffic|data users?)|(who|what|which).{0,25}(uses?|using|eats?|hogs?).{0,15}(the )?(bandwidth|data|traffic|internet)"),
-    ("metric", r"\breboot(s|ed)?\b|restarted|\buptime\b|how long .{0,30}(been )?(up|running|online)|swap|how (hot|warm)|temperatures?|which .{0,20}(hottest|coolest)|battery level|ups battery"),
+    (
+        "agents",
+        r"\bagents?\b.{0,40}(silent|sending|reporting|status|healthy|down|working)|(silent|stopped|not sending).{0,20}\b(agents?|collectors?)\b|\bcollectors?\b.{0,30}(status|silent|sending)|locked.?down hosts?|which agents",
+    ),
+    (
+        "network_health",
+        r"free (ip|address)|ip addresses? (are )?(free|left|available)|dhcp (range|scope|pool)|address (range|space)|network health|is my network (healthy|in good order|ok)|packet loss to .{0,20}gateway|(gateway|internet|dns) (check|ok|working)",
+    ),
+    (
+        "usage",
+        r"(which|what) (devices?|clients?|machines?|applications?|apps?).{0,30}(most|biggest|top).{0,20}(traffic|bandwidth|data)|(most|top|biggest) (talkers?|bandwidth|traffic|data users?)|(who|what|which).{0,25}(uses?|using|eats?|hogs?).{0,15}(the )?(bandwidth|data|traffic|internet)",
+    ),
+    (
+        "metric",
+        r"\breboot(s|ed)?\b|restarted|\buptime\b|how long .{0,30}(been )?(up|running|online)|swap|how (hot|warm)|temperatures?|which .{0,20}(hottest|coolest)|battery level|ups battery",
+    ),
 ]
 
 

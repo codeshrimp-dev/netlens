@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import gzip
 import json
 import logging
 import re
@@ -87,7 +86,7 @@ class Hub:
                 if item["id"] in self.waiting:
                     items.append(item)
             return items
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return []
         finally:
             self.polling[probe_id] -= 1
@@ -120,7 +119,7 @@ class Hub:
     async def _wait(future: asyncio.Future, timeout: float) -> dict:
         try:
             return await asyncio.wait_for(asyncio.shield(future), timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise SiteOffline("the site did not answer in time") from None
         except asyncio.CancelledError:
             if future.cancelled():          # the question was given up by the one who asked it first

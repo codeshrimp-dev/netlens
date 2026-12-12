@@ -11,18 +11,17 @@ from __future__ import annotations
 
 import sqlite3
 import statistics
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
-from app.db import Error as db_Error, get_setting, set_setting, utcnow
+from app.db import Error as db_Error
+from app.db import get_setting, set_setting, utcnow
+from app.stamps import STAMP
+from app.stamps import parse as _ts
 
 TARGET_KEY = "reliability.target"
 DEFAULT_TARGET = 99.5
 DAYS = (7, 30, 90)
 QUICK = 300                      # an alert that cleared within this many seconds counts as noise
-
-
-def _ts(text: str) -> datetime:
-    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
 def target(conn: sqlite3.Connection) -> float:
@@ -73,7 +72,7 @@ def build(conn: sqlite3.Connection, days: int = 30, now: str | None = None) -> d
     days = days if days in DAYS else 30
     stamp = now or utcnow()
     current = _ts(stamp)
-    since = (current - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = (current - timedelta(days=days)).strftime(STAMP)
     conn.row_factory = sqlite3.Row
 
     matter = {r["id"]: r["name"] for r in conn.execute(

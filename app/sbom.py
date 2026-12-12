@@ -13,6 +13,7 @@ the project also carries a build-time SBOM and provenance attestation (see the w
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import importlib.metadata as md
 import json
@@ -23,21 +24,65 @@ import shutil
 import subprocess
 import sys
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from app.stamps import STAMP
 
 APP_NAME = "netlens"
 LICENSE_ID = "PolyForm-Noncommercial-1.0.0"
 VENDOR = Path(__file__).resolve().parent / "static" / "vendor"
 # The browser libraries kept under app/static/vendor: what they are, their version and licence (the README lists the same).
 VENDORED = [
-    {"file": "vis-network.min.js", "name": "vis-network", "version": "9.1.9", "license": "Apache-2.0 OR MIT", "purl": "pkg:npm/vis-network@9.1.9", "url": "https://visjs.github.io/vis-network/"},
-    {"file": "xterm.js", "name": "xterm", "version": "5.5.0", "license": "MIT", "purl": "pkg:npm/xterm@5.5.0", "url": "https://github.com/xtermjs/xterm.js"},
-    {"file": "xterm.css", "name": "xterm (stylesheet)", "version": "5.5.0", "license": "MIT", "purl": "pkg:npm/xterm@5.5.0", "url": "https://github.com/xtermjs/xterm.js"},
-    {"file": "addon-fit.js", "name": "xterm-addon-fit", "version": "0.10.0", "license": "MIT", "purl": "pkg:npm/%40xterm/addon-fit@0.10.0", "url": "https://github.com/xtermjs/xterm.js"},
-    {"file": "guacamole-common.min.js", "name": "guacamole-common-js", "version": "1.5.0", "license": "Apache-2.0", "purl": "pkg:npm/guacamole-common-js@1.5.0", "url": "https://guacamole.apache.org/"},
-    {"file": "qrcode.js", "name": "qrcode-generator", "version": "1.4.4", "license": "MIT", "purl": "pkg:npm/qrcode-generator@1.4.4", "url": "https://github.com/kazuhikoarase/qrcode-generator"},
+    {
+        "file": "vis-network.min.js",
+        "name": "vis-network",
+        "version": "9.1.9",
+        "license": "Apache-2.0 OR MIT",
+        "purl": "pkg:npm/vis-network@9.1.9",
+        "url": "https://visjs.github.io/vis-network/",
+    },
+    {
+        "file": "xterm.js",
+        "name": "xterm",
+        "version": "5.5.0",
+        "license": "MIT",
+        "purl": "pkg:npm/xterm@5.5.0",
+        "url": "https://github.com/xtermjs/xterm.js",
+    },
+    {
+        "file": "xterm.css",
+        "name": "xterm (stylesheet)",
+        "version": "5.5.0",
+        "license": "MIT",
+        "purl": "pkg:npm/xterm@5.5.0",
+        "url": "https://github.com/xtermjs/xterm.js",
+    },
+    {
+        "file": "addon-fit.js",
+        "name": "xterm-addon-fit",
+        "version": "0.10.0",
+        "license": "MIT",
+        "purl": "pkg:npm/%40xterm/addon-fit@0.10.0",
+        "url": "https://github.com/xtermjs/xterm.js",
+    },
+    {
+        "file": "guacamole-common.min.js",
+        "name": "guacamole-common-js",
+        "version": "1.5.0",
+        "license": "Apache-2.0",
+        "purl": "pkg:npm/guacamole-common-js@1.5.0",
+        "url": "https://guacamole.apache.org/",
+    },
+    {
+        "file": "qrcode.js",
+        "name": "qrcode-generator",
+        "version": "1.4.4",
+        "license": "MIT",
+        "purl": "pkg:npm/qrcode-generator@1.4.4",
+        "url": "https://github.com/kazuhikoarase/qrcode-generator",
+    },
 ]
 
 
@@ -158,7 +203,7 @@ def _cdx_licenses(text: str) -> list[dict[str, Any]]:
 
 def cyclonedx(inv: dict[str, Any] | None = None, now: datetime | None = None) -> dict[str, Any]:
     inv = inv or inventory()
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     app_ref = f"pkg:generic/{APP_NAME}@{inv['version']}"
     components: list[dict[str, Any]] = []
     for p in inv["python"]:
@@ -170,13 +215,22 @@ def cyclonedx(inv: dict[str, Any] | None = None, now: datetime | None = None) ->
                            "licenses": _cdx_licenses(v["license"]), "hashes": [{"alg": "SHA-256", "content": v["sha256"]}],
                            "properties": [{"name": "netlens:ecosystem", "value": "browser (vendored)"}, {"name": "netlens:file", "value": f"app/static/vendor/{v['file']}"}]})
     for o in inv["os"]:
-        components.append({"type": "library", "bom-ref": o["purl"], "name": o["name"], "version": o["version"], "purl": o["purl"], "properties": [{"name": "netlens:ecosystem", "value": "operating system"}]})
+        components.append(
+            {
+                "type": "library",
+                "bom-ref": o["purl"],
+                "name": o["name"],
+                "version": o["version"],
+                "purl": o["purl"],
+                "properties": [{"name": "netlens:ecosystem", "value": "operating system"}],
+            }
+        )
     release = inv["os_release"]
     if release.get("PRETTY_NAME"):
         components.append({"type": "operating-system", "bom-ref": "os", "name": release.get("ID", "linux"), "version": release.get("VERSION_ID", ""), "description": release["PRETTY_NAME"]})
     return {
         "bomFormat": "CycloneDX", "specVersion": "1.5", "serialNumber": f"urn:uuid:{uuid.uuid4()}", "version": 1,
-        "metadata": {"timestamp": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "tools": {"components": [{"type": "application", "name": "netlens-sbom", "version": inv["version"]}]},
+        "metadata": {"timestamp": now.strftime(STAMP), "tools": {"components": [{"type": "application", "name": "netlens-sbom", "version": inv["version"]}]},
                      "component": {"type": "application", "bom-ref": app_ref, "name": APP_NAME, "version": inv["version"], "purl": app_ref, "licenses": [{"license": {"id": LICENSE_ID}}],
                                    "supplier": {"name": "Netlens"}, "properties": [{"name": "netlens:python", "value": platform.python_version()}]}},
         "components": components,
@@ -191,7 +245,7 @@ def _spdx_id(text: str) -> str:
 
 def spdx(inv: dict[str, Any] | None = None, now: datetime | None = None) -> dict[str, Any]:
     inv = inv or inventory()
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     root = "SPDXRef-Netlens"
     packages: list[dict[str, Any]] = [{"SPDXID": root, "name": APP_NAME, "versionInfo": inv["version"], "downloadLocation": "https://github.com/codeshrimp-dev/netlens", "filesAnalyzed": False,
                                        "licenseConcluded": "NOASSERTION", "licenseDeclared": "LicenseRef-PolyForm-Noncommercial-1.0.0", "supplier": "Organization: Netlens",
@@ -219,7 +273,7 @@ def spdx(inv: dict[str, Any] | None = None, now: datetime | None = None) -> dict
         add(o["name"], o["version"], o["purl"], "NOASSERTION")
     return {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT", "name": f"netlens-{inv['version']}",
             "documentNamespace": f"https://github.com/codeshrimp-dev/netlens/spdx/{inv['version']}/{uuid.uuid4()}",
-            "creationInfo": {"created": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "creators": [f"Tool: netlens-sbom-{inv['version']}"]},
+            "creationInfo": {"created": now.strftime(STAMP), "creators": [f"Tool: netlens-sbom-{inv['version']}"]},
             "hasExtractedLicensingInfos": [{"licenseId": "LicenseRef-PolyForm-Noncommercial-1.0.0", "name": "PolyForm Noncommercial License 1.0.0",
                                             "extractedText": "https://polyformproject.org/licenses/noncommercial/1.0.0/"}],
             "packages": packages, "relationships": relationships}
@@ -239,8 +293,6 @@ def render(fmt: str = "cyclonedx") -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import argparse
-
     parser = argparse.ArgumentParser(prog="python -m app.sbom", description="Print the software bill of materials of this installation (JSON).")
     parser.add_argument("--format", choices=("cyclonedx", "spdx"), default="cyclonedx")
     args = parser.parse_args(argv)

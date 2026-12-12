@@ -11,7 +11,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
 
@@ -126,7 +126,7 @@ def due_again(conn: sqlite3.Connection, status: dict) -> bool:
     if host_is_back(conn, status):
         return True
     try:
-        last = datetime.strptime(str(status.get("ts")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        last = datetime.strptime(str(status.get("ts")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
     except ValueError:
         return True
-    return datetime.now(timezone.utc) - last >= timedelta(minutes=RETRY_MINUTES)
+    return datetime.now(UTC) - last >= timedelta(minutes=RETRY_MINUTES)

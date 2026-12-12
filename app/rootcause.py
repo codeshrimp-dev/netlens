@@ -11,7 +11,6 @@ from __future__ import annotations
 import sqlite3
 
 from app.db import Error as db_Error
-
 from app.hierarchy import ancestors, device_name, load_hierarchy
 
 FOLLOWS = {"device_offline", "service_down", "metric_warning", "metric_critical"}

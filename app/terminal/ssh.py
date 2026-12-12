@@ -1,7 +1,14 @@
 import asyncio
+
 import asyncssh
+
 from app import sshroute
-from app.terminal.base import TerminalBackend, AuthFailed, ConnectFailed, HostKeyMismatch
+from app.terminal.base import (
+    AuthFailed,
+    ConnectFailed,
+    HostKeyMismatch,
+    TerminalBackend,
+)
 
 
 class SSHBackend(TerminalBackend):
@@ -81,11 +88,11 @@ class SSHBackend(TerminalBackend):
             raise AuthFailed("authentication failed")
         except asyncssh.HostKeyNotVerifiable as e:
             raise HostKeyMismatch(self.known_fingerprint, self.fingerprint) from e
-        except asyncssh.Error as e:
+        except asyncssh.Error:
             raise ConnectFailed("connection failed")
-        except OSError as e:
+        except OSError:
             raise ConnectFailed("connection failed")
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise ConnectFailed("connection timed out")
 
         if self.known_fingerprint is not None and self.fingerprint != self.known_fingerprint:

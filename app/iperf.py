@@ -11,7 +11,7 @@ import threading
 import time
 
 from app import speedtest
-from app.db import connect, utcnow
+from app.db import opened, utcnow
 
 HOST_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:\-\[\]]{0,252}$")   # never starts with "-": it would be taken for an option
 
@@ -104,12 +104,9 @@ class Server:
         result = parse_server_result(doc)
         if result is None:
             return
-        conn = connect(self.db_path)
-        try:
+        with opened(self.db_path) as conn:
             speedtest.record(conn, "iperf-in", result["client"], down=result["down"], up=result["up"], ok=result["ok"], error=result["error"], detail=result["detail"])
             speedtest.prune(conn)
-        finally:
-            conn.close()
         self.last_test = {"ts": utcnow(), "client": result["client"], "up": result["up"], "down": result["down"], "ok": result["ok"]}
 
 
@@ -166,8 +163,7 @@ def run_client(host: str, port: int, seconds: int, direction: str, streams: int,
 
 
 def run_client_and_record(db_path: str, host: str, port: int, seconds: int, direction: str, streams: int) -> None:
-    conn = connect(db_path)
-    try:
+    with opened(db_path) as conn:
         progress = speedtest.PROGRESS
         progress.update(phase="running", live_mbps=None)
         try:
@@ -176,6 +172,4 @@ def run_client_and_record(db_path: str, host: str, port: int, seconds: int, dire
         except Exception as exc:  # noqa: BLE001 - shown on the page
             speedtest.record(conn, "iperf-out", f"{host}:{port}", ok=False, error=str(exc) or exc.__class__.__name__, detail={"direction": direction})
         speedtest.prune(conn)
-    finally:
-        conn.close()
         speedtest.PROGRESS.finish()

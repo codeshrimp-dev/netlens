@@ -16,10 +16,10 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.hostprobe.parse import ProbeError, _int, _sections, docker_size
+from app.hostprobe.parse import ProbeError, _int, _sections
 
 
 # ----------------------------------------------------------------------------- small helpers
@@ -76,7 +76,7 @@ def _local_epoch(text: str, fmt: str, tz: str) -> float | None:
     try:
         sign = -1 if tz.startswith("-") else 1
         offset = timedelta(hours=int(tz[1:3]), minutes=int(tz[3:5])) * sign
-        return (datetime.strptime(text, fmt) - offset).replace(tzinfo=timezone.utc).timestamp()
+        return (datetime.strptime(text, fmt) - offset).replace(tzinfo=UTC).timestamp()
     except (ValueError, IndexError):
         return None
 
@@ -239,9 +239,22 @@ def parse_network_linux(text: str) -> dict[str, Any]:
         m = re.match(r"^dns\|[^|]*\|rc=(\d+) ms=(\d+)", line)
         if m:
             dns = {"ok": m.group(1) == "0", "ms": int(m.group(2))}
-    return {"platform": "linux", "script_version": _version(sec), "interfaces": nics[:10], "tcp": {**{k: tcp.get(k) for k in ("RetransSegs", "OutSegs", "InSegs", "AttemptFails", "EstabResets") if k in tcp},
-            **{k: ext.get(k) for k in ("ListenOverflows", "ListenDrops", "TCPTimeouts") if k in ext}}, "states": states, "remote": remote, "processes": processes, "listening": listening[:25],
-            "ping": ping, "dns": dns, "route": (sec.get("route") or [""])[0]}
+    return {
+        "platform": "linux",
+        "script_version": _version(sec),
+        "interfaces": nics[:10],
+        "tcp": {
+            **{k: tcp.get(k) for k in ("RetransSegs", "OutSegs", "InSegs", "AttemptFails", "EstabResets") if k in tcp},
+            **{k: ext.get(k) for k in ("ListenOverflows", "ListenDrops", "TCPTimeouts") if k in ext},
+        },
+        "states": states,
+        "remote": remote,
+        "processes": processes,
+        "listening": listening[:25],
+        "ping": ping,
+        "dns": dns,
+        "route": (sec.get("route") or [""])[0],
+    }
 
 
 def parse_apps_linux(text: str) -> dict[str, Any]:
@@ -352,8 +365,18 @@ def parse_hardware_linux(text: str) -> dict[str, Any]:
     for line in sec.get("ups", []):
         name, _, rest = line.partition("|")
         ups.append({"name": name, "detail": rest.strip()})
-    return {"platform": "linux", "script_version": _version(sec), "virt": (sec.get("virt") or [""])[0], "disks": disks, "raid": raid, "zfs": zfs, "temps": temps, "errors": sec.get("ioerrors", [])[:12],
-            "readonly": [l.replace("|", " (") + ")" for l in sec.get("readonly", [])], "ups": ups}
+    return {
+        "platform": "linux",
+        "script_version": _version(sec),
+        "virt": (sec.get("virt") or [""])[0],
+        "disks": disks,
+        "raid": raid,
+        "zfs": zfs,
+        "temps": temps,
+        "errors": sec.get("ioerrors", [])[:12],
+        "readonly": [l.replace("|", " (") + ")" for l in sec.get("readonly", [])],
+        "ups": ups,
+    }
 
 
 def parse_security_linux(text: str) -> dict[str, Any]:
@@ -387,8 +410,18 @@ def parse_security_linux(text: str) -> dict[str, Any]:
 def parse_cpu_windows(text: str) -> dict[str, Any]:
     d = _win_json(text)
     procs = [{"pid": _int(p.get("id")), "name": str(p.get("n") or ""), "user": None, "cpu": _f(p.get("cpu"), 0.0), "mem_pct": None, "container": None} for p in _many(d.get("procs"))]
-    return {"platform": "windows", "script_version": d.get("version"), "notes": [str(n) for n in _many(d.get("notes"))], "cpus": _int(d.get("cpus")) or None, "load": [], "cpu_pct": {"busy": _f(d.get("load"))} if d.get("load") is not None else {},
-            "pressure": {}, "vmstat": {"r": _f(d.get("queue")), "b": _f(d.get("diskq"))}, "procs": procs, "containers": []}
+    return {
+        "platform": "windows",
+        "script_version": d.get("version"),
+        "notes": [str(n) for n in _many(d.get("notes"))],
+        "cpus": _int(d.get("cpus")) or None,
+        "load": [],
+        "cpu_pct": {"busy": _f(d.get("load"))} if d.get("load") is not None else {},
+        "pressure": {},
+        "vmstat": {"r": _f(d.get("queue")), "b": _f(d.get("diskq"))},
+        "procs": procs,
+        "containers": [],
+    }
 
 
 def parse_memory_windows(text: str) -> dict[str, Any]:
@@ -397,39 +430,103 @@ def parse_memory_windows(text: str) -> dict[str, Any]:
     commit = (_f(d.get("commit_total_kb"), 0.0) or 0) * 1024
     swap_total = max(0.0, commit - total) if commit < 10 * 1024 ** 4 else 0.0                       # a 64-bit process reports an enormous "virtual" size: then there is no sensible figure
     swap_pct = _f(d.get("pagefile_pct"), 0.0) or 0.0
-    return {"platform": "windows", "script_version": d.get("version"), "total": total, "available": free, "used_pct": round(100 * (1 - free / total), 1) if total else None, "notes": [str(n) for n in _many(d.get("notes"))],
-            "swap_total": int(swap_total), "swap_used": int(swap_total * swap_pct / 100), "swap_io": {"si": 0.0, "so": 0.0}, "pressure": {},
-            "procs": [{"pid": _int(p.get("id")), "name": str(p.get("n") or ""), "rss": _int(p.get("ws")), "container": None} for p in _many(d.get("procs"))],
-            "oom": [f"{e.get('t')} {e.get('m')}" for e in _many(d.get("events"))], "containers": [], "container_oom": []}
+    return {
+        "platform": "windows",
+        "script_version": d.get("version"),
+        "total": total,
+        "available": free,
+        "used_pct": round(100 * (1 - free / total), 1) if total else None,
+        "notes": [str(n) for n in _many(d.get("notes"))],
+        "swap_total": int(swap_total),
+        "swap_used": int(swap_total * swap_pct / 100),
+        "swap_io": {"si": 0.0, "so": 0.0},
+        "pressure": {},
+        "procs": [
+            {"pid": _int(p.get("id")), "name": str(p.get("n") or ""), "rss": _int(p.get("ws")), "container": None}
+            for p in _many(d.get("procs"))
+        ],
+        "oom": [f"{e.get('t')} {e.get('m')}" for e in _many(d.get("events"))],
+        "containers": [],
+        "container_oom": [],
+    }
 
 
 def parse_network_windows(text: str) -> dict[str, Any]:
     d = _win_json(text)
-    nics = [{"name": str(n.get("n") or ""), "rx_bps": _f(n.get("rx"), 0.0), "tx_bps": _f(n.get("tx"), 0.0), "rx_pkts": 0, "tx_pkts": 0, "rx_err": 0, "tx_err": 0, "rx_drop": 0, "tx_drop": 0,
-             "rx_err_total": _int(n.get("rxerr")), "tx_err_total": _int(n.get("txerr")), "rx_drop_total": _int(n.get("rxdrop")), "tx_drop_total": _int(n.get("txdrop")), "rx_pkts_total": 0, "tx_pkts_total": 0}
-            for n in _many(d.get("nics"))]
+    nics = [
+        {
+            "name": str(n.get("n") or ""),
+            "rx_bps": _f(n.get("rx"), 0.0),
+            "tx_bps": _f(n.get("tx"), 0.0),
+            "rx_pkts": 0,
+            "tx_pkts": 0,
+            "rx_err": 0,
+            "tx_err": 0,
+            "rx_drop": 0,
+            "tx_drop": 0,
+            "rx_err_total": _int(n.get("rxerr")),
+            "tx_err_total": _int(n.get("txerr")),
+            "rx_drop_total": _int(n.get("rxdrop")),
+            "tx_drop_total": _int(n.get("txdrop")),
+            "rx_pkts_total": 0,
+            "tx_pkts_total": 0,
+        }
+        for n in _many(d.get("nics"))
+    ]
     nics.sort(key=lambda n: -(n["rx_bps"] + n["tx_bps"]))
     ping = [{"kind": str(p.get("t")), "target": str(p.get("ip")), "loss": round(100 - 100 * _int(p.get("ok")) / 3, 1), "rtt": _f(p.get("ms"))} for p in _many(d.get("ping"))]
     dns = d.get("dns") if isinstance(d.get("dns"), dict) else None
-    return {"platform": "windows", "script_version": d.get("version"), "notes": [str(n) for n in _many(d.get("notes"))], "interfaces": nics[:10], "tcp": {}, "states": {str(s.get("s")): _int(s.get("c")) for s in _many(d.get("states"))},
-            "remote": [{"ip": str(r.get("ip")), "count": _int(r.get("c"))} for r in _many(d.get("remote"))], "processes": [{"name": str(p.get("n") or "?"), "count": _int(p.get("c"))} for p in _many(d.get("processes"))],
-            "listening": [{"addr": str(l.get("a")), "process": str(l.get("n") or "")} for l in _many(d.get("listening"))], "ping": ping,
-            "dns": {"ok": bool(dns.get("ok")), "ms": _int(dns.get("ms"))} if dns else None, "route": str(d.get("gateway") or "")}
+    return {
+        "platform": "windows",
+        "script_version": d.get("version"),
+        "notes": [str(n) for n in _many(d.get("notes"))],
+        "interfaces": nics[:10],
+        "tcp": {},
+        "states": {str(s.get("s")): _int(s.get("c")) for s in _many(d.get("states"))},
+        "remote": [{"ip": str(r.get("ip")), "count": _int(r.get("c"))} for r in _many(d.get("remote"))],
+        "processes": [{"name": str(p.get("n") or "?"), "count": _int(p.get("c"))} for p in _many(d.get("processes"))],
+        "listening": [{"addr": str(l.get("a")), "process": str(l.get("n") or "")} for l in _many(d.get("listening"))],
+        "ping": ping,
+        "dns": {"ok": bool(dns.get("ok")), "ms": _int(dns.get("ms"))} if dns else None,
+        "route": str(d.get("gateway") or ""),
+    }
 
 
 def parse_apps_windows(text: str) -> dict[str, Any]:
     d = _win_json(text)
     boot = _iso(d.get("boot"))
-    return {"platform": "windows", "script_version": d.get("version"), "notes": [str(n) for n in _many(d.get("notes"))], "failed_units": [{"unit": str(s.get("n")), "result": str(s.get("state")), "exit": _int(s.get("exit")), "restarts": 0, "since": ""} for s in _many(d.get("services"))],
-            "errors": [{"unit": str(e.get("n")), "count": _int(e.get("c"))} for e in _many(d.get("errors"))],
-            "sample": [f"{e.get('t')} {e.get('n')}: {e.get('m')}" for e in _many(d.get("sample"))] + [f"{e.get('t')} crash: {e.get('m')}" for e in _many(d.get("crashes"))][:4],
-            "containers": [], "uptime_s": (datetime.now(timezone.utc).timestamp() - boot) if boot else None}
+    return {
+        "platform": "windows",
+        "script_version": d.get("version"),
+        "notes": [str(n) for n in _many(d.get("notes"))],
+        "failed_units": [
+            {
+                "unit": str(s.get("n")),
+                "result": str(s.get("state")),
+                "exit": _int(s.get("exit")),
+                "restarts": 0,
+                "since": "",
+            }
+            for s in _many(d.get("services"))
+        ],
+        "errors": [{"unit": str(e.get("n")), "count": _int(e.get("c"))} for e in _many(d.get("errors"))],
+        "sample": [f"{e.get('t')} {e.get('n')}: {e.get('m')}" for e in _many(d.get("sample"))]
+        + [f"{e.get('t')} crash: {e.get('m')}" for e in _many(d.get("crashes"))][:4],
+        "containers": [],
+        "uptime_s": (datetime.now(UTC).timestamp() - boot) if boot else None,
+    }
 
 
 def parse_changes_windows(text: str) -> dict[str, Any]:
     d = _win_json(text)
     events = []
-    names = {41: "The host restarted after a crash or power loss", 1074: "A restart or shutdown was started", 6005: "The host started", 6006: "The host was shut down cleanly", 6008: "The previous shutdown was unexpected"}
+    names = {
+        41: "The host restarted after a crash or power loss",
+        1074: "A restart or shutdown was started",
+        6005: "The host started",
+        6006: "The host was shut down cleanly",
+        6008: "The previous shutdown was unexpected",
+    }
     for e in _many(d.get("boots")):
         events.append({"at": _iso(e.get("t")), "kind": "reboot", "text": names.get(_int(e.get("id")), "The host restarted")})
     for e in _many(d.get("hotfixes")):
@@ -440,13 +537,35 @@ def parse_changes_windows(text: str) -> dict[str, Any]:
         events.append({"at": _iso(e.get("t")), "kind": "service", "text": f"A service was installed: {e.get('m')}"})
     events = [e for e in events if e["at"]]
     events.sort(key=lambda e: -e["at"])
-    return {"platform": "windows", "script_version": d.get("version"), "notes": [str(n) for n in _many(d.get("notes"))], "events": events[:80], "users": [str(u.get("n")) for u in _many(d.get("users"))]}
+    return {
+        "platform": "windows",
+        "script_version": d.get("version"),
+        "notes": [str(n) for n in _many(d.get("notes"))],
+        "events": events[:80],
+        "users": [str(u.get("n")) for u in _many(d.get("users"))],
+    }
 
 
 def parse_schedule_windows(text: str) -> dict[str, Any]:
     d = _win_json(text)
-    return {"platform": "windows", "script_version": d.get("version"), "notes": [str(n) for n in _many(d.get("notes"))], "runs": [], "dirs": {},
-            "jobs": [{"name": str(t.get("n")), "source": "task", "last": _iso(t.get("last")), "next": _iso(t.get("next")), "detail": f"last result {_int(t.get('res'))}", "result": _int(t.get("res"))} for t in _many(d.get("tasks"))]}
+    return {
+        "platform": "windows",
+        "script_version": d.get("version"),
+        "notes": [str(n) for n in _many(d.get("notes"))],
+        "runs": [],
+        "dirs": {},
+        "jobs": [
+            {
+                "name": str(t.get("n")),
+                "source": "task",
+                "last": _iso(t.get("last")),
+                "next": _iso(t.get("next")),
+                "detail": f"last result {_int(t.get('res'))}",
+                "result": _int(t.get("res")),
+            }
+            for t in _many(d.get("tasks"))
+        ],
+    }
 
 
 def parse_hardware_windows(text: str) -> dict[str, Any]:
@@ -454,17 +573,55 @@ def parse_hardware_windows(text: str) -> dict[str, Any]:
     disks = []
     for x in _many(d.get("disks")):
         bad = str(x.get("health")).lower() not in ("healthy", "") or _int(x.get("werr")) > 0 or _int(x.get("rerr")) > 0
-        disks.append({"dev": str(x.get("n")), "health": str(x.get("health")), "detail": f"temperature {x.get('temp')} C, wear {x.get('wear')}, read errors {x.get('rerr')}, write errors {x.get('werr')}", "bad": bad})
-    return {"platform": "windows", "script_version": d.get("version"), "notes": [str(n) for n in _many(d.get("notes"))], "virt": "", "disks": disks, "raid": [], "zfs": [], "temps": [{"name": x["dev"], "c": float(re.search(r"temperature (\d+)", x["detail"]).group(1))} for x in disks if re.search(r"temperature (\d+)", x["detail"])],
-            "errors": [f"{e.get('t')} event {e.get('id')}: {e.get('m')}" for e in _many(d.get("ioerrors"))], "readonly": [], "ups": [{"name": "battery", "detail": f"{b.get('charge')}% status {b.get('status')}"} for b in _many(d.get("battery"))]}
+        disks.append(
+            {
+                "dev": str(x.get("n")),
+                "health": str(x.get("health")),
+                "detail": f"temperature {x.get('temp')} C, wear {x.get('wear')}, read errors {x.get('rerr')}, write errors {x.get('werr')}",
+                "bad": bad,
+            }
+        )
+    return {
+        "platform": "windows",
+        "script_version": d.get("version"),
+        "notes": [str(n) for n in _many(d.get("notes"))],
+        "virt": "",
+        "disks": disks,
+        "raid": [],
+        "zfs": [],
+        "temps": [
+            {"name": x["dev"], "c": float(re.search(r"temperature (\d+)", x["detail"]).group(1))}
+            for x in disks
+            if re.search(r"temperature (\d+)", x["detail"])
+        ],
+        "errors": [f"{e.get('t')} event {e.get('id')}: {e.get('m')}" for e in _many(d.get("ioerrors"))],
+        "readonly": [],
+        "ups": [
+            {"name": "battery", "detail": f"{b.get('charge')}% status {b.get('status')}"}
+            for b in _many(d.get("battery"))
+        ],
+    }
 
 
 def parse_security_windows(text: str) -> dict[str, Any]:
     d = _win_json(text)
-    return {"platform": "windows", "script_version": d.get("version"), "notes": [str(n) for n in _many(d.get("notes"))], "failed": [{"ip": str(f.get("ip")), "count": _int(f.get("c"))} for f in _many(d.get("failed"))], "failed_total": _int(d.get("failed_total")),
-            "accepted": [], "sudo": 0, "exposed": [], "docker_ports": [], "users": [str(u) for u in _many(d.get("users"))], "admins": [str(a) for a in _many(d.get("admins"))],
-            "updates": {"pending": 0, "security": 0, "reboot": bool(d.get("reboot_pending"))}, "time_synced": d.get("time_synced") if isinstance(d.get("time_synced"), bool) else None, "firewall": {str(f.get("n")): ("active" if f.get("on") else "inactive") for f in _many(d.get("firewall"))},
-            "defender": d.get("defender") if isinstance(d.get("defender"), dict) else None}
+    return {
+        "platform": "windows",
+        "script_version": d.get("version"),
+        "notes": [str(n) for n in _many(d.get("notes"))],
+        "failed": [{"ip": str(f.get("ip")), "count": _int(f.get("c"))} for f in _many(d.get("failed"))],
+        "failed_total": _int(d.get("failed_total")),
+        "accepted": [],
+        "sudo": 0,
+        "exposed": [],
+        "docker_ports": [],
+        "users": [str(u) for u in _many(d.get("users"))],
+        "admins": [str(a) for a in _many(d.get("admins"))],
+        "updates": {"pending": 0, "security": 0, "reboot": bool(d.get("reboot_pending"))},
+        "time_synced": d.get("time_synced") if isinstance(d.get("time_synced"), bool) else None,
+        "firewall": {str(f.get("n")): ("active" if f.get("on") else "inactive") for f in _many(d.get("firewall"))},
+        "defender": d.get("defender") if isinstance(d.get("defender"), dict) else None,
+    }
 
 
 LINUX = {"cpu": parse_cpu_linux, "memory": parse_memory_linux, "network": parse_network_linux, "apps": parse_apps_linux, "changes": parse_changes_linux,

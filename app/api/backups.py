@@ -1,6 +1,4 @@
 import asyncio
-import os
-import tempfile
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -9,7 +7,7 @@ from pydantic import BaseModel, Field
 from app import backup_schedule as bs
 from app.api import config as config_api
 from app.backup import BackupError, restore_backup, validate_backup
-from app.db import connect
+from app.db import connect, opened
 
 router = APIRouter(prefix="/api", tags=["backup"])
 
@@ -32,24 +30,18 @@ def _view(request: Request, conn) -> dict:
 
 @router.get("/backups")
 def get_backups(request: Request) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return _view(request, conn)
-    finally:
-        conn.close()
 
 
 @router.put("/backups/schedule")
 def put_schedule(request: Request, body: ScheduleBody) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         try:
             bs.set_schedule(conn, body.model_dump(exclude_none=True))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
         return _view(request, conn)
-    finally:
-        conn.close()
 
 
 @router.post("/backups/run")
@@ -57,12 +49,9 @@ async def run_now(request: Request) -> dict:
     db_path = request.app.state.db_path
 
     def work() -> dict:
-        conn = connect(db_path)
-        try:
+        with opened(db_path) as conn:
             result = bs.run_backup(conn, db_path, data_dir=request.app.state.settings.data_dir)
             return {**_view(request, conn), "result": result}
-        finally:
-            conn.close()
 
     data = await asyncio.to_thread(work)
     if not data["result"]["ok"]:
@@ -84,11 +73,8 @@ def delete(request: Request, name: str) -> dict:
     if path is None:
         raise HTTPException(status_code=404, detail="no such backup")
     path.unlink()
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return _view(request, conn)
-    finally:
-        conn.close()
 
 
 def _four_eyes(request: Request, target: str) -> None:
@@ -120,9 +106,6 @@ async def restore(request: Request, name: str) -> dict:
     except BackupError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     config_api.apply_overrides(app)
-    conn = connect(db_path)
-    try:
+    with opened(db_path) as conn:
         devices = conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
-    finally:
-        conn.close()
     return {"ok": True, "backup_schema_version": version, "devices": devices, **restored}

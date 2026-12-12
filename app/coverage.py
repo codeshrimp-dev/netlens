@@ -7,7 +7,6 @@ This lists, per such device, what is missing, so a gap is found before an outage
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from typing import Any
 

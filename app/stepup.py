@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import HTTPException
 from starlette.requests import HTTPConnection
+
+from app.stamps import STAMP
 
 WRITE = ("POST", "PUT", "PATCH", "DELETE")
 _BARE = r"(?:/[^/]+)*"
@@ -86,7 +88,7 @@ def method_for(principal) -> str:
 
 def fresh(principal, minutes: int, now: float | None = None) -> bool:
     try:
-        at = datetime.strptime(principal.auth_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        at = datetime.strptime(principal.auth_at, STAMP).replace(tzinfo=UTC).timestamp()
     except (TypeError, ValueError):
         return False
     return ((time.time() if now is None else now) - at) <= minutes * 60
@@ -100,6 +102,9 @@ def check(request: HTTPConnection, principal, method: str, path: str) -> None:
     if pol is None or principal.username == "central Netlens":
         return
     if principal.builtin or (principal.user_id is not None and principal.auth_method is None):
-        raise HTTPException(status_code=403, detail="step_up_unavailable: this action needs a person signed in with a user account and a fresh confirmation; the access token and API tokens cannot give one (Settings → Sign-in security)")
+        raise HTTPException(
+            status_code=403,
+            detail="step_up_unavailable: this action needs a person signed in with a user account and a fresh confirmation; the access token and API tokens cannot give one (Settings → Sign-in security)",
+        )
     if not fresh(principal, pol["step_up_minutes"]):
         raise HTTPException(status_code=401, detail=f"step_up_required:{method_for(principal)}")

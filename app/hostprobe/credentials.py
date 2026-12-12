@@ -17,8 +17,9 @@ import json
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 import asyncssh
 
@@ -177,7 +178,14 @@ async def _vault_ssh(conn, config: dict, secret: dict) -> Credential:
     user_key = asyncssh.generate_private_key("ssh-ed25519")
     public = user_key.export_public_key("openssh").decode().strip()
     signed = await asyncio.to_thread(_vault_sign_sync, config, username, public)
-    return Credential(username, private_key=user_key.export_private_key("openssh").decode(), certificate=signed, expires=time.time() + _ttl(config), source="vault_ssh", meta={"key_id": _key_id(signed)})
+    return Credential(
+        username,
+        private_key=user_key.export_private_key("openssh").decode(),
+        certificate=signed,
+        expires=time.time() + _ttl(config),
+        source="vault_ssh",
+        meta={"key_id": _key_id(signed)},
+    )
 
 
 register("static", _static)

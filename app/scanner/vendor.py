@@ -7,6 +7,7 @@ bit set are not assigned to a manufacturer at all: phones use them as private Wi
 
 from __future__ import annotations
 
+import csv
 import gzip
 import io
 import logging
@@ -135,8 +136,6 @@ def info() -> dict:
 
 def refresh(data_dir: str | os.PathLike, getter=None, minimum: int = 30000) -> int:
     """Download the registry from IEEE and keep a compact copy in the data directory. Returns the number of entries; raises OSError/ValueError."""
-    import csv
-
     getter = getter or _http_get
     rows: dict[str, str] = {}
     for url in SOURCES:

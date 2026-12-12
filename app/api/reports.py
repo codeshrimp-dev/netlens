@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 
 def _month(conn, month: str | None) -> str:
-    return month or datetime.now(timezone.utc).strftime("%Y-%m")
+    return month or datetime.now(UTC).strftime("%Y-%m")
 
 
 def _report(conn, month, scope, services, group, only_outages, target, hours=None, ignore_maintenance=None):

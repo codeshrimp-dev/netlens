@@ -1,16 +1,26 @@
 import asyncio
 import json
-from typing import Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import Response
 
 from app import audit, credstore
 from app.auth import admin_policy, client_ip, identify, require_auth
-from app.db import connect
+from app.db import connect, opened
 from app.terminal.base import AuthFailed, ConnectFailed, HostKeyMismatch
-from app.terminal.hostkeys import forget_fingerprint, get_fingerprint, remember_fingerprint
+from app.terminal.hostkeys import (
+    forget_fingerprint,
+    get_fingerprint,
+    remember_fingerprint,
+)
 from app.terminal.policy import pick_port, target_allowed
 
 MAX_SESSIONS = 5
@@ -26,17 +36,12 @@ def _clamp_rows(rows: int) -> int:
     return max(5, min(200, rows))
 
 
-async def _send_error(websocket: WebSocket, code: str, message: str) -> None:
-    await websocket.send_json({"type": "error", "code": code, "message": message})
-    await websocket.close(code=1008)
-
-
 @router.websocket("/terminal/{device_id}/ws")
 async def terminal_ws(
     websocket: WebSocket,
     device_id: int,
     proto: str = "ssh",
-    port: Optional[int] = None,
+    port: int | None = None,
 ) -> None:
     # 1. Origin check
     origin = websocket.headers.get("origin")
@@ -75,8 +80,7 @@ async def terminal_ws(
         return
 
     # 3. Device lookup and policy checks
-    conn = connect(websocket.app.state.db_path)
-    try:
+    with opened(websocket.app.state.db_path) as conn:
         device = conn.execute("SELECT id, primary_ip FROM devices WHERE id = ?", (device_id,)).fetchone()
         if device is None:
             await websocket.send_json({"type": "error", "code": "device", "message": "device not found"})
@@ -107,7 +111,7 @@ async def terminal_ws(
         # 4. Wait for auth message
         try:
             raw = await asyncio.wait_for(websocket.receive_text(), timeout=30.0)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             await websocket.send_json({"type": "error", "code": "auth_message", "message": "timeout waiting for auth message"})
             await websocket.close(code=1008)
             return
@@ -136,7 +140,16 @@ async def terminal_ws(
         try:                                                         # four-eyes: another administrator has to have said yes (Settings -> Sign-in security)
             approvals.require(conn, principal, secpolicy.get(conn), "terminal", str(device_id))
         except approvals.ApprovalError as exc:
-            await websocket.send_json({"type": "error", "code": "approval_required", "message": "another administrator has to approve this first", "action": "terminal", "target": str(device_id), "detail": str(exc)})
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "code": "approval_required",
+                    "message": "another administrator has to approve this first",
+                    "action": "terminal",
+                    "target": str(device_id),
+                    "detail": str(exc),
+                }
+            )
             await websocket.close(code=1008)
             return
         username = data.get("username", "")
@@ -149,9 +162,22 @@ async def terminal_ws(
         if proto == "ssh" and data.get("credential_id"):
             principal = identify(websocket)
             try:
-                stored = await credstore.resolve_async(conn, getattr(principal, "username", "") or "", str(data["credential_id"]), f"SSH terminal to {primary_ip}", str(data.get("reason") or ""), primary_ip)
+                stored = await credstore.resolve_async(
+                    conn,
+                    getattr(principal, "username", "") or "",
+                    str(data["credential_id"]),
+                    f"SSH terminal to {primary_ip}",
+                    str(data.get("reason") or ""),
+                    primary_ip,
+                )
             except credstore.CredentialError as exc:
-                await websocket.send_json({"type": "error", "code": "auth_message", "message": str(exc) if str(exc) != "no such login" else "no such stored login"})
+                await websocket.send_json(
+                    {
+                        "type": "error",
+                        "code": "auth_message",
+                        "message": str(exc) if str(exc) != "no such login" else "no such stored login",
+                    }
+                )
                 await websocket.close(code=1008)
                 return
             username = stored.get("username", "")
@@ -159,7 +185,20 @@ async def terminal_ws(
             private_key = stored.get("private_key")
             passphrase = stored.get("passphrase")
             route = stored.get("route")
-            audit.record_by(conn, principal, client_ip(websocket), "WS", f"/api/terminal/{device_id}/ws", 200, f"Opened SSH to {primary_ip} with the stored login \"{stored['name']}\"" + (f" {'through the jump host' if route['mode'] == 'jump' else 'through the PAM session proxy'} {route['host']}" if route else ""))
+            audit.record_by(
+                conn,
+                principal,
+                client_ip(websocket),
+                "WS",
+                f"/api/terminal/{device_id}/ws",
+                200,
+                f'Opened SSH to {primary_ip} with the stored login "{stored["name"]}"'
+                + (
+                    f" {'through the jump host' if route['mode'] == 'jump' else 'through the PAM session proxy'} {route['host']}"
+                    if route
+                    else ""
+                ),
+            )
 
         if proto == "ssh":
             if not username or len(username) > 128:
@@ -221,7 +260,8 @@ async def terminal_ws(
         websocket.app.state.terminal_sessions += 1
 
         recorder = None
-        from app import recordings, secpolicy as _secpolicy
+        from app import recordings
+        from app import secpolicy as _secpolicy
 
         if _secpolicy.get(conn)["record_sessions"]:               # session recording (Settings -> Sign-in security): what the host sends to the screen, encrypted
             try:
@@ -255,7 +295,7 @@ async def terminal_ws(
                 while True:
                     try:
                         msg = await asyncio.wait_for(websocket.receive(), timeout=idle_timeout)
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         await websocket.send_json({"type": "closed", "reason": "idle timeout"})
                         return
                     if msg["type"] == "websocket.disconnect":
@@ -318,8 +358,6 @@ async def terminal_ws(
             except Exception:
                 pass
 
-    finally:
-        conn.close()
 
 
 @router.delete("/devices/{device_id}/hostkey", dependencies=[Depends(require_auth)])

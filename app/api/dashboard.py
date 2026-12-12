@@ -2,10 +2,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app import dashboard
-from app.auth import require_admin
-from app.api.stats import _cached, _passive
 from app.api.devices import get_conn
-from app.db import connect
+from app.api.stats import _cached, _passive
+from app.auth import require_admin
+from app.db import opened
 from app.scanner.scans import running_scan
 from app.stats import summary
 
@@ -30,24 +30,18 @@ def get_dashboard(request: Request) -> dict:
     db_path = request.app.state.db_path
 
     def build():
-        conn = connect(db_path)
-        try:
+        with opened(db_path) as conn:
             s = summary(conn, scan_running=running_scan(conn) is not None, data_dir=request.app.state.settings.data_dir, passive=_passive(request))
             doc = dashboard.build(conn, s)
             doc["plugin_cards"] = _plugin_cards(request, conn)
             return doc
-        finally:
-            conn.close()
 
     doc = dict(_cached(request, ("dashboard", db_path), build))
     # what someone acknowledged moves to its own list, so it stops counting as "needs attention" (not cached: it changes at once)
     from app import snooze
 
-    conn = connect(db_path)
-    try:
+    with opened(db_path) as conn:
         asleep = snooze.active(conn)
-    finally:
-        conn.close()
     if asleep:
         keep, held = [], []
         for item in doc["attention"]:

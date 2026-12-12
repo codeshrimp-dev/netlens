@@ -58,7 +58,7 @@ class VaultKV:
                 "passphrase_field": entry.get("passphrase_field", ""), "domain_field": entry.get("domain_field", "")}
 
     @staticmethod
-    def fetch(entry: dict, ctx: "pam.Context") -> "pam.Fetched":
+    def fetch(entry: dict, ctx: pam.Context) -> pam.Fetched:
         base = http.base_url(entry.get("url"))
         ca = str(entry.get("ca_cert") or "")
         extra = {"X-Netlens-Correlation": ctx.correlation}

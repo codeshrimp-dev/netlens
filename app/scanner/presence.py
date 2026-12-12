@@ -1,8 +1,7 @@
-import sqlite3
 import ipaddress
-from typing import Any
+import sqlite3
 
-from app.db import add_event, utcnow
+from app.db import add_event
 
 
 def mark_offline(

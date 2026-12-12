@@ -10,8 +10,10 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from datetime import datetime, timedelta
 
 from app.db import add_event, utcnow
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 
@@ -97,9 +99,7 @@ def record(conn: sqlite3.Connection, plugin_id: str, data: dict, now: str | None
 
 
 def _ago(now: str, days: int) -> str:
-    from datetime import datetime, timedelta
-
-    return (datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (datetime.strptime(now, STAMP) - timedelta(days=days)).strftime(STAMP)
 
 
 def for_device(conn: sqlite3.Connection, device_id: int, limit: int = 50) -> dict | None:

@@ -7,17 +7,20 @@ forecast), so they need nothing new to be measured. The weekly text goes out thr
 
 from __future__ import annotations
 
+import asyncio
 import bisect
 import calendar
 import itertools
 import json
 import logging
 import operator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app import checkstats, csvsafe
 from app.db import get_setting, set_setting
+from app.stamps import fmt as _fmt
+from app.stamps import parse as _parse
 
 log = logging.getLogger(__name__)
 
@@ -36,14 +39,6 @@ DEFAULTS.update({"max_items": 5,                                       # how man
                  "summary": True, "summary_model": True,                                  # start the weekly text with a short summary, which the language model may word
                  "monthly": False, "monthly_day": 1, "monthly_hour": 8, "monthly_target": None})               # e-mail the report of the last month
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-
-
-def _fmt(dt: datetime) -> str:
-    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _parse(ts: str) -> datetime:
-    return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
 def duration(seconds: float) -> str:
@@ -66,14 +61,14 @@ def month_bounds(month: str) -> tuple[datetime, datetime]:
             raise ValueError
     except (ValueError, IndexError):
         raise ValueError("the month must look like 2026-09") from None
-    start = datetime(y, m, 1, tzinfo=timezone.utc)
-    end = datetime(y + (m == 12), 1 if m == 12 else m + 1, 1, tzinfo=timezone.utc)
+    start = datetime(y, m, 1, tzinfo=UTC)
+    end = datetime(y + (m == 12), 1 if m == 12 else m + 1, 1, tzinfo=UTC)
     return start, end
 
 
 def months_available(conn, now: datetime | None = None, count: int = 12) -> list[str]:
     """The months to choose from: this one and the previous ones, back to the first check."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     row = conn.execute("SELECT MIN(ts) AS t FROM checks").fetchone()
     first = _parse(row["t"]) if row and row["t"] else now
     out, y, m = [], now.year, now.month
@@ -101,7 +96,7 @@ def _outages(rows, start: datetime, end: datetime) -> tuple[list[dict], float]:
             out.append({"start": _fmt(down_since), "end": _fmt(t), "seconds": (t - down_since).total_seconds(), "ongoing": False})
             down_since = None
     if down_since is not None:
-        out.append({"start": _fmt(down_since), "end": None, "seconds": (min(end, datetime.now(timezone.utc)) - down_since).total_seconds(), "ongoing": True})
+        out.append({"start": _fmt(down_since), "end": None, "seconds": (min(end, datetime.now(UTC)) - down_since).total_seconds(), "ongoing": True})
     return out, sum(o["seconds"] for o in out)
 
 
@@ -129,7 +124,9 @@ def business_spans(start: datetime, end: datetime, business: dict[str, Any]) -> 
     last = (end + timedelta(days=1)).astimezone().date()
     while day <= last:
         if day.weekday() in business["business_days"]:
-            midnight = datetime(day.year, day.month, day.day)           # local, naive: the hours are added to the wall clock and only then turned into UTC (a day with a clock change has 23 or 25 hours)
+            midnight = datetime(
+                day.year, day.month, day.day
+            )  # local, naive: the hours are added to the wall clock and only then turned into UTC (a day with a clock change has 23 or 25 hours)
             spans.append((_fmt((midnight + timedelta(hours=business["business_start"])).astimezone()), _fmt((midnight + timedelta(hours=business["business_end"])).astimezone())))
         day += timedelta(days=1)
     return _Spans(spans)
@@ -311,7 +308,7 @@ def weekly(conn, now: datetime | None = None, options: dict[str, Any] | None = N
     core = opts["scope"] == "core"
     only = " AND report_exclude = 0" + (" AND always_on = 1" if core else "")
     limit = int(opts["max_items"])
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     start = now - timedelta(days=7)
     # whole hours, so the hourly roll-up can answer (see app/checkstats.py): from the hour in which the week began to the end of the current hour
     hour = timedelta(hours=1)
@@ -341,11 +338,23 @@ def weekly(conn, now: datetime | None = None, options: dict[str, Any] | None = N
             sites.append({"name": p["name"], "state": p["state"], "problems": (p.get("problems") or {}).get("count", 0)})
     except Exception:  # noqa: BLE001 - remote sites are optional
         log.debug("remote sites left out of the weekly report", exc_info=True)
-    return {"reliability": _reliability(conn, 7, now) if opts["reliability"] else None,
-            "options": {k: opts[k] for k in ("scope", "hours", "ignore_maintenance", "max_items") + SECTIONS}, "start": a, "end": _fmt(now), "devices": {"total": total, "online": online, "new": new[:10], "new_count": len(new)},
-            "availability": av["summary"], "worst_devices": worst, "worst_services": worst_services, "events": counts,
-            "problems": [{k: p[k] for k in ("device", "title", "label", "value", "unit", "level", "since")} for p in problems[:max(10, limit)]],
-            "filling": [{k: f[k] for k in ("device", "label", "current", "days_to_full", "full_on")} for f in filling], "sites": sites}
+    return {
+        "reliability": _reliability(conn, 7, now) if opts["reliability"] else None,
+        "options": {k: opts[k] for k in ("scope", "hours", "ignore_maintenance", "max_items") + SECTIONS},
+        "start": a,
+        "end": _fmt(now),
+        "devices": {"total": total, "online": online, "new": new[:10], "new_count": len(new)},
+        "availability": av["summary"],
+        "worst_devices": worst,
+        "worst_services": worst_services,
+        "events": counts,
+        "problems": [
+            {k: p[k] for k in ("device", "title", "label", "value", "unit", "level", "since")}
+            for p in problems[: max(10, limit)]
+        ],
+        "filling": [{k: f[k] for k in ("device", "label", "current", "days_to_full", "full_on")} for f in filling],
+        "sites": sites,
+    }
 
 
 def _reliability(conn, days: int, now: datetime | None = None) -> dict[str, Any] | None:
@@ -394,7 +403,15 @@ def weekly_text(r: dict[str, Any]) -> tuple[str, str]:
         lines.append("(" + "; ".join(notes) + ")")
     lines.append("")
     core = opts.get("scope") == "core"
-    new_part = "" if opts.get("new_devices") is False else (f" {d['new_count']} new device(s) appeared: {', '.join(d['new'][:5])}{'...' if d['new_count'] > 5 else ''}." if d["new_count"] else " No new devices.")
+    new_part = (
+        ""
+        if opts.get("new_devices") is False
+        else (
+            f" {d['new_count']} new device(s) appeared: {', '.join(d['new'][:5])}{'...' if d['new_count'] > 5 else ''}."
+            if d["new_count"]
+            else " No new devices."
+        )
+    )
     lines.append(f"Network: {d['online']} of {d['total']} {'always-on ' if core else ''}devices are online now." + new_part)
     if av["core_devices"]:
         lines.append(f"Your always-on devices were reachable {_pct(av['core_availability'])} of the time.")
@@ -501,22 +518,20 @@ def due(conn, now: datetime | None = None) -> bool:
     s = get_settings(conn)
     if not s["enabled"]:
         return False
-    now = (now or datetime.now(timezone.utc)).astimezone()         # the weekday and hour are the time of the server
+    now = (now or datetime.now(UTC)).astimezone()         # the weekday and hour are the time of the server
     scheduled = (now - timedelta(days=(now.weekday() - s["day"]) % 7)).replace(hour=s["hour"], minute=0, second=0, microsecond=0)
     if scheduled > now:
         scheduled -= timedelta(days=7)
     last = get_setting(conn, SENT_KEY)
-    return not last or _parse(last) < scheduled.astimezone(timezone.utc)
+    return not last or _parse(last) < scheduled.astimezone(UTC)
 
 
 def mark_sent(conn, now: datetime | None = None) -> None:
-    set_setting(conn, SENT_KEY, _fmt(now or datetime.now(timezone.utc)))
+    set_setting(conn, SENT_KEY, _fmt(now or datetime.now(UTC)))
 
 
 async def send_weekly(db_path: str, force: bool = False, poster=None, mailer=None) -> dict[str, Any]:
     """Build the weekly report and send it to the channels that ticked "Weekly report". Returns {"sent", "failed", "errors"}."""
-    import asyncio
-
     from app.db import connect
     from app.notify import channels as ch
 
@@ -560,7 +575,7 @@ def previous_month(now: datetime) -> str:
 def monthly(conn, month: str | None = None, options: dict[str, Any] | None = None, now: datetime | None = None) -> dict[str, Any]:
     """The availability of one month (default: the last full month) in the shape of `monthly_text`, following the saved report settings."""
     opts = {**get_settings(conn), **(options or {})}
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     month = month or previous_month(now.astimezone())
     start, end = month_bounds(month)
     av = availability(conn, start, end, scope=opts["scope"], with_services=opts["services"], hours=opts["hours"], business=opts, ignore_maintenance=opts["ignore_maintenance"],
@@ -569,8 +584,15 @@ def monthly(conn, month: str | None = None, options: dict[str, Any] | None = Non
     worst = sorted([d for d in av["devices"] if d["outages"]], key=lambda d: -d["down_seconds"])[:limit]
     worst_services = sorted([s for s in av["services"] if s["outages"]], key=lambda s: -s["down_seconds"])[:limit]
     below = sorted([r for r in av["devices"] + av["services"] if r.get("below_target")], key=lambda r: r["availability"])[:max(limit, 10)]
-    return {"month": month, "reliability": _reliability(conn, 30, now) if opts["reliability"] else None, "summary": av["summary"], "worst_devices": worst, "worst_services": worst_services, "below_target": below,
-            "options": {k: opts[k] for k in ("scope", "hours", "ignore_maintenance", "monthly_target")}}
+    return {
+        "month": month,
+        "reliability": _reliability(conn, 30, now) if opts["reliability"] else None,
+        "summary": av["summary"],
+        "worst_devices": worst,
+        "worst_services": worst_services,
+        "below_target": below,
+        "options": {k: opts[k] for k in ("scope", "hours", "ignore_maintenance", "monthly_target")},
+    }
 
 
 def monthly_text(r: dict[str, Any]) -> tuple[str, str]:
@@ -615,7 +637,7 @@ def monthly_due(conn, now: datetime | None = None) -> bool:
     s = get_settings(conn)
     if not s["monthly"]:
         return False
-    now = (now or datetime.now(timezone.utc)).astimezone()
+    now = (now or datetime.now(UTC)).astimezone()
     if now < now.replace(day=s["monthly_day"], hour=s["monthly_hour"], minute=0, second=0, microsecond=0):
         return False
     return get_setting(conn, MONTHLY_KEY) != previous_month(now)
@@ -623,8 +645,6 @@ def monthly_due(conn, now: datetime | None = None) -> bool:
 
 async def send_monthly(db_path: str, force: bool = False, poster=None, mailer=None) -> dict[str, Any]:
     """Send the monthly report to the channels that ticked "Monthly report". Returns {"sent", "failed", "errors"}."""
-    import asyncio
-
     from app.db import connect
     from app.notify import channels as ch
 
@@ -644,7 +664,7 @@ async def send_monthly(db_path: str, force: bool = False, poster=None, mailer=No
                 result["failed"] += 1
                 result["errors"].append(f"{c.get('name') or c['type']}: {exc}")
         if wanted or not force:
-            set_setting(conn, MONTHLY_KEY, previous_month(datetime.now(timezone.utc).astimezone()))
+            set_setting(conn, MONTHLY_KEY, previous_month(datetime.now(UTC).astimezone()))
         return result
     finally:
         conn.close()

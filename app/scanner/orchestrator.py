@@ -5,24 +5,24 @@ import logging
 import sqlite3
 from typing import Any
 
+from app import networks as network_ranges
+from app.config import Settings
+from app.db import connect, opened, utcnow
+from app.notify.channels import process_channels
+from app.plugins.service import PluginService
 from app.scanner.errors import explain_scan_error, is_capability_error
+from app.scanner.names import collect_names
+from app.scanner.netinfo import detect_gateway, detect_ranges
+from app.scanner.nmap_parser import parse_nmap_xml
 from app.scanner.nmap_runner import ScanError, _is_valid_target, run_nmap
 from app.scanner.options import ScanOptions, gentle_type_list
-from app.scanner.nmap_parser import parse_nmap_xml
-from app import networks as network_ranges
-from app.scanner.store import save_scan_results
-from app.uptime import record_checks
-from app.plugins.service import PluginService
-from app.notify.channels import process_channels
-from app.stats import record_daily_snapshot
 from app.scanner.presence import mark_offline
-from app.scanner.scans import create_scan, finish_scan, running_scan
-from app.scanner.netinfo import detect_ranges, detect_gateway
-from app.scanner.names import collect_names
 from app.scanner.relations import infer_relations
 from app.scanner.relstore import replace_inferred
-from app.db import connect, utcnow
-from app.config import Settings
+from app.scanner.scans import create_scan, finish_scan
+from app.scanner.store import save_scan_results
+from app.stats import record_daily_snapshot
+from app.uptime import record_checks
 
 
 def _is_single_private_host(target: str) -> bool:
@@ -83,8 +83,7 @@ class ScanManager:
         return self._task is not None and not self._task.done()
 
     def recover(self) -> int:
-        conn = connect(self.db_path)
-        try:
+        with opened(self.db_path) as conn:
             cursor = conn.execute(
                 "SELECT id FROM scans WHERE status = 'running'"
             )
@@ -101,8 +100,6 @@ class ScanManager:
                 count += 1
             conn.commit()
             return count
-        finally:
-            conn.close()
 
     async def start(self, kind: str, target: str | None = None) -> int:
         """Start a scan. kind 'full' scans the single host `target` thoroughly; the others scan the ranges."""
@@ -116,12 +113,9 @@ class ScanManager:
         if self.is_running():
             raise ScanBusy("scan already running")
 
-        conn = connect(self.db_path)
-        try:
+        with opened(self.db_path) as conn:
             scan_id = create_scan(conn, kind, now=utcnow(), target=target)
             conn.commit()
-        finally:
-            conn.close()
 
         self._task = asyncio.create_task(self._run(kind, scan_id, target))
         return scan_id
@@ -197,11 +191,8 @@ class ScanManager:
         sql = "SELECT primary_ip FROM devices WHERE primary_ip IS NOT NULL AND (gentle = 1"
         if types:
             sql += " OR (gentle_off = 0 AND COALESCE(NULLIF(type_override, ''), NULLIF(device_type, ''), 'unknown') IN (%s))" % ",".join("?" * len(types))
-        conn = connect(self.db_path)
-        try:
+        with opened(self.db_path) as conn:
             rows = conn.execute(sql + ")", types).fetchall()
-        finally:
-            conn.close()
         return [r["primary_ip"] for r in rows if _is_single_private_host(r["primary_ip"])]
 
     def _set_progress(self, **fields: Any) -> None:
@@ -229,18 +220,12 @@ class ScanManager:
             gateway_ip = await self.gateway_provider()
         except Exception:  # noqa: BLE001
             gateway_ip = None
-        conn = connect(db_path)
-        try:
+        with opened(db_path) as conn:
             netchecks.check_gateway(conn, gateway_ip)
-        finally:
-            conn.close()
 
     async def _stats_after_scan(self, db_path: str) -> None:
-        conn = connect(db_path)
-        try:
+        with opened(db_path) as conn:
             record_daily_snapshot(conn)
-        finally:
-            conn.close()
 
     async def _scan_targets(self) -> list[str]:
         """The networks that are ticked for scanning (Settings -> Networks): the ones found on this host's network cards appear by themselves."""
@@ -248,13 +233,10 @@ class ScanManager:
             detected = await self.ranges_provider()
         except Exception:  # noqa: BLE001 - detection only suggests
             detected = []
-        conn = connect(self.db_path)
-        try:
+        with opened(self.db_path) as conn:
             network_ranges.absorb_legacy(conn, self.settings.ranges)         # ranges given to the scanner directly are networks as well (and then the only ones)
             network_ranges.refresh_detected(conn, detected)
             targets = network_ranges.scan_targets(conn)
-        finally:
-            conn.close()
         if not targets:
             raise ScanError("no scan ranges found: tick a network under Settings > Networks (or add one)")
         if self.ranges_changed is not None:
@@ -398,14 +380,11 @@ class ScanManager:
             # Cancelled by the user before anything was saved: record it and end quietly.
             logging.getLogger(__name__).info("scan %s cancelled", scan_id)
             conn = _release(conn)                # the connection of the scan may still hold the write lock: without this the new one waits for it and the scan stays "running"
-            conn = connect(self.db_path)
-            try:
+            with opened(self.db_path) as conn:
                 row = conn.execute("SELECT status FROM scans WHERE id = ?", (scan_id,)).fetchone()
                 if row is not None and row["status"] == "running":
                     finish_scan(conn, scan_id, "cancelled", error="Cancelled by the user", now=utcnow())
                     conn.commit()
-            finally:
-                conn.close()
         except Exception as exc:
             if is_capability_error(exc):             # the commonest set-up mistake: say so plainly in the container log, not only in the page
                 from app.scanner.diagnose import diagnose
@@ -419,8 +398,7 @@ class ScanManager:
             else:
                 logging.getLogger(__name__).warning("scan %s failed: %r", scan_id, exc)
             conn = _release(conn)                # the connection of the scan may still hold the write lock: without this the new one waits for it and the scan stays "running"
-            conn = connect(self.db_path)
-            try:
+            with opened(self.db_path) as conn:
                 finish_scan(
                     conn,
                     scan_id,
@@ -429,8 +407,6 @@ class ScanManager:
                     now=utcnow(),
                 )
                 conn.commit()
-            finally:
-                conn.close()
         finally:
             if conn is not None:
                 conn.close()

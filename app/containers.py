@@ -8,9 +8,14 @@ is reported once. Containers get health events; every other guest gets started /
 
 from __future__ import annotations
 
+import calendar
 import json
 import sqlite3
+import time
+from datetime import datetime
 from typing import Any
+
+from app.stamps import STAMP
 
 RESTART_JUMP = 3          # this many restarts between two syncs = a restart loop
 STOPPED = ("exited", "dead")
@@ -101,11 +106,8 @@ def summary(conn: sqlite3.Connection) -> dict[str, Any]:
 
 
 def _age_days(iso: str | None, now: float | None = None) -> int | None:
-    import calendar
-    import time
-    from datetime import datetime
     try:
-        then = calendar.timegm(datetime.strptime(iso or "", "%Y-%m-%dT%H:%M:%SZ").timetuple())
+        then = calendar.timegm(datetime.strptime(iso or "", STAMP).timetuple())
     except ValueError:
         return None
     return int(((now if now is not None else time.time()) - then) // 86400)

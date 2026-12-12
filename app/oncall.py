@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from app.db import get_setting, set_setting
+from app.stamps import STAMP
 
 KEY = "oncall.schedule"
 TOKEN = "@oncall"                       # what a level's channel list contains to mean "the channels of whoever is on call"
@@ -31,12 +33,10 @@ class OnCallError(ValueError):
 
 
 def _zone(name: str):
-    from zoneinfo import ZoneInfo
-
     try:
         return ZoneInfo(name)
     except Exception:  # noqa: BLE001 - no tz database or an unknown name
-        return timezone.utc
+        return UTC
 
 
 def default_policy() -> dict[str, Any]:
@@ -160,23 +160,23 @@ def _occurrences(policy: dict, first: date, last: date):
 
 
 def _to_utc(local: datetime, zone) -> datetime:
-    return local.replace(tzinfo=zone).astimezone(timezone.utc)
+    return local.replace(tzinfo=zone).astimezone(UTC)
 
 
 def on_call(conn: sqlite3.Connection, now: datetime | None = None, policy: dict | None = None) -> dict[str, Any]:
     """Who is on call at `now`: {"people": [person dicts], "source": "override" | shift name | "fallback" | None, "until": ISO UTC or None}."""
     policy = policy or get_policy(conn)
-    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    now = (now or datetime.now(UTC)).astimezone(UTC)
     zone = _zone(policy["tz"])
     local = now.astimezone(zone).replace(tzinfo=None)
     by_id = {p["id"]: p for p in policy["people"]}
     found = [o for o in policy["overrides"] if o["from"] <= local.strftime(LOCAL) < o["to"]]
     if found:
         until = min(datetime.strptime(o["to"], LOCAL) for o in found)
-        return {"people": [by_id[o["person"]] for o in found if o["person"] in by_id], "source": "override", "until": _to_utc(until, zone).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        return {"people": [by_id[o["person"]] for o in found if o["person"] in by_id], "source": "override", "until": _to_utc(until, zone).strftime(STAMP)}
     for start, end, name, ids in sorted(_occurrences(policy, local.date() - timedelta(days=1), local.date()), key=lambda o: o[0]):
         if start <= local < end:
-            return {"people": [by_id[i] for i in ids if i in by_id], "source": name, "until": _to_utc(end, zone).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            return {"people": [by_id[i] for i in ids if i in by_id], "source": name, "until": _to_utc(end, zone).strftime(STAMP)}
     return {"people": [by_id[i] for i in policy["fallback"] if i in by_id], "source": "fallback" if policy["fallback"] else None, "until": None}
 
 
@@ -196,7 +196,7 @@ def channels_now(conn: sqlite3.Connection, now: datetime | None = None) -> list[
 def timeline(conn: sqlite3.Connection, now: datetime | None = None, days: int = 7) -> list[dict[str, Any]]:
     """The coming shifts and overrides, for the preview: [{from, to, name, people}] in local time, soonest first."""
     policy = get_policy(conn)
-    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    now = (now or datetime.now(UTC)).astimezone(UTC)
     zone = _zone(policy["tz"])
     local = now.astimezone(zone).replace(tzinfo=None)
     names = {p["id"]: p["name"] for p in policy["people"]}

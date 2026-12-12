@@ -4,7 +4,7 @@ import json
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from app.db import connect
+from app.db import opened
 from app.notify import channels as ch
 
 router = APIRouter(prefix="/api", tags=["notifications"])
@@ -34,11 +34,8 @@ class ChannelBody(BaseModel):
 
 @router.get("/notify-channels")
 def get_channels(request: Request) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return _overview(conn)
-    finally:
-        conn.close()
 
 
 def _find(channels: list[dict], channel_id: str) -> dict:
@@ -50,8 +47,7 @@ def _find(channels: list[dict], channel_id: str) -> dict:
 
 @router.post("/notify-channels", status_code=201)
 def create_channel(request: Request, body: ChannelBody) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         channels = ch.load_channels(conn)
         if len(channels) >= ch.MAX_CHANNELS:
             raise HTTPException(status_code=422, detail=f"at most {ch.MAX_CHANNELS} channels")
@@ -70,14 +66,11 @@ def create_channel(request: Request, body: ChannelBody) -> dict:
         channels.append(channel)
         ch.save_channels(conn, channels)
         return ch.public_channel(channel)
-    finally:
-        conn.close()
 
 
 @router.put("/notify-channels/{channel_id}")
 def update_channel(request: Request, channel_id: str, body: ChannelBody) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         channels = ch.load_channels(conn)
         channel = _find(channels, channel_id)
         try:
@@ -99,30 +92,22 @@ def update_channel(request: Request, channel_id: str, body: ChannelBody) -> dict
             channel["enabled"] = body.enabled
         ch.save_channels(conn, channels)
         return ch.public_channel(channel)
-    finally:
-        conn.close()
 
 
 @router.delete("/notify-channels/{channel_id}")
 def delete_channel(request: Request, channel_id: str) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         channels = ch.load_channels(conn)
         _find(channels, channel_id)
         ch.save_channels(conn, [c for c in channels if c["id"] != channel_id])
         return {"removed": channel_id}
-    finally:
-        conn.close()
 
 
 @router.post("/notify-channels/{channel_id}/test")
 async def test_channel(request: Request, channel_id: str) -> dict:
     """Send a test message through the saved channel settings (works while the channel is switched off)."""
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         channel = _find(ch.load_channels(conn), channel_id)
-    finally:
-        conn.close()
     poster = getattr(request.app.state, "channel_poster", ch.http_post)
     mailer = getattr(request.app.state, "mail_sender", ch.send_mail)
     sample = [{"id": 0, "ts": "", "kind": "device_new", "name": "Test device", "ip": "192.168.0.99", "mac": None, "vendor": "Netlens", "trusted": 0, "detail": "", "device_id": None}]
@@ -149,9 +134,6 @@ def put_quiet(request: Request, body: QuietBody) -> dict:
         quiet = ch.clean_quiet(body.model_dump())
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         ch.set_setting(conn, ch.QUIET_KEY, json.dumps(quiet))
         return quiet
-    finally:
-        conn.close()

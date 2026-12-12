@@ -1,7 +1,7 @@
 import asyncio
 import os
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -9,7 +9,7 @@ from starlette.background import BackgroundTask
 
 from app.api import config as config_api
 from app.backup import BackupError, create_backup, restore_backup, validate_backup
-from app.db import connect
+from app.db import opened
 
 MAX_UPLOAD = 256 * 1024 * 1024
 
@@ -26,7 +26,7 @@ async def download_backup(request: Request) -> FileResponse:
     except BackupError as exc:
         os.unlink(tmp)
         raise HTTPException(status_code=500, detail=str(exc))
-    name = "netlens-backup-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S") + ".db"
+    name = "netlens-backup-" + datetime.now(UTC).strftime("%Y%m%d-%H%M%S") + ".db"
     return FileResponse(
         tmp,
         media_type="application/octet-stream",
@@ -74,9 +74,6 @@ async def upload_restore(request: Request) -> dict:
     from app import secpolicy
 
     secpolicy.forget()  # so does the restored sign-in policy (it is cached for a while)
-    conn = connect(db_path)
-    try:
+    with opened(db_path) as conn:
         devices = conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
-    finally:
-        conn.close()
     return {"ok": True, "backup_schema_version": version, "devices": devices, **restored}

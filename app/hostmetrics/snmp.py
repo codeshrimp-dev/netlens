@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import socket
+import time
 
 MAX_ROWS = 20000          # a table longer than this is cut off instead of walked forever
 
@@ -174,7 +175,7 @@ def udp_send(address, payload, timeout):
         while True:
             try:
                 data, source = sock.recvfrom(65535)
-            except socket.timeout:
+            except TimeoutError:
                 raise Timeout(f"no answer from {address[0]} within {timeout:g} s (check the address, the community string and that SNMP is switched on)")
             except OSError as exc:
                 raise SnmpError(f"cannot reach {address[0]}: {exc}")
@@ -311,8 +312,19 @@ ENT_SENSOR = (1, 3, 6, 1, 2, 1, 99, 1, 1, 1)               # ENTITY-SENSOR-MIB (
 ENT_PHYS_NAME = (1, 3, 6, 1, 2, 1, 47, 1, 1, 1, 1, 7)
 ENT_PHYS_DESCR = (1, 3, 6, 1, 2, 1, 47, 1, 1, 1, 1, 2)
 GROUPS = ("uptime", "cpu", "memory", "disk", "network", "temperature", "sensors", "supplies", "ups", "storage", "vendor")
-GROUP_TITLES = {"uptime": "Time since start", "cpu": "Processor", "memory": "Memory", "disk": "Disks", "network": "Network traffic",
-                "temperature": "Temperatures", "sensors": "Hardware sensors (temperature, fans, power)", "supplies": "Printer supplies", "ups": "UPS battery", "storage": "Storage health", "vendor": "Vendor-specific readings (APC, MikroTik)"}
+GROUP_TITLES = {
+    "uptime": "Time since start",
+    "cpu": "Processor",
+    "memory": "Memory",
+    "disk": "Disks",
+    "network": "Network traffic",
+    "temperature": "Temperatures",
+    "sensors": "Hardware sensors (temperature, fans, power)",
+    "supplies": "Printer supplies",
+    "ups": "UPS battery",
+    "storage": "Storage health",
+    "vendor": "Vendor-specific readings (APC, MikroTik)",
+}
 SKIP_MOUNTS = ("/dev", "/sys", "/proc", "/run", "/snap", "/var/lib/docker", "/var/lib/containers", "/boot/efi", "/var/lib/kubelet")
 MAX_INTERFACES = 64                       # ports of a switch; each gets traffic, load, link state and (when there are any) errors
 
@@ -660,8 +672,6 @@ def read_ups(agent):
 def collect(agent, groups=None, state=None, now=None):
     """Read the requested groups (all by default). Returns (points, found) where points are (metric, label, value, unit)
     and found lists the groups that answered. `state` keeps the traffic counters between rounds."""
-    import time
-
     state = state if state is not None else {}
     now = now if now is not None else time.time()
     wanted = [g for g in GROUPS if groups is None or g in groups]

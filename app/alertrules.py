@@ -22,17 +22,18 @@ import secrets
 import sqlite3
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.db import get_setting, set_setting
+from app.stamps import STAMP
+from app.stamps import parse as _parse
 
 KEY = "alert.rules"
 SUMMARY = "alerts_muted"
 TAG_PREFIX = "Rule: "
 TYPES = ("mute", "while_down", "repeat")
 SCOPES = ("all", "group", "devices", "below", "tier", "type")
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 MAX_RULES = 50
 MAX_IDS = 200
 NEVER_MUTED = {"audit_tampered", "break_glass_login", "totp_recovery_used", "totp_reset", "approval_requested", SUMMARY}
@@ -205,8 +206,6 @@ def set_enabled(conn: sqlite3.Connection, rule_id: str, enabled: bool) -> dict |
 
 
 # ----------------------------------------------------------------------------- the decision
-def _parse(ts: str) -> datetime:
-    return datetime.strptime(ts, STAMP).replace(tzinfo=timezone.utc)
 
 
 def kind_matches(rule: dict, kind: str) -> bool:
@@ -304,7 +303,10 @@ class LiveContext:
 
     def device(self, device_id: int) -> dict | None:
         if device_id not in self._devices:
-            row = self.conn.execute("SELECT group_id, COALESCE(type_override, device_type, 'unknown') AS type, COALESCE(tier, 'normal') AS tier, online FROM devices WHERE id = ?", (device_id,)).fetchone()
+            row = self.conn.execute(
+                "SELECT group_id, COALESCE(type_override, device_type, 'unknown') AS type, COALESCE(tier, 'normal') AS tier, online FROM devices WHERE id = ?",
+                (device_id,),
+            ).fetchone()
             self._devices[device_id] = None if row is None else {"group_id": row["group_id"], "type": row["type"], "tier": row["tier"], "online": row["online"]}
         return self._devices[device_id]
 
@@ -357,8 +359,14 @@ def tag(conn: sqlite3.Connection, kind: str, device_id: int | None, detail: str 
                 row = conn.execute("SELECT COALESCE(custom_name, hostname, primary_ip) AS n FROM devices WHERE id = ?", (device_id,)).fetchone()
                 name = f"{row['n']}: " if row else ""
             what = EVENT_LABELS.get(kind, kind)
-            add_event(conn, SUMMARY, f"{name}{rule['count']} “{what}” events within {rule['minutes']} minutes. The next ones are muted by the rule “{rule['name']}” until it is quiet for {rule['minutes']} minutes.",
-                      device_id=device_id, now=now, subject=None)
+            add_event(
+                conn,
+                SUMMARY,
+                f"{name}{rule['count']} “{what}” events within {rule['minutes']} minutes. The next ones are muted by the rule “{rule['name']}” until it is quiet for {rule['minutes']} minutes.",
+                device_id=device_id,
+                now=now,
+                subject=None,
+            )
         return TAG_PREFIX + rule["name"]
     return None
 
@@ -395,7 +403,7 @@ def preview(conn: sqlite3.Connection, raw: Any, days: int = 7, limit: int = 2000
     from app.notify.channels import load_quiet
 
     rule = clean_rule({**(raw if isinstance(raw, dict) else {}), "enabled": True}, kinds_known())
-    since = (datetime.now(timezone.utc) - timedelta(days=max(1, min(int(days), 30)))).strftime(STAMP)
+    since = (datetime.now(UTC) - timedelta(days=max(1, min(int(days), 30)))).strftime(STAMP)
     rows = [dict(r) for r in conn.execute("SELECT id, ts, kind, device_id, detail, maintenance FROM events WHERE ts >= ? ORDER BY id LIMIT ?", (since, limit))]
     devices = {r["id"]: {"group_id": r["group_id"], "type": r["type"], "tier": r["tier"]} for r in conn.execute(
         "SELECT id, group_id, COALESCE(type_override, device_type, 'unknown') AS type, COALESCE(tier, 'normal') AS tier FROM devices")}
@@ -430,6 +438,6 @@ def preview(conn: sqlite3.Connection, raw: Any, days: int = 7, limit: int = 2000
 
 def muted_counts(conn: sqlite3.Connection, days: int = 7, now: datetime | None = None) -> dict[str, int]:
     """{rule name: how many events it muted in the last `days` days}."""
-    since = ((now or datetime.now(timezone.utc)) - timedelta(days=days)).strftime(STAMP)
+    since = ((now or datetime.now(UTC)) - timedelta(days=days)).strftime(STAMP)
     return {r["maintenance"][len(TAG_PREFIX):]: r["n"] for r in conn.execute(
         "SELECT maintenance, COUNT(*) AS n FROM events WHERE maintenance LIKE ? AND ts >= ? GROUP BY maintenance", (TAG_PREFIX + "%", since))}

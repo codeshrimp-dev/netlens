@@ -135,7 +135,11 @@ def reset_user_totp(user_id: int, body: ProofBody, request: Request, conn=Depend
     """Switch off somebody's second factor (they lost the authenticator and the recovery codes). The administrator proves who they are again first (a code if they have
     a second factor, else their password); the user's sessions end, and they must set a factor up again at the next sign-in if the policy requires one."""
     require_admin(request)
-    _need(conn, "mfa_policy", "resetting the second factor of other users is part of the Small business and Enterprise editions (or the free trial); on the console: python -m app.cli reset-totp <user>")
+    _need(
+        conn,
+        "mfa_policy",
+        "resetting the second factor of other users is part of the Small business and Enterprise editions (or the free trial); on the console: python -m app.cli reset-totp <user>",
+    )
     principal = identify(request)
     if principal.user_id is None:
         raise HTTPException(status_code=400, detail="sign in as a user to reset a second factor (the access token cannot prove who you are)")
@@ -261,5 +265,13 @@ def put_cert_login(body: dict, request: Request, conn=Depends(get_conn)) -> dict
         saved = certlogin.save(conn, body)
     except certlogin.CertLoginError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    audit.record_by(conn, identify(request), client_ip(request), "PUT", request.url.path, 200, f"Changed client-certificate sign-in (enabled: {saved['enabled']}, proxies: {', '.join(saved['proxies']) or 'none'})")
+    audit.record_by(
+        conn,
+        identify(request),
+        client_ip(request),
+        "PUT",
+        request.url.path,
+        200,
+        f"Changed client-certificate sign-in (enabled: {saved['enabled']}, proxies: {', '.join(saved['proxies']) or 'none'})",
+    )
     return {"settings": saved, "allowed": True, "linked": conn.execute("SELECT COUNT(*) FROM users WHERE cert_identity IS NOT NULL").fetchone()[0]}

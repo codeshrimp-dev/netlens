@@ -25,7 +25,17 @@ def unknown_devices(conn: sqlite3.Connection, limit: int = 100) -> list[dict[str
     rows = conn.execute(
         "SELECT id, custom_name, hostname, primary_ip, vendor, online, last_seen FROM devices WHERE type_override IS NULL AND COALESCE(device_type, 'unknown') = 'unknown' "
         "ORDER BY online DESC, last_seen DESC LIMIT ?", (limit,)).fetchall()
-    return [{"id": r["id"], "name": r["custom_name"] or r["hostname"] or r["primary_ip"], "ip": r["primary_ip"], "vendor": r["vendor"], "online": bool(r["online"]), "last_seen": r["last_seen"]} for r in rows]
+    return [
+        {
+            "id": r["id"],
+            "name": r["custom_name"] or r["hostname"] or r["primary_ip"],
+            "ip": r["primary_ip"],
+            "vendor": r["vendor"],
+            "online": bool(r["online"]),
+            "last_seen": r["last_seen"],
+        }
+        for r in rows
+    ]
 
 
 def facts(conn: sqlite3.Connection, device_id: int) -> dict[str, Any]:
@@ -33,8 +43,14 @@ def facts(conn: sqlite3.Connection, device_id: int) -> dict[str, Any]:
     ports = [{"port": r["port"], "service": r["service"] or "", "product": r["product"] or ""} for r in
              conn.execute("SELECT port, service, product FROM ports WHERE device_id = ? AND state LIKE 'open%' ORDER BY port LIMIT 25", (device_id,))]
     row = conn.execute("SELECT custom_name, hostname, first_seen FROM devices WHERE id = ?", (device_id,)).fetchone()
-    out = {"vendor": inputs["vendor"], "operating_system": inputs["os_name"], "hostnames": inputs["hostnames"][:6], "open_ports": ports, "hints": [h for h in inputs["hints"] if isinstance(h, str)][:12],
-           "first_seen": row["first_seen"] if row else None}
+    out = {
+        "vendor": inputs["vendor"],
+        "operating_system": inputs["os_name"],
+        "hostnames": inputs["hostnames"][:6],
+        "open_ports": ports,
+        "hints": [h for h in inputs["hints"] if isinstance(h, str)][:12],
+        "first_seen": row["first_seen"] if row else None,
+    }
     return {k: v for k, v in out.items() if v not in (None, "", [])}
 
 

@@ -9,6 +9,7 @@ What it can not know is said so: a port that answers on the LAN is not proof tha
 from __future__ import annotations
 
 import asyncio
+import http.client
 import ipaddress
 import json
 import logging
@@ -16,7 +17,7 @@ import re
 import socket
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app import safexml
 from app.db import add_event, get_setting, set_setting, utcnow
@@ -84,8 +85,8 @@ def due(conn, now: datetime | None = None) -> bool:
     except ValueError:
         return True
     if at.tzinfo is None:
-        at = at.replace(tzinfo=timezone.utc)
-    return (now or datetime.now(timezone.utc)) - at >= timedelta(hours=cfg["hours"])
+        at = at.replace(tzinfo=UTC)
+    return (now or datetime.now(UTC)) - at >= timedelta(hours=cfg["hours"])
 
 
 # ----------------------------------------------------------------------------- probes
@@ -109,7 +110,7 @@ async def probe_ports(ip: str, ports=tuple(PORTS), timeout: float = CONNECT_TIME
                 _, writer = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout)
             except ConnectionRefusedError:
                 return port, "closed"
-            except (asyncio.TimeoutError, OSError):
+            except (TimeoutError, OSError):
                 return port, "filtered"
             writer.close()
             try:
@@ -124,8 +125,8 @@ async def probe_ports(ip: str, ports=tuple(PORTS), timeout: float = CONNECT_TIME
 def _ssdp(ip: str) -> str | None:
     """Ask for the router's Internet Gateway Device description URL: directly at the router, and on the multicast group (many routers only answer that),
     taking only an answer that comes from the router's own address."""
-    msg = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n"
-           "ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n").encode()
+    msg = (b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n"
+           b"ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n")
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(UPNP_WAIT)
     try:
@@ -227,8 +228,6 @@ def _web(ip: str) -> dict:
     {'redirect': an https:// address the server or the page itself sends the browser to, else None, 'login_form': a password field is served over HTTP,
      'basic_auth': the server asks for a Basic login over HTTP, 'read': the page could be read at all}
     """
-    import http.client
-
     out = {"redirect": None, "login_form": False, "basic_auth": False, "read": False}
     path = "/"
     for _ in range(3):
@@ -308,10 +307,23 @@ def evaluate(gw: str, ports: dict, upnp: dict, web: dict | None = None) -> list[
         else:
             out.append(_f(fid, ok_title, "ok", severity, "TCP " + ", ".join(str(p) for p in ports_) + f" on {gw} do not answer."))
 
-    port_finding("tr069", "Provider remote management answers", "Provider remote management is closed", "critical", "risk", TR069,
-                 lambda hit: f"TCP {gw}:{hit[0]} answers. This is the TR-069/CWMP port a provider uses to change router settings and firmware. It can not be told from here whether it is also reachable from the internet; providers normally keep it reachable for themselves.",
-                 [_login(gw), "Look for TR-069, CWMP, Remote management or ACS (often under Advanced or Management) and turn it off, if the router allows it.",
-                  "If the provider locks it, put your own router behind the provider box so the provider can only manage its own device.", "Run the check again."])
+    port_finding(
+        "tr069",
+        "Provider remote management answers",
+        "Provider remote management is closed",
+        "critical",
+        "risk",
+        TR069,
+        lambda hit: (
+            f"TCP {gw}:{hit[0]} answers. This is the TR-069/CWMP port a provider uses to change router settings and firmware. It can not be told from here whether it is also reachable from the internet; providers normally keep it reachable for themselves."
+        ),
+        [
+            _login(gw),
+            "Look for TR-069, CWMP, Remote management or ACS (often under Advanced or Management) and turn it off, if the router allows it.",
+            "If the provider locks it, put your own router behind the provider box so the provider can only manage its own device.",
+            "Run the check again.",
+        ],
+    )
     port_finding("telnet", "Telnet answers on the router", "Telnet is closed", "high", "risk", (23,),
                  lambda hit: f"TCP {gw}:23 answers. Telnet sends the password unencrypted and is a favourite target of router botnets.",
                  [_login(gw), "Turn off Telnet (often under Administration or Services) and use SSH or the web page instead.", "Run the check again."])
@@ -320,8 +332,16 @@ def evaluate(gw: str, ports: dict, upnp: dict, web: dict | None = None) -> list[
                  [_login(gw), "Turn off SSH if you do not use it, or limit it to your own devices."])
     port_finding("ftp", "FTP answers on the router", "FTP is closed", "medium", "warn", (21,),
                  lambda hit: f"TCP {gw}:21 answers. FTP sends passwords unencrypted.", [_login(gw), "Turn off the FTP server of the router, or the USB sharing that uses it."])
-    port_finding("winbox", "MikroTik Winbox answers", "MikroTik Winbox is closed", "medium", "warn", (8291,),
-                 lambda hit: f"TCP {gw}:8291 answers. Winbox has had serious flaws; limit it to a management address.", ["Restrict Winbox under IP > Services to your management addresses, or disable it."])
+    port_finding(
+        "winbox",
+        "MikroTik Winbox answers",
+        "MikroTik Winbox is closed",
+        "medium",
+        "warn",
+        (8291,),
+        lambda hit: f"TCP {gw}:8291 answers. Winbox has had serious flaws; limit it to a management address.",
+        ["Restrict Winbox under IP > Services to your management addresses, or disable it."],
+    )
 
     if silent:
         out.append(_f("admin-http", "Router admin page encryption", "unknown", "medium", quiet))
@@ -338,14 +358,35 @@ def evaluate(gw: str, ports: dict, upnp: dict, web: dict | None = None) -> list[
             out.append(_f("admin-http", "Router admin page asks for a password over plain HTTP", "warn", "medium",
                           f"http://{gw}/ asks for a Basic login, which sends the password unencrypted.{also}", fix))
         elif w.get("login_form"):
-            out.append(_f("admin-http", "Router sign-in page is plain HTTP", "warn", "medium",
-                          f"The sign-in page at http://{gw}/ is served without encryption and does not move the browser to HTTPS, so the admin password can travel unencrypted on your network.{also}", fix))
+            out.append(
+                _f(
+                    "admin-http",
+                    "Router sign-in page is plain HTTP",
+                    "warn",
+                    "medium",
+                    f"The sign-in page at http://{gw}/ is served without encryption and does not move the browser to HTTPS, so the admin password can travel unencrypted on your network.{also}",
+                    fix,
+                )
+            )
         elif https:
             out.append(_f("admin-http", "Router admin page offers HTTPS", "ok", "low",
                           f"http://{gw}/ answers but shows no sign-in form there.{also}"))
         else:
-            out.append(_f("admin-http", "Router admin page is plain HTTP", "warn", "medium",
-                          f"http://{gw}/ answers and no HTTPS was found on port 443 or 8443; " + ("Netlens could not tell whether it asks for a password there." if not w.get("read") else "it shows no sign-in form on the first page."), fix))
+            out.append(
+                _f(
+                    "admin-http",
+                    "Router admin page is plain HTTP",
+                    "warn",
+                    "medium",
+                    f"http://{gw}/ answers and no HTTPS was found on port 443 or 8443; "
+                    + (
+                        "Netlens could not tell whether it asks for a password there."
+                        if not w.get("read")
+                        else "it shows no sign-in form on the first page."
+                    ),
+                    fix,
+                )
+            )
     else:
         out.append(_f("admin-http", "Router admin page has no plain HTTP", "ok", "medium", f"Port 80 on {gw} does not answer."))
 
@@ -361,7 +402,16 @@ def evaluate(gw: str, ports: dict, upnp: dict, web: dict | None = None) -> list[
                           f"{who} has {len(maps)} UPnP port mapping{'s' if len(maps) != 1 else ''} open: {listing}{'; ...' if len(maps) > 8 else ''}.", steps))
         else:
             note = "No ports are open through it right now." if upnp.get("readable") else "The router would not list its port mappings, so it can not be told whether any are open."
-            out.append(_f("upnp", "Any device can open ports on the router", "warn", "medium", f"{who} accepts UPnP requests. {note} Any app or infected device on the network can open a port to the internet without asking.", steps))
+            out.append(
+                _f(
+                    "upnp",
+                    "Any device can open ports on the router",
+                    "warn",
+                    "medium",
+                    f"{who} accepts UPnP requests. {note} Any app or infected device on the network can open a port to the internet without asking.",
+                    steps,
+                )
+            )
 
     return out
 
@@ -395,5 +445,9 @@ async def run(conn, gateway_ip: str | None, who: str = "system", now: str | None
             continue                                               # the first run is the baseline; only a real risk is announced right away
         add_event(conn, "gateway_exposure", f"{f['title']}: {f['evidence']}"[:400], now=now)
     set_setting(conn, LAST_KEY, json.dumps(result))
-    audit.record_system(conn, f"Router exposure check on {gw} ({who}): {sum(f['status'] == 'risk' for f in findings)} risk, {sum(f['status'] == 'warn' for f in findings)} warning", "/gateway-exposure")
+    audit.record_system(
+        conn,
+        f"Router exposure check on {gw} ({who}): {sum(f['status'] == 'risk' for f in findings)} risk, {sum(f['status'] == 'warn' for f in findings)} warning",
+        "/gateway-exposure",
+    )
     return result

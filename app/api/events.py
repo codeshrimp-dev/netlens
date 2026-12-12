@@ -1,3 +1,4 @@
+import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -5,8 +6,6 @@ from pydantic import BaseModel
 
 from app.api.devices import get_conn
 from app.auth import scope_of
-import sqlite3
-
 
 router = APIRouter(prefix="/api", tags=["events"])
 

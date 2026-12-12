@@ -24,7 +24,14 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from app.plugins.runner import MAX_OUTPUT, MAX_PLUGIN_BYTES, PLUGIN_FILES, PluginRunError, WORKER, execute
+from app.plugins.runner import (
+    MAX_OUTPUT,
+    MAX_PLUGIN_BYTES,
+    PLUGIN_FILES,
+    WORKER,
+    PluginRunError,
+    execute,
+)
 
 MAX_REQUEST = 6 * 1024 * 1024
 MAX_PARALLEL = 8
@@ -52,7 +59,7 @@ def _directory(plugin_id: str, files: dict) -> Path:
         digest.update(name.encode() + b"\0" + blobs[name] + b"\0")
     target = _ROOT / plugin_id / digest.hexdigest()[:16]
     if not (target / "plugin.py").is_file():
-        staging = Path(tempfile.mkdtemp(dir=_ROOT_ready()))
+        staging = Path(tempfile.mkdtemp(dir=_root_dir()))
         for name, data in blobs.items():
             (staging / name).write_bytes(data)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -67,7 +74,7 @@ def _directory(plugin_id: str, files: dict) -> Path:
     return target
 
 
-def _ROOT_ready() -> Path:
+def _root_dir() -> Path:
     _ROOT.mkdir(parents=True, exist_ok=True)
     return _ROOT
 

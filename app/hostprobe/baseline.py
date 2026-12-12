@@ -10,6 +10,7 @@ when it was never there before and is big enough to matter.
 
 from __future__ import annotations
 
+import re
 import statistics
 from typing import Any
 
@@ -64,7 +65,19 @@ def cpu(cur: dict[str, Any], hist: list[dict[str, Any]]) -> list[dict[str, Any]]
             normal = seen.get(who, [0.0] * len(hist))
             if p["cpu"] >= 50 and _unusual(p["cpu"], normal, 4.0, 50, 40):
                 never = max(normal) < 10
-                out.append(_ev("cpu", f"{who} uses {p['cpu']:.0f}% of a core" + (" and is not normally among the busiest processes." if never else f"; it normally uses about {_med(normal):.0f}%."), 68, [f"cpu_hog_new:{who}"]))
+                out.append(
+                    _ev(
+                        "cpu",
+                        f"{who} uses {p['cpu']:.0f}% of a core"
+                        + (
+                            " and is not normally among the busiest processes."
+                            if never
+                            else f"; it normally uses about {_med(normal):.0f}%."
+                        ),
+                        68,
+                        [f"cpu_hog_new:{who}"],
+                    )
+                )
     return out
 
 
@@ -111,7 +124,16 @@ def network(cur: dict[str, Any], hist: list[dict[str, Any]]) -> list[dict[str, A
     known_ports = {l["addr"].rsplit(":", 1)[-1] for h in hist for l in h.get("listening", [])}
     new = [l for l in cur.get("listening", []) if l["addr"].rsplit(":", 1)[-1] not in known_ports]
     if new:
-        out.append(_ev("network", "New ports are listening that were not before: " + ", ".join(f"{l['addr']}{' (' + l['process'] + ')' if l['process'] else ''}" for l in new[:4]) + ".", 62, ["new_listener"]))
+        out.append(
+            _ev(
+                "network",
+                "New ports are listening that were not before: "
+                + ", ".join(f"{l['addr']}{' (' + l['process'] + ')' if l['process'] else ''}" for l in new[:4])
+                + ".",
+                62,
+                ["new_listener"],
+            )
+        )
     estab = [h.get("states", {}).get("ESTAB", h.get("states", {}).get("ESTABLISHED", 0)) for h in hist]
     now_estab = cur.get("states", {}).get("ESTAB", cur.get("states", {}).get("ESTABLISHED", 0))
     if _unusual(now_estab, estab, 3.0, 300, 200):
@@ -153,7 +175,20 @@ def schedule(cur: dict[str, Any], hist: list[dict[str, Any]]) -> list[dict[str, 
         return []
     known = {j["name"] for h in hist for j in h.get("jobs", [])}
     new = [j for j in cur.get("jobs", []) if j["name"] not in known]
-    return [_ev("schedule", "New scheduled jobs appeared: " + ", ".join(j["name"][:50] for j in new[:4]) + ".", 45, ["job_new"], private=any(j.get("private") for j in new), llm_text="New scheduled jobs appeared.")] if new else []
+    return (
+        [
+            _ev(
+                "schedule",
+                "New scheduled jobs appeared: " + ", ".join(j["name"][:50] for j in new[:4]) + ".",
+                45,
+                ["job_new"],
+                private=any(j.get("private") for j in new),
+                llm_text="New scheduled jobs appeared.",
+            )
+        ]
+        if new
+        else []
+    )
 
 
 def hardware(cur: dict[str, Any], hist: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -168,7 +203,6 @@ def hardware(cur: dict[str, Any], hist: list[dict[str, Any]]) -> list[dict[str, 
         normal = temps.get(t["name"], [])
         if len(normal) >= MIN_HISTORY and t["c"] - _med(normal) >= 15 and t["c"] >= 60:
             out.append(_ev("hardware", f"{t['name']} is at {t['c']:.0f} °C; it is normally about {_med(normal):.0f} °C.", 60, ["temp_high"]))
-    import re
 
     def counts(d):
         return {(x["dev"], k): int(v) for x in d.get("disks", []) for k, v in re.findall(r"(Reallocated_Sector_Ct|Current_Pending_Sector|Offline_Uncorrectable)=(\d+)", x["detail"])}
@@ -197,11 +231,31 @@ def security(cur: dict[str, Any], hist: list[dict[str, Any]]) -> list[dict[str, 
     known_exposed = {x for h in hist for x in h.get("exposed", [])}
     new = [x for x in cur.get("exposed", []) if x not in known_exposed]
     if new:
-        out.append(_ev("security", "Ports now listen on every interface that did not before: " + ", ".join(new[:4]) + ".", 64, ["exposed_new"], private=True, llm_text="New ports listen on every interface."))
+        out.append(
+            _ev(
+                "security",
+                "Ports now listen on every interface that did not before: " + ", ".join(new[:4]) + ".",
+                64,
+                ["exposed_new"],
+                private=True,
+                llm_text="New ports listen on every interface.",
+            )
+        )
     known_ips = {a["ip"] for h in hist for a in h.get("accepted", [])}
     fresh = [a for a in cur.get("accepted", []) if a["ip"] not in known_ips]
     if fresh:
-        out.append(_ev("security", "Sign-ins from addresses never seen before: " + ", ".join(f"{a['user']} from {a['ip']}" for a in fresh[:3]) + ".", 58, ["login_new"], private=True, llm_text="Sign-ins came from addresses never seen before."))
+        out.append(
+            _ev(
+                "security",
+                "Sign-ins from addresses never seen before: "
+                + ", ".join(f"{a['user']} from {a['ip']}" for a in fresh[:3])
+                + ".",
+                58,
+                ["login_new"],
+                private=True,
+                llm_text="Sign-ins came from addresses never seen before.",
+            )
+        )
     return out
 
 
@@ -220,7 +274,14 @@ def storage(cur: dict[str, Any], hist: list[dict[str, Any]]) -> list[dict[str, A
         jump = m["used"] - used[-1]
         typical = statistics.mean(abs(b - a) for a, b in zip(used, used[1:]))               # how much it changes between two looks, normally
         if jump >= max(2 * GB, 0.03 * m["size"]) and jump > 5 * max(typical, 100 * MB):
-            out.append(_ev("storage", f"{m['mount']} grew by {parse.nice_bytes(jump)} since the look before; between two looks it normally changes by about {parse.nice_bytes(typical)}.", 66, ["disk_jump"]))
+            out.append(
+                _ev(
+                    "storage",
+                    f"{m['mount']} grew by {parse.nice_bytes(jump)} since the look before; between two looks it normally changes by about {parse.nice_bytes(typical)}.",
+                    66,
+                    ["disk_jump"],
+                )
+            )
     return out
 
 

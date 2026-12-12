@@ -16,7 +16,7 @@ from app import licence, oidc
 from app.api.auth import _audit, _is_https, _session_cookie
 from app.api.devices import get_conn
 from app.auth import client_ip
-from app.db import connect
+from app.db import connect, opened
 
 public_router = APIRouter(prefix="/api/auth/oidc", tags=["sso"])
 router = APIRouter(prefix="/api", tags=["sso"])
@@ -97,18 +97,19 @@ async def callback(request: Request, code: str = "", state: str = "", error: str
     finally:
         db.close()
     if isinstance(cookie, oidc.StepUp):
-        db = connect(request.app.state.db_path)
-        try:
+        with opened(request.app.state.db_path) as db:
             from app import users
 
             db.execute("UPDATE sessions SET auth_at = ? WHERE token_hash = ? AND user_id = ?", (users._iso(users._now()), cookie.session, cookie.user_id))
             db.commit()
             _audit(request, "", "", "Confirmed their identity for privileged actions (single sign-on)", 200)
-        finally:
-            db.close()
-        return HTMLResponse(f"<!doctype html><meta charset=utf-8><meta http-equiv='refresh' content='0;url=/{html.escape(cookie.back)}'><title>Confirmed</title><body style='font:16px system-ui;padding:2em'>Confirmed. <a href='/{html.escape(cookie.back)}'>Continue</a>")
+        return HTMLResponse(
+            f"<!doctype html><meta charset=utf-8><meta http-equiv='refresh' content='0;url=/{html.escape(cookie.back)}'><title>Confirmed</title><body style='font:16px system-ui;padding:2em'>Confirmed. <a href='/{html.escape(cookie.back)}'>Continue</a>"
+        )
     # the browser arrives from another site; a page that moves on by itself makes the next request a same-site one, so the strict session cookie is sent
-    response = HTMLResponse("<!doctype html><meta charset=utf-8><meta http-equiv='refresh' content='0;url=/'><title>Signing in…</title><body style='font:16px system-ui;padding:2em'>Signing in… <a href='/'>continue</a>")
+    response = HTMLResponse(
+        "<!doctype html><meta charset=utf-8><meta http-equiv='refresh' content='0;url=/'><title>Signing in…</title><body style='font:16px system-ui;padding:2em'>Signing in… <a href='/'>continue</a>"
+    )
     _session_cookie(response, request, cookie)
     response.delete_cookie(BIND_COOKIE, path="/api/auth/oidc")
     if user:

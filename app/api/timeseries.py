@@ -93,4 +93,12 @@ def correlate(x: str, y: str, range: str = Query("24h"), start: int | None = Que
     by_t = [{p[0]: p[1] for p in g["points"]} for g in got]
     pairs = [(t, by_t[0][t], by_t[1][t]) for t in sorted(by_t[0]) if t in by_t[1]]
     stats = pearson([(a, b) for _t, a, b in pairs])
-    return {"x": {"ref": x, "unit": got[0]["unit"]}, "y": {"ref": y, "unit": got[1]["unit"]}, "start": got[0]["start"], "end": got[0]["end"], "step": got[0]["step"], "pairs": [list(p) for p in pairs], **stats}
+    return {
+        "x": {"ref": x, "unit": got[0]["unit"]},
+        "y": {"ref": y, "unit": got[1]["unit"]},
+        "start": got[0]["start"],
+        "end": got[0]["end"],
+        "step": got[0]["step"],
+        "pairs": [list(p) for p in pairs],
+        **stats,
+    }

@@ -1,8 +1,9 @@
 import smtplib
-import ssl
 import socket
+import ssl
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
+
 from app.notify.config import NotifyConfig
 
 
@@ -54,7 +55,7 @@ def send_mail(cfg: NotifyConfig, subject: str, body: str, *, smtp_factory=None, 
         raise MailError("recipient or sender refused: " + str(exc)) from exc
     except smtplib.SMTPException as exc:
         raise MailError("SMTP error: " + str(exc)) from exc
-    except (socket.timeout, TimeoutError) as exc:
+    except TimeoutError as exc:
         raise MailError("connection to SMTP server timed out") from exc
     except ConnectionRefusedError as exc:
         raise MailError("connection refused by SMTP server") from exc

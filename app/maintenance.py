@@ -12,17 +12,28 @@ import json
 import re
 import secrets
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 from app.db import add_event, get_setting, set_setting
+from app.stamps import STAMP
 
 KEY = "maintenance_windows"
 SITE_SILENCED = {"remote_new", "remote_offline", "remote_online", "remote_service_down", "remote_service_up", "remote_metric_warning", "remote_metric_critical", "remote_metric_ok",
                  "probe_offline", "probe_online"}      # what a window holds back about a remote site
-SILENCED = {"device_offline", "device_online", "service_down", "service_up", "metric_warning", "metric_critical", "metric_ok", "capacity_warning", "capacity_critical", "anomaly"}     # events a window holds back
+SILENCED = {
+    "device_offline",
+    "device_online",
+    "service_down",
+    "service_up",
+    "metric_warning",
+    "metric_critical",
+    "metric_ok",
+    "capacity_warning",
+    "capacity_critical",
+    "anomaly",
+}  # events a window holds back
 DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 # ----------------------------------------------------------------------------- storage
@@ -120,7 +131,7 @@ def _occurrences(window: dict, now: datetime, days_back: int, days_ahead: int):
 
 def _once(window: dict) -> tuple[datetime, datetime]:
     s = window["schedule"]
-    return (datetime.strptime(s["start"], STAMP).replace(tzinfo=timezone.utc), datetime.strptime(s["end"], STAMP).replace(tzinfo=timezone.utc))
+    return (datetime.strptime(s["start"], STAMP).replace(tzinfo=UTC), datetime.strptime(s["end"], STAMP).replace(tzinfo=UTC))
 
 
 def is_active(window: dict, now: datetime) -> bool:
@@ -180,7 +191,7 @@ def device_ids(conn: sqlite3.Connection, window: dict) -> set[int]:
 
 def covered(conn: sqlite3.Connection, now: datetime | None = None) -> dict[int, str]:
     """Device id -> name of the active window that covers it, for every device in maintenance right now."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     out: dict[int, str] = {}
     for window in load_windows(conn):
         if is_active(window, now):
@@ -191,7 +202,7 @@ def covered(conn: sqlite3.Connection, now: datetime | None = None) -> dict[int, 
 
 def covered_sites(conn: sqlite3.Connection, now: datetime | None = None) -> dict[int, str]:
     """Remote site id -> name of the active window that covers it."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     out: dict[int, str] = {}
     for window in load_windows(conn):
         if is_active(window, now):
@@ -202,7 +213,7 @@ def covered_sites(conn: sqlite3.Connection, now: datetime | None = None) -> dict
 
 def tag_for(conn: sqlite3.Connection, kind: str, device_id: int | None, now: str | None = None, subject: str | None = None) -> str | None:
     """The window an event belongs to, when it is one a window holds back (used by add_event). A remote site's event carries the subject `site:<id>`."""
-    when = datetime.strptime(now, STAMP).replace(tzinfo=timezone.utc) if now else datetime.now(timezone.utc)
+    when = datetime.strptime(now, STAMP).replace(tzinfo=UTC) if now else datetime.now(UTC)
     if subject and subject.startswith("site:") and kind in SITE_SILENCED:
         try:
             return covered_sites(conn, when).get(int(subject[5:]))
@@ -234,7 +245,7 @@ def forget_site(conn: sqlite3.Connection, probe_id: int) -> int:
 def announce_still_down(conn: sqlite3.Connection, now: datetime | None = None) -> int:
     """A device that went offline during a window and is still offline now that no window covers it gets one ordinary offline
     event, so the alarm the window held back is not lost. Returns how many were announced."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     held = covered(conn, now)
     announced = 0
     for row in conn.execute("SELECT id, primary_ip FROM devices WHERE online = 0").fetchall():

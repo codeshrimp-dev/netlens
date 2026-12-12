@@ -10,17 +10,16 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from app.db import add_event
-
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
+from app.stamps import STAMP
 
 
 def apply_inventory(conn: sqlite3.Connection, plugin_id: str, data: dict, config: dict | None = None, now: datetime | None = None) -> dict:
     """Store the output, match devices to the network and write the events for what changed. Returns the summary."""
-    stamp = (now or datetime.now(timezone.utc)).strftime(STAMP)
+    stamp = (now or datetime.now(UTC)).strftime(STAMP)
     before = {r["dev_id"]: dict(r) for r in conn.execute("SELECT * FROM inventory_devices WHERE plugin_id = ?", (plugin_id,))}
     conn.execute("DELETE FROM inventory_servers WHERE plugin_id = ?", (plugin_id,))
     conn.execute("DELETE FROM inventory_devices WHERE plugin_id = ?", (plugin_id,))
@@ -29,7 +28,6 @@ def apply_inventory(conn: sqlite3.Connection, plugin_id: str, data: dict, config
     for s in data["servers"]:
         conn.execute("INSERT INTO inventory_servers (plugin_id, server_id, name, ip, version, online, warnings) VALUES (?, ?, ?, ?, ?, ?, ?)",
                      (plugin_id, s["id"], s["name"], s["ip"], s["version"], int(s["online"]), json.dumps(s["warnings"])))
-    threshold = {}
     events = matched = gone = low = 0
     for d in data["devices"]:
         device_id = by_mac.get(d["mac"]) if d["mac"] else None
@@ -73,14 +71,46 @@ def remove_plugin(conn: sqlite3.Connection, plugin_id: str) -> None:
 def overview(conn: sqlite3.Connection) -> dict[str, Any]:
     """Everything the Smart home page shows."""
     names = {r["id"]: r["custom_name"] or r["hostname"] or r["primary_ip"] or f"device {r['id']}" for r in conn.execute("SELECT id, custom_name, hostname, primary_ip FROM devices")}
-    servers = [{"plugin_id": r["plugin_id"], "id": r["server_id"], "name": r["name"], "ip": r["ip"], "version": r["version"], "online": bool(r["online"]), "warnings": json.loads(r["warnings"] or "[]")}
-               for r in conn.execute("SELECT * FROM inventory_servers ORDER BY LOWER(name)")]
+    servers = [
+        {
+            "plugin_id": r["plugin_id"],
+            "id": r["server_id"],
+            "name": r["name"],
+            "ip": r["ip"],
+            "version": r["version"],
+            "online": bool(r["online"]),
+            "warnings": json.loads(r["warnings"] or "[]"),
+        }
+        for r in conn.execute("SELECT * FROM inventory_servers ORDER BY LOWER(name)")
+    ]
     rows = conn.execute("SELECT * FROM inventory_devices ORDER BY LOWER(name)").fetchall()
     by_id = {(r["plugin_id"], r["dev_id"]): r["name"] for r in rows}
-    devices = [{"plugin_id": r["plugin_id"], "id": r["dev_id"], "server_id": r["server_id"], "name": r["name"], "manufacturer": r["manufacturer"], "model": r["model"], "area": r["area"], "sw": r["sw"],
-                "protocol": r["protocol"], "mac": r["mac"], "ip": r["ip"], "via_id": r["via_id"], "via": by_id.get((r["plugin_id"], r["via_id"])) if r["via_id"] else None, "available": bool(r["available"]),
-                "battery": r["battery"], "battery_low": bool(r["battery_low"]), "update": bool(r["update_available"]), "url": r["url"], "device_id": r["device_id"], "device": names.get(r["device_id"]),
-                "unavailable_since": r["unavailable_since"]} for r in rows]
+    devices = [
+        {
+            "plugin_id": r["plugin_id"],
+            "id": r["dev_id"],
+            "server_id": r["server_id"],
+            "name": r["name"],
+            "manufacturer": r["manufacturer"],
+            "model": r["model"],
+            "area": r["area"],
+            "sw": r["sw"],
+            "protocol": r["protocol"],
+            "mac": r["mac"],
+            "ip": r["ip"],
+            "via_id": r["via_id"],
+            "via": by_id.get((r["plugin_id"], r["via_id"])) if r["via_id"] else None,
+            "available": bool(r["available"]),
+            "battery": r["battery"],
+            "battery_low": bool(r["battery_low"]),
+            "update": bool(r["update_available"]),
+            "url": r["url"],
+            "device_id": r["device_id"],
+            "device": names.get(r["device_id"]),
+            "unavailable_since": r["unavailable_since"],
+        }
+        for r in rows
+    ]
     return {"servers": servers, "devices": devices, "summary": summary(conn)}
 
 
@@ -98,5 +128,18 @@ def for_device(conn: sqlite3.Connection, device_id: int) -> dict | None:
     if r is None:
         return None
     via = conn.execute("SELECT name FROM inventory_devices WHERE plugin_id = ? AND dev_id = ?", (r["plugin_id"], r["via_id"])).fetchone() if r["via_id"] else None
-    return {"plugin_id": r["plugin_id"], "name": r["name"], "manufacturer": r["manufacturer"], "model": r["model"], "area": r["area"], "sw": r["sw"], "protocol": r["protocol"],
-            "available": bool(r["available"]), "battery": r["battery"], "battery_low": bool(r["battery_low"]), "update": bool(r["update_available"]), "url": r["url"], "via": via["name"] if via else None}
+    return {
+        "plugin_id": r["plugin_id"],
+        "name": r["name"],
+        "manufacturer": r["manufacturer"],
+        "model": r["model"],
+        "area": r["area"],
+        "sw": r["sw"],
+        "protocol": r["protocol"],
+        "available": bool(r["available"]),
+        "battery": r["battery"],
+        "battery_low": bool(r["battery_low"]),
+        "update": bool(r["update_available"]),
+        "url": r["url"],
+        "via": via["name"] if via else None,
+    }

@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from typing import Optional
 
 
 @dataclass(frozen=True)
@@ -13,8 +12,8 @@ class Edge:
 
 def infer_relations(
     devices: list[dict],
-    hops: Optional[dict[str, list[str]]] = None,
-    gateway_ip: Optional[str] = None,
+    hops: dict[str, list[str]] | None = None,
+    gateway_ip: str | None = None,
 ) -> list[Edge]:
     """Infer relations between devices based on network topology and heuristics."""
 
@@ -26,7 +25,7 @@ def infer_relations(
             ip_to_id[primary_ip] = device["id"]
 
     # Determine gateway device
-    gw_id: Optional[int] = None
+    gw_id: int | None = None
     gw_source: str = "default-route"
     gw_confidence: float = 1.0
 

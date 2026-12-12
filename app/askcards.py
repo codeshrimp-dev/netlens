@@ -16,7 +16,8 @@ Card types
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -101,9 +102,28 @@ def _response_times(r: dict) -> list:
 def _disks(r: dict) -> list:
     def tone(days):
         return "bad" if days is not None and days < 30 else "warn" if days is not None and days < 90 else None
-    rows = [{"label": _t(f"{d['device']} {d['disk']}", 60), "value": d["used_pct"], "max": 100, "text": f"{d['used_pct']:g}% · full in {d['full_in_days']} d", "tone": tone(d["full_in_days"])} for d in r.get("filling_up") or []]
-    rows += [{"label": _t(m["device"], 50) + " (memory)", "value": m["used_pct"], "max": 100,
-              "text": f"{m['used_pct']:g}%" + (f" · out in {m['out_of_memory_in_days']} d" if m.get("out_of_memory_in_days") is not None else ""), "tone": tone(m.get("out_of_memory_in_days")) or "warn"} for m in r.get("memory_rising") or []]
+
+    rows = [
+        {
+            "label": _t(f"{d['device']} {d['disk']}", 60),
+            "value": d["used_pct"],
+            "max": 100,
+            "text": f"{d['used_pct']:g}% · full in {d['full_in_days']} d",
+            "tone": tone(d["full_in_days"]),
+        }
+        for d in r.get("filling_up") or []
+    ]
+    rows += [
+        {
+            "label": _t(m["device"], 50) + " (memory)",
+            "value": m["used_pct"],
+            "max": 100,
+            "text": f"{m['used_pct']:g}%"
+            + (f" · out in {m['out_of_memory_in_days']} d" if m.get("out_of_memory_in_days") is not None else ""),
+            "tone": tone(m.get("out_of_memory_in_days")) or "warn",
+        }
+        for m in r.get("memory_rising") or []
+    ]
     rows, more = _cut(rows)
     return [_bars("Filling up", rows, more)]
 
@@ -129,7 +149,17 @@ def _health(r: dict) -> list:
 
 
 def _incidents(r: dict) -> list:
-    rows, more = _cut([{"text": _t(i["title"], 90), "sub": _when(i.get("start")) + ("" if i.get("resolved") else " · ongoing"), "tone": None if i.get("resolved") else "warn"} for i in r.get("incidents") or []], 6)
+    rows, more = _cut(
+        [
+            {
+                "text": _t(i["title"], 90),
+                "sub": _when(i.get("start")) + ("" if i.get("resolved") else " · ongoing"),
+                "tone": None if i.get("resolved") else "warn",
+            }
+            for i in r.get("incidents") or []
+        ],
+        6,
+    )
     return [_list("Incidents", rows, more)]
 
 
@@ -140,7 +170,16 @@ def _services(r: dict) -> list:
 
 
 def _new_devices(r: dict) -> list:
-    rows, more = _cut([{"text": _t(d["name"], 60), "sub": _t(d.get("vendor") or "") + (" · " if d.get("vendor") else "") + _when(d.get("first_seen")), "tone": None} for d in r.get("new_devices") or []])
+    rows, more = _cut(
+        [
+            {
+                "text": _t(d["name"], 60),
+                "sub": _t(d.get("vendor") or "") + (" · " if d.get("vendor") else "") + _when(d.get("first_seen")),
+                "tone": None,
+            }
+            for d in r.get("new_devices") or []
+        ]
+    )
     return [_list(f"New devices ({len(r.get('new_devices') or [])})", rows, more)]
 
 
@@ -148,7 +187,14 @@ def _devices_table(title: str, devices: list[dict], total: int) -> dict | None:
     rows = [[_t(d.get("name"), 40), _t(d.get("type") or "", 20), _t(d.get("ip") or "", 40), "online" if d.get("online") else "offline"] for d in devices[:MAX_ROWS]]
     if not rows:
         return None
-    return {"type": "table", "title": title, "columns": ["Name", "Type", "Address", "State"], "rows": rows, "more": max(0, total - len(rows)), "tones": ["" if d.get("online") else "bad" for d in devices[:MAX_ROWS]]}
+    return {
+        "type": "table",
+        "title": title,
+        "columns": ["Name", "Type", "Address", "State"],
+        "rows": rows,
+        "more": max(0, total - len(rows)),
+        "tones": ["" if d.get("online") else "bad" for d in devices[:MAX_ROWS]],
+    }
 
 
 def _search_devices(r: dict) -> list:
@@ -170,7 +216,14 @@ def _device(r: dict) -> list:
     avail = r.get("availability_7d_pct")
     out = [_stats(("State", "online" if r.get("online") else "offline", "ok" if r.get("online") else "bad"), ("Up, 7 days", f"{avail:g}%" if avail is not None else None, None),
                   ("Outages, 7 days", r.get("outages_7d") if avail is not None else None, "warn" if r.get("outages_7d") else None))]
-    svc = [{"text": _t(s["name"], 50), "sub": "up" if s.get("up") else "down" if s.get("up") is False else "unknown", "tone": None if s.get("up") else "bad" if s.get("up") is False else "warn"} for s in r.get("services") or []]
+    svc = [
+        {
+            "text": _t(s["name"], 50),
+            "sub": "up" if s.get("up") else "down" if s.get("up") is False else "unknown",
+            "tone": None if s.get("up") else "bad" if s.get("up") is False else "warn",
+        }
+        for s in r.get("services") or []
+    ]
     rows, more = _cut(svc, 6)
     out.append(_list("Services", rows, more))
     return out

@@ -10,7 +10,21 @@ import re
 import xml.etree.ElementTree as ET
 
 MAX_TEXT = 80
-_BORING_TITLES = ("did not follow redirect", "site doesn't have a title", "document moved", "301 moved", "302 found", "index of /", "403 forbidden", "404 not found", "401 unauthorized", "welcome to nginx", "apache2 default page", "it works", "error")
+_BORING_TITLES = (
+    "did not follow redirect",
+    "site doesn't have a title",
+    "document moved",
+    "301 moved",
+    "302 found",
+    "index of /",
+    "403 forbidden",
+    "404 not found",
+    "401 unauthorized",
+    "welcome to nginx",
+    "apache2 default page",
+    "it works",
+    "error",
+)
 _BORING_ORGS = ("internet widgits", "default company", "somewhere", "unspecified", "none", "example", "localhost")
 
 

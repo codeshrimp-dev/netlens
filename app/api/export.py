@@ -1,13 +1,12 @@
 import csv
 import io
-import json
+import sqlite3
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from app.api.devices import get_conn
-import sqlite3
 
 router = APIRouter(prefix="/api/export", tags=["export"])
 
@@ -106,7 +105,6 @@ def export_devices_json(
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> JSONResponse:
     rows = _build_rows(conn)
-    content = json.dumps(rows, ensure_ascii=False)
     headers = {
         "Content-Disposition": 'attachment; filename="netlens-devices.json"',
     }

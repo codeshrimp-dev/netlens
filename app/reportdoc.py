@@ -12,12 +12,12 @@ import calendar
 import html as htmllib
 import logging
 import math
-from datetime import datetime, timedelta, timezone
-from typing import Any
+from datetime import UTC, datetime, timedelta
 
 from app import pdf as pdflib
 from app import pdfimage, reports
-from app.reporttemplates import PERIODS, SECTIONS
+from app.reporttemplates import SECTIONS
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 TONES = {"ok": "#16a34a", "warn": "#d97706", "bad": "#dc2626", "": "#6b7280"}
@@ -55,7 +55,7 @@ def _tone(pct: float | None, good: float = 99.0, fair: float = 95.0) -> str:
 
 def _day(ts: str) -> str:
     try:
-        return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone().strftime("%d %b %H:%M")
+        return datetime.strptime(ts, STAMP).replace(tzinfo=UTC).astimezone().strftime("%d %b %H:%M")
     except (ValueError, TypeError):
         return ts or ""
 
@@ -102,8 +102,14 @@ def _summary(c: Ctx) -> list[dict]:
     blocks: list[dict] = [{"type": "heading", "text": "At a glance"}]
     av = c.availability()["summary"]
     tiles = []
-    total = c.conn.execute("SELECT COUNT(*) FROM devices WHERE same_host_id IS NULL AND report_exclude = 0" + (" AND id IN ({})".format(",".join(str(int(i)) for i in c.ids) or "NULL") if c.ids is not None else "")).fetchone()[0]
-    online = c.conn.execute("SELECT COUNT(*) FROM devices WHERE same_host_id IS NULL AND report_exclude = 0 AND online = 1" + (" AND id IN ({})".format(",".join(str(int(i)) for i in c.ids) or "NULL") if c.ids is not None else "")).fetchone()[0]
+    total = c.conn.execute(
+        "SELECT COUNT(*) FROM devices WHERE same_host_id IS NULL AND report_exclude = 0"
+        + (" AND id IN ({})".format(",".join(str(int(i)) for i in c.ids) or "NULL") if c.ids is not None else "")
+    ).fetchone()[0]
+    online = c.conn.execute(
+        "SELECT COUNT(*) FROM devices WHERE same_host_id IS NULL AND report_exclude = 0 AND online = 1"
+        + (" AND id IN ({})".format(",".join(str(int(i)) for i in c.ids) or "NULL") if c.ids is not None else "")
+    ).fetchone()[0]
     tiles.append({"value": f"{online} / {total}", "label": "devices online now", "tone": "ok" if online == total else "warn" if total and online / total >= 0.9 else "bad"})
     tiles.append({"value": _pct(av["devices_availability"]), "label": "devices reachable", "tone": _tone(av["devices_availability"])})
     if av["services"]:
@@ -132,7 +138,11 @@ def _availability(c: Ctx) -> list[dict]:
     av = c.availability()
     s = av["summary"]
     blocks: list[dict] = [{"type": "heading", "text": "Availability"}]
-    notes = (["always-on devices only"] if s["scope"] == "core" else []) + (["only the business hours count"] if s["hours"] == "business" else []) + (["planned maintenance is left out"] if s["ignore_maintenance"] else [])
+    notes = (
+        (["always-on devices only"] if s["scope"] == "core" else [])
+        + (["only the business hours count"] if s["hours"] == "business" else [])
+        + (["planned maintenance is left out"] if s["ignore_maintenance"] else [])
+    )
     if notes:
         blocks.append({"type": "text", "text": "Counted: " + "; ".join(notes) + ".", "muted": True})
     if not s["devices"] and not s["services"]:
@@ -146,16 +156,56 @@ def _availability(c: Ctx) -> list[dict]:
     blocks.append({"type": "tiles", "items": tiles})
     worst = sorted([d for d in av["devices"] if d["outages"]], key=lambda d: -d["down_seconds"])[:10]
     if worst:
-        blocks.append({"type": "table", "title": "Devices with the most downtime", "columns": [{"key": "name", "label": "Device", "w": 3}, {"key": "a", "label": "Available", "w": 1.2, "align": "right"},
-                       {"key": "down", "label": "Down", "w": 1.2, "align": "right"}, {"key": "n", "label": "Outages", "w": 1, "align": "right"}, {"key": "l", "label": "Longest", "w": 1.2, "align": "right"}],
-                       "rows": [{"name": d["name"], "a": _pct(d["availability"]), "down": d["down_text"], "n": str(d["outages"]), "l": d["longest"], "_tone": _tone(d["availability"])} for d in worst]})
+        blocks.append(
+            {
+                "type": "table",
+                "title": "Devices with the most downtime",
+                "columns": [
+                    {"key": "name", "label": "Device", "w": 3},
+                    {"key": "a", "label": "Available", "w": 1.2, "align": "right"},
+                    {"key": "down", "label": "Down", "w": 1.2, "align": "right"},
+                    {"key": "n", "label": "Outages", "w": 1, "align": "right"},
+                    {"key": "l", "label": "Longest", "w": 1.2, "align": "right"},
+                ],
+                "rows": [
+                    {
+                        "name": d["name"],
+                        "a": _pct(d["availability"]),
+                        "down": d["down_text"],
+                        "n": str(d["outages"]),
+                        "l": d["longest"],
+                        "_tone": _tone(d["availability"]),
+                    }
+                    for d in worst
+                ],
+            }
+        )
     else:
         blocks.append({"type": "text", "text": "No device had an outage in this period."})
     wservices = sorted([x for x in av["services"] if x["outages"]], key=lambda x: -x["down_seconds"])[:8]
     if wservices:
-        blocks.append({"type": "table", "title": "Services with the most downtime", "columns": [{"key": "name", "label": "Service", "w": 3}, {"key": "a", "label": "Available", "w": 1.2, "align": "right"},
-                       {"key": "down", "label": "Down", "w": 1.2, "align": "right"}, {"key": "n", "label": "Outages", "w": 1, "align": "right"}],
-                       "rows": [{"name": x["name"], "a": _pct(x["availability"]), "down": x["down_text"], "n": str(x["outages"]), "_tone": _tone(x["availability"], 99.5, 98)} for x in wservices]})
+        blocks.append(
+            {
+                "type": "table",
+                "title": "Services with the most downtime",
+                "columns": [
+                    {"key": "name", "label": "Service", "w": 3},
+                    {"key": "a", "label": "Available", "w": 1.2, "align": "right"},
+                    {"key": "down", "label": "Down", "w": 1.2, "align": "right"},
+                    {"key": "n", "label": "Outages", "w": 1, "align": "right"},
+                ],
+                "rows": [
+                    {
+                        "name": x["name"],
+                        "a": _pct(x["availability"]),
+                        "down": x["down_text"],
+                        "n": str(x["outages"]),
+                        "_tone": _tone(x["availability"], 99.5, 98),
+                    }
+                    for x in wservices
+                ],
+            }
+        )
     below = [r for r in av["devices"] + av["services"] if r.get("below_target")]
     if s.get("target") is not None:
         blocks.append({"type": "text", "text": f"Target {s['target']:g}%: " + (f"{len(below)} below it." if below else "everything met it."), "muted": True})
@@ -166,7 +216,7 @@ def _incidents(c: Ctx) -> list[dict]:
     from app import incidents
 
     days = max(1, math.ceil((c.end - c.start).total_seconds() / 86400))
-    found = [i for i in incidents.incidents(c.conn, days=days + 1, now=c.end) if c.start.strftime("%Y-%m-%dT%H:%M:%SZ") <= i["start"] < c.end.strftime("%Y-%m-%dT%H:%M:%SZ")]
+    found = [i for i in incidents.incidents(c.conn, days=days + 1, now=c.end) if c.start.strftime(STAMP) <= i["start"] < c.end.strftime(STAMP)]
     if c.ids is not None:
         found = [i for i in found if any(d in c.ids for d in i["device_ids"])]
     blocks: list[dict] = [{"type": "heading", "text": "Incidents"}]
@@ -177,10 +227,28 @@ def _incidents(c: Ctx) -> list[dict]:
     blocks.append({"type": "text", "text": f"{len(found)} incident{'s' if len(found) != 1 else ''}" + (f", {ongoing} still going on." if ongoing else ", all over.")})
     rows = []
     for i in found[:15]:
-        seconds = (datetime.strptime(i["end"], "%Y-%m-%dT%H:%M:%SZ") - datetime.strptime(i["start"], "%Y-%m-%dT%H:%M:%SZ")).total_seconds()
-        rows.append({"when": _day(i["start"]), "what": i["title"], "dur": reports.duration(seconds) if seconds else "moments", "state": "ongoing" if i["ongoing"] else "over", "_tone": "bad" if i["ongoing"] else ""})
-    blocks.append({"type": "table", "columns": [{"key": "when", "label": "Started", "w": 1.4}, {"key": "what", "label": "What happened", "w": 4}, {"key": "dur", "label": "Lasted", "w": 1.1, "align": "right"},
-                                                {"key": "state", "label": "State", "w": 0.9}], "rows": rows})
+        seconds = (datetime.strptime(i["end"], STAMP) - datetime.strptime(i["start"], STAMP)).total_seconds()
+        rows.append(
+            {
+                "when": _day(i["start"]),
+                "what": i["title"],
+                "dur": reports.duration(seconds) if seconds else "moments",
+                "state": "ongoing" if i["ongoing"] else "over",
+                "_tone": "bad" if i["ongoing"] else "",
+            }
+        )
+    blocks.append(
+        {
+            "type": "table",
+            "columns": [
+                {"key": "when", "label": "Started", "w": 1.4},
+                {"key": "what", "label": "What happened", "w": 4},
+                {"key": "dur", "label": "Lasted", "w": 1.1, "align": "right"},
+                {"key": "state", "label": "State", "w": 0.9},
+            ],
+            "rows": rows,
+        }
+    )
     if len(found) > 15:
         blocks.append({"type": "text", "text": f"{len(found) - 15} more incidents are not listed.", "muted": True})
     return blocks
@@ -193,7 +261,7 @@ def _changes(c: Ctx) -> list[dict]:
     period = "24h" if span <= 24 else "7d" if span <= 168 else "30d"
     only = c.ids
     got = changes.timeline(c.conn, period=period, include_audit=True, limit=1000, now=c.end, only=only)
-    items = [i for i in got["items"] if c.start.strftime("%Y-%m-%dT%H:%M:%SZ") <= i["ts"] < c.end.strftime("%Y-%m-%dT%H:%M:%SZ") and i["category"] != "availability"]
+    items = [i for i in got["items"] if c.start.strftime(STAMP) <= i["ts"] < c.end.strftime(STAMP) and i["category"] != "availability"]
     blocks: list[dict] = [{"type": "heading", "text": "What changed"}]
     if not items:
         blocks.append({"type": "text", "text": "Nothing notable changed in this period."})
@@ -202,9 +270,29 @@ def _changes(c: Ctx) -> list[dict]:
     for i in items:
         counts[i["category"]] = counts.get(i["category"], 0) + 1
     top = max(counts.values())
-    blocks.append({"type": "bars", "title": "By kind", "items": [{"label": got["categories"].get(k, k), "value": v, "max": top, "text": str(v)} for k, v in sorted(counts.items(), key=lambda kv: -kv[1])]})
+    blocks.append(
+        {
+            "type": "bars",
+            "title": "By kind",
+            "items": [
+                {"label": got["categories"].get(k, k), "value": v, "max": top, "text": str(v)}
+                for k, v in sorted(counts.items(), key=lambda kv: -kv[1])
+            ],
+        }
+    )
     rows = [{"when": _day(i["ts"]), "what": (f"{i['device']}: " if i.get("device") else "") + i["text"], "kind": got["categories"].get(i["category"], i["category"])} for i in items[:15]]
-    blocks.append({"type": "table", "title": "The latest", "columns": [{"key": "when", "label": "When", "w": 1.4}, {"key": "what", "label": "What", "w": 4.5}, {"key": "kind", "label": "Kind", "w": 1.3}], "rows": rows})
+    blocks.append(
+        {
+            "type": "table",
+            "title": "The latest",
+            "columns": [
+                {"key": "when", "label": "When", "w": 1.4},
+                {"key": "what", "label": "What", "w": 4.5},
+                {"key": "kind", "label": "Kind", "w": 1.3},
+            ],
+            "rows": rows,
+        }
+    )
     return blocks
 
 
@@ -216,7 +304,17 @@ def _capacity(c: Ctx) -> list[dict]:
     if not items:
         blocks.append({"type": "text", "text": "No monitored disk is on course to fill up."})
         return blocks
-    rows = [{"dev": f["device"], "disk": f["label"] or "disk", "now": f"{f['current']:g}%", "days": f"{f['days_to_full']:g} days", "on": f.get("full_on") or "", "_tone": "bad" if f["days_to_full"] <= 14 else "warn" if f["days_to_full"] <= 60 else ""} for f in items[:12]]
+    rows = [
+        {
+            "dev": f["device"],
+            "disk": f["label"] or "disk",
+            "now": f"{f['current']:g}%",
+            "days": f"{f['days_to_full']:g} days",
+            "on": f.get("full_on") or "",
+            "_tone": "bad" if f["days_to_full"] <= 14 else "warn" if f["days_to_full"] <= 60 else "",
+        }
+        for f in items[:12]
+    ]
     blocks.append({"type": "table", "columns": [{"key": "dev", "label": "Device", "w": 3}, {"key": "disk", "label": "Disk", "w": 1.6}, {"key": "now", "label": "Used now", "w": 1.1, "align": "right"},
                                                 {"key": "days", "label": "Full in", "w": 1.2, "align": "right"}, {"key": "on", "label": "On", "w": 1.4}], "rows": rows})
     return blocks
@@ -230,9 +328,28 @@ def _health(c: Ctx) -> list[dict]:
     if not items:
         blocks.append({"type": "text", "text": "No health reading is past its limit."})
         return blocks
-    rows = [{"dev": p["device"], "what": p["title"] + (f" · {p['label']}" if p["label"] else ""), "val": (f"{p['value']:.0f}{p['unit']}" if p["unit"] else f"{p['value']:g}"), "since": _day(p["since"]) if p.get("since") else "",
-             "_tone": "bad" if p["level"] == "critical" else "warn"} for p in items[:15]]
-    blocks.append({"type": "table", "columns": [{"key": "dev", "label": "Device", "w": 3}, {"key": "what", "label": "Reading", "w": 3}, {"key": "val", "label": "Now", "w": 1, "align": "right"}, {"key": "since", "label": "Since", "w": 1.4}], "rows": rows})
+    rows = [
+        {
+            "dev": p["device"],
+            "what": p["title"] + (f" · {p['label']}" if p["label"] else ""),
+            "val": (f"{p['value']:.0f}{p['unit']}" if p["unit"] else f"{p['value']:g}"),
+            "since": _day(p["since"]) if p.get("since") else "",
+            "_tone": "bad" if p["level"] == "critical" else "warn",
+        }
+        for p in items[:15]
+    ]
+    blocks.append(
+        {
+            "type": "table",
+            "columns": [
+                {"key": "dev", "label": "Device", "w": 3},
+                {"key": "what", "label": "Reading", "w": 3},
+                {"key": "val", "label": "Now", "w": 1, "align": "right"},
+                {"key": "since", "label": "Since", "w": 1.4},
+            ],
+            "rows": rows,
+        }
+    )
     return blocks
 
 
@@ -247,12 +364,43 @@ def _vulnerabilities(c: Ctx) -> list[dict]:
     sev: dict[str, int] = {}
     for f in rows:
         sev[f["severity"]] = sev.get(f["severity"], 0) + 1
-    blocks.append({"type": "tiles", "items": [{"value": str(sev.get(k, 0)), "label": k, "tone": "bad" if k in ("critical", "high") and sev.get(k) else ""} for k in ("critical", "high", "medium", "low")]})
+    blocks.append(
+        {
+            "type": "tiles",
+            "items": [
+                {
+                    "value": str(sev.get(k, 0)),
+                    "label": k,
+                    "tone": "bad" if k in ("critical", "high") and sev.get(k) else "",
+                }
+                for k in ("critical", "high", "medium", "low")
+            ],
+        }
+    )
     worst = [f for f in rows if f["severity"] in ("critical", "high")][:10]
     if worst:
-        blocks.append({"type": "table", "title": "The most serious", "columns": [{"key": "dev", "label": "Device", "w": 2.4}, {"key": "t", "label": "Finding", "w": 4}, {"key": "s", "label": "Severity", "w": 1, "align": "right"},
-                                                                              {"key": "x", "label": "Exploited", "w": 1, "align": "right"}],
-                       "rows": [{"dev": f["device"] or f["host_ip"] or "", "t": f["title"], "s": f["severity"], "x": "yes" if f["exploited"] else "", "_tone": "bad" if f["exploited"] else ""} for f in worst]})
+        blocks.append(
+            {
+                "type": "table",
+                "title": "The most serious",
+                "columns": [
+                    {"key": "dev", "label": "Device", "w": 2.4},
+                    {"key": "t", "label": "Finding", "w": 4},
+                    {"key": "s", "label": "Severity", "w": 1, "align": "right"},
+                    {"key": "x", "label": "Exploited", "w": 1, "align": "right"},
+                ],
+                "rows": [
+                    {
+                        "dev": f["device"] or f["host_ip"] or "",
+                        "t": f["title"],
+                        "s": f["severity"],
+                        "x": "yes" if f["exploited"] else "",
+                        "_tone": "bad" if f["exploited"] else "",
+                    }
+                    for f in worst
+                ],
+            }
+        )
     return blocks
 
 
@@ -271,14 +419,53 @@ def _network(c: Ctx) -> list[dict]:
                          "air": "" if radio["utilization_pct"] is None else f"{radio['utilization_pct']:.0f}%", "sh": "" if advice["networks"] is None else str(advice["networks"]),
                          "tip": f"channel {advice['suggest']['channel']} is quieter" if advice["suggest"] else "", "_tone": "warn" if advice["suggest"] else ""})
     if rows:
-        blocks.append({"type": "table", "title": "Access points", "columns": [{"key": "ap", "label": "Access point", "w": 2.6}, {"key": "radio", "label": "Radio", "w": 1.6}, {"key": "cl", "label": "Clients", "w": 0.9, "align": "right"},
-                       {"key": "air", "label": "Airtime", "w": 0.9, "align": "right"}, {"key": "sh", "label": "Neighbours", "w": 1.1, "align": "right"}, {"key": "tip", "label": "", "w": 2.4}], "rows": rows[:20]})
+        blocks.append(
+            {
+                "type": "table",
+                "title": "Access points",
+                "columns": [
+                    {"key": "ap", "label": "Access point", "w": 2.6},
+                    {"key": "radio", "label": "Radio", "w": 1.6},
+                    {"key": "cl", "label": "Clients", "w": 0.9, "align": "right"},
+                    {"key": "air", "label": "Airtime", "w": 0.9, "align": "right"},
+                    {"key": "sh", "label": "Neighbours", "w": 1.1, "align": "right"},
+                    {"key": "tip", "label": "", "w": 2.4},
+                ],
+                "rows": rows[:20],
+            }
+        )
     wan = []
     for r in c.conn.execute("SELECT device_id, name, up, active, ip FROM node_uplinks ORDER BY device_id, priority IS NULL, priority, name"):
         if c.keep(r["device_id"]):
-            wan.append({"gw": names.get(r["device_id"], ""), "name": r["name"], "state": "down" if r["up"] == 0 else "in use" if r["active"] else "standby" if r["up"] else "unknown", "ip": r["ip"] or "", "_tone": "bad" if r["up"] == 0 else ""})
+            wan.append(
+                {
+                    "gw": names.get(r["device_id"], ""),
+                    "name": r["name"],
+                    "state": "down"
+                    if r["up"] == 0
+                    else "in use"
+                    if r["active"]
+                    else "standby"
+                    if r["up"]
+                    else "unknown",
+                    "ip": r["ip"] or "",
+                    "_tone": "bad" if r["up"] == 0 else "",
+                }
+            )
     if wan:
-        blocks.append({"type": "table", "title": "Internet connections", "columns": [{"key": "gw", "label": "Gateway", "w": 2.6}, {"key": "name", "label": "Connection", "w": 2}, {"key": "state", "label": "State", "w": 1.2}, {"key": "ip", "label": "Address", "w": 1.8}], "rows": wan})
+        blocks.append(
+            {
+                "type": "table",
+                "title": "Internet connections",
+                "columns": [
+                    {"key": "gw", "label": "Gateway", "w": 2.6},
+                    {"key": "name", "label": "Connection", "w": 2},
+                    {"key": "state", "label": "State", "w": 1.2},
+                    {"key": "ip", "label": "Address", "w": 1.8},
+                ],
+                "rows": wan,
+            }
+        )
     if not rows and not wan:
         blocks.append({"type": "text", "text": "No router or access point reports its Wi-Fi channels or internet connections yet.", "muted": True})
     return blocks
@@ -293,15 +480,47 @@ def _devices(c: Ctx) -> list[dict]:
     if types:
         top = max(types.values())
         blocks.append({"type": "bars", "title": "By type", "items": [{"label": k.replace("_", " ").capitalize(), "value": v, "max": top, "text": str(v)} for k, v in list(types.items())[:8]]})
-    new = c.conn.execute(f"SELECT COALESCE(custom_name, hostname, primary_ip) AS n, COALESCE(type_override, device_type, 'unknown') AS t, first_seen FROM devices WHERE {where} AND first_seen >= ? AND first_seen < ? ORDER BY first_seen",
-                         (c.start.strftime("%Y-%m-%dT%H:%M:%SZ"), c.end.strftime("%Y-%m-%dT%H:%M:%SZ"))).fetchall()
+    new = c.conn.execute(
+        f"SELECT COALESCE(custom_name, hostname, primary_ip) AS n, COALESCE(type_override, device_type, 'unknown') AS t, first_seen FROM devices WHERE {where} AND first_seen >= ? AND first_seen < ? ORDER BY first_seen",
+        (c.start.strftime(STAMP), c.end.strftime(STAMP)),
+    ).fetchall()
     if new:
-        blocks.append({"type": "table", "title": f"New in this period ({len(new)})", "columns": [{"key": "n", "label": "Device", "w": 3}, {"key": "t", "label": "Type", "w": 1.5}, {"key": "f", "label": "First seen", "w": 1.5}],
-                       "rows": [{"n": r["n"], "t": r["t"].replace("_", " "), "f": _day(r["first_seen"])} for r in new[:12]]})
-    off = c.conn.execute(f"SELECT COALESCE(custom_name, hostname, primary_ip) AS n, always_on, last_seen FROM devices WHERE {where} AND online = 0 ORDER BY always_on DESC, last_seen DESC LIMIT 12").fetchall()
+        blocks.append(
+            {
+                "type": "table",
+                "title": f"New in this period ({len(new)})",
+                "columns": [
+                    {"key": "n", "label": "Device", "w": 3},
+                    {"key": "t", "label": "Type", "w": 1.5},
+                    {"key": "f", "label": "First seen", "w": 1.5},
+                ],
+                "rows": [{"n": r["n"], "t": r["t"].replace("_", " "), "f": _day(r["first_seen"])} for r in new[:12]],
+            }
+        )
+    off = c.conn.execute(
+        f"SELECT COALESCE(custom_name, hostname, primary_ip) AS n, always_on, last_seen FROM devices WHERE {where} AND online = 0 ORDER BY always_on DESC, last_seen DESC LIMIT 12"
+    ).fetchall()
     if off:
-        blocks.append({"type": "table", "title": "Offline now", "columns": [{"key": "n", "label": "Device", "w": 3}, {"key": "a", "label": "Always on", "w": 1.2}, {"key": "l", "label": "Last seen", "w": 1.5}],
-                       "rows": [{"n": r["n"], "a": "yes" if r["always_on"] else "", "l": _day(r["last_seen"]), "_tone": "warn" if r["always_on"] else ""} for r in off]})
+        blocks.append(
+            {
+                "type": "table",
+                "title": "Offline now",
+                "columns": [
+                    {"key": "n", "label": "Device", "w": 3},
+                    {"key": "a", "label": "Always on", "w": 1.2},
+                    {"key": "l", "label": "Last seen", "w": 1.5},
+                ],
+                "rows": [
+                    {
+                        "n": r["n"],
+                        "a": "yes" if r["always_on"] else "",
+                        "l": _day(r["last_seen"]),
+                        "_tone": "warn" if r["always_on"] else "",
+                    }
+                    for r in off
+                ],
+            }
+        )
     return blocks
 
 
@@ -311,7 +530,7 @@ BUILDERS = {"summary": _summary, "availability": _availability, "incidents": _in
 
 def build(conn, tpl: dict, now: datetime | None = None, period: str | None = None, month: str | None = None, logo: tuple[bytes, str] | None = None) -> dict:
     """The document: {"meta": {...}, "blocks": [...]}. `period` and `month` override the template's period (for "make one now")."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     start, end, words = bounds(period or tpl["period"], now, month)
     ctx = Ctx(conn, tpl, start, end, now)
     blocks: list[dict] = []
@@ -323,7 +542,7 @@ def build(conn, tpl: dict, now: datetime | None = None, period: str | None = Non
             blocks.extend([{"type": "heading", "text": SECTIONS[key].split(" (")[0]}, {"type": "text", "text": "This part could not be made this time.", "muted": True}])
     meta = {"title": tpl["title"], "subtitle": tpl["subtitle"], "prepared_for": tpl["prepared_for"], "period": words, "generated": now.astimezone().strftime("%d %b %Y %H:%M"), "accent": tpl["accent"],
             "footer": tpl["footer"], "show_netlens": tpl["show_netlens"], "logo": logo, "scope": "the selected groups" if tpl["scope"]["type"] == "group" else "the whole network",
-            "start": start.strftime("%Y-%m-%dT%H:%M:%SZ"), "end": end.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            "start": start.strftime(STAMP), "end": end.strftime(STAMP)}
     return {"meta": meta, "blocks": blocks}
 
 
@@ -350,9 +569,10 @@ def render_html(doc: dict) -> str:
     if m.get("logo"):
         data, kind = m["logo"]
         logo = f'<img class="logo" alt="" src="data:{esc(kind)};base64,{base64.b64encode(data).decode()}">'
-    out = [f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{esc(m['title'])} - {esc(m['period'])}</title>
+    out = [
+        f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{esc(m["title"])} - {esc(m["period"])}</title>
 <style>
-:root {{ --accent: {accent}; --ok: {TONES['ok']}; --warn: {TONES['warn']}; --bad: {TONES['bad']}; --muted: #6b7280; --line: #e5e7eb; }}
+:root {{ --accent: {accent}; --ok: {TONES["ok"]}; --warn: {TONES["warn"]}; --bad: {TONES["bad"]}; --muted: #6b7280; --line: #e5e7eb; }}
 * {{ box-sizing: border-box; }}
 body {{ margin: 0; background: #f3f4f6; color: #1c1f24; font: 14px/1.5 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }}
 .page {{ max-width: 860px; margin: 24px auto; background: #fff; padding: 36px 44px; box-shadow: 0 1px 8px rgba(0,0,0,.12); }}
@@ -377,8 +597,9 @@ td {{ padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: to
 .foot {{ margin-top: 32px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; gap: 12px; }}
 @media print {{ body {{ background: #fff; }} .page {{ box-shadow: none; margin: 0; max-width: none; padding: 0; }} h2, table, .tile {{ break-inside: avoid; }} * {{ -webkit-print-color-adjust: exact; print-color-adjust: exact; }} }}
 </style></head><body><div class="page">
-<div class="head">{logo}<div><h1>{esc(m['title'])}</h1>{f'<p class="sub">{esc(m["subtitle"])}</p>' if m['subtitle'] else ''}</div></div>
-<p class="meta">{esc(m['period'])} · {esc(m['scope'])}{(' · prepared for ' + esc(m['prepared_for'])) if m['prepared_for'] else ''} · made {esc(m['generated'])}</p>"""]
+<div class="head">{logo}<div><h1>{esc(m["title"])}</h1>{f'<p class="sub">{esc(m["subtitle"])}</p>' if m["subtitle"] else ""}</div></div>
+<p class="meta">{esc(m["period"])} · {esc(m["scope"])}{(" · prepared for " + esc(m["prepared_for"])) if m["prepared_for"] else ""} · made {esc(m["generated"])}</p>"""
+    ]
     for b in doc["blocks"]:
         t = b["type"]
         if t == "heading":
@@ -390,21 +611,33 @@ td {{ padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: to
         elif t == "score":
             tone = "ok" if b["value"] >= 80 else "warn" if b["value"] >= 50 else "bad"
             circ = 2 * math.pi * 40
-            out.append(f'<div class="score"><svg width="100" height="100" viewBox="0 0 100 100" role="img" aria-label="Health score {b["value"]}"><circle cx="50" cy="50" r="40" fill="none" stroke="#e5e7eb" stroke-width="10"/>'
-                       f'<circle cx="50" cy="50" r="40" fill="none" stroke="{TONES[tone]}" stroke-width="10" stroke-linecap="round" stroke-dasharray="{circ * b["value"] / 100:.1f} {circ:.1f}" transform="rotate(-90 50 50)"/>'
-                       f'<text x="50" y="58" text-anchor="middle" font-size="26" font-weight="700" fill="#1c1f24">{b["value"]}</text></svg>'
-                       f'<div><b class="{tone}">Health is {esc(b["label"])}</b>{(" <span class=muted>(" + esc(b["trend"]) + ")</span>") if b.get("trend") else ""}<br><span class="muted">{esc(b["text"])}</span></div></div>')
+            out.append(
+                f'<div class="score"><svg width="100" height="100" viewBox="0 0 100 100" role="img" aria-label="Health score {b["value"]}"><circle cx="50" cy="50" r="40" fill="none" stroke="#e5e7eb" stroke-width="10"/>'
+                f'<circle cx="50" cy="50" r="40" fill="none" stroke="{TONES[tone]}" stroke-width="10" stroke-linecap="round" stroke-dasharray="{circ * b["value"] / 100:.1f} {circ:.1f}" transform="rotate(-90 50 50)"/>'
+                f'<text x="50" y="58" text-anchor="middle" font-size="26" font-weight="700" fill="#1c1f24">{b["value"]}</text></svg>'
+                f'<div><b class="{tone}">Health is {esc(b["label"])}</b>{(" <span class=muted>(" + esc(b["trend"]) + ")</span>") if b.get("trend") else ""}<br><span class="muted">{esc(b["text"])}</span></div></div>'
+            )
         elif t == "table":
             if b.get("title"):
                 out.append(f"<h3>{esc(b['title'])}</h3>")
             head = "".join(f'<th class="{"r" if c.get("align") == "right" else ""}">{esc(c["label"])}</th>' for c in b["columns"])
-            body = "".join("<tr>" + "".join(f'<td class="{"r" if c.get("align") == "right" else ""} {esc(r.get("_tone", "")) if c["key"] == b["columns"][0]["key"] else ""}">{esc(str(r.get(c["key"], "")))}</td>' for c in b["columns"]) + "</tr>" for r in b["rows"])
+            body = "".join(
+                "<tr>"
+                + "".join(
+                    f'<td class="{"r" if c.get("align") == "right" else ""} {esc(r.get("_tone", "")) if c["key"] == b["columns"][0]["key"] else ""}">{esc(str(r.get(c["key"], "")))}</td>'
+                    for c in b["columns"]
+                )
+                + "</tr>"
+                for r in b["rows"]
+            )
             out.append(f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>")
         elif t == "bars":
             if b.get("title"):
                 out.append(f"<h3>{esc(b['title'])}</h3>")
             for i in b["items"]:
-                out.append(f'<div class="bar"><span>{esc(i["label"])}</span><div class="track"><div class="fill" style="width:{max(2, 100 * i["value"] / (i["max"] or 1)):.0f}%"></div></div><span class="r">{esc(i["text"])}</span></div>')
+                out.append(
+                    f'<div class="bar"><span>{esc(i["label"])}</span><div class="track"><div class="fill" style="width:{max(2, 100 * i["value"] / (i["max"] or 1)):.0f}%"></div></div><span class="r">{esc(i["text"])}</span></div>'
+                )
         elif t == "line":
             out.append(f"<h3>{esc(b['title'])}</h3>" + _svg_line(b))
     foot_right = "Made with Netlens" if m["show_netlens"] else ""
@@ -419,8 +652,14 @@ def _svg_line(b: dict) -> str:
     hi = hi if hi > lo else lo + 1
     x = lambda i: pl + i * (w - pl - pr) / max(1, len(pts) - 1)
     y = lambda v: pt + (1 - (v - lo) / (hi - lo)) * (h_ - pt - pb)
-    grid = "".join(f'<line x1="{pl}" x2="{w - pr}" y1="{y(v):.1f}" y2="{y(v):.1f}" stroke="#e5e7eb"/><text x="{pl - 4}" y="{y(v) + 3:.1f}" text-anchor="end" font-size="10" fill="#6b7280">{v:g}</text>' for v in (lo, (lo + hi) / 2, hi))
-    labels = "".join(f'<text x="{x(i):.1f}" y="{h_ - 6}" text-anchor="{a}" font-size="10" fill="#6b7280">{htmllib.escape(pts[i]["x"])}</text>' for i, a in ((0, "start"), (len(pts) // 2, "middle"), (len(pts) - 1, "end")))
+    grid = "".join(
+        f'<line x1="{pl}" x2="{w - pr}" y1="{y(v):.1f}" y2="{y(v):.1f}" stroke="#e5e7eb"/><text x="{pl - 4}" y="{y(v) + 3:.1f}" text-anchor="end" font-size="10" fill="#6b7280">{v:g}</text>'
+        for v in (lo, (lo + hi) / 2, hi)
+    )
+    labels = "".join(
+        f'<text x="{x(i):.1f}" y="{h_ - 6}" text-anchor="{a}" font-size="10" fill="#6b7280">{htmllib.escape(pts[i]["x"])}</text>'
+        for i, a in ((0, "start"), (len(pts) // 2, "middle"), (len(pts) - 1, "end"))
+    )
     line = " ".join(f"{x(i):.1f},{y(p['y']):.1f}" for i, p in enumerate(pts))
     return f'<svg viewBox="0 0 {w} {h_}" width="100%" role="img">{grid}{labels}<polyline points="{line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/></svg>'
 

@@ -13,10 +13,11 @@ import re
 import secrets
 import sqlite3
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from app import checkstats, maintenance, stats, users
 from app.db import insert_id, utcnow
+from app.stamps import fmt as _iso
 
 MODES = ("view", "status")
 SECTIONS = ("summary", "services", "map", "devices", "uptime", "events")
@@ -34,10 +35,6 @@ _cache: dict = {}
 
 class ShareError(ValueError):
     pass
-
-
-def _iso(moment: datetime) -> str:
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _ids(conn: sqlite3.Connection, value, table: str, what: str) -> list[int]:
@@ -132,8 +129,8 @@ def _valid_from(value) -> str | None:
     except ValueError:
         raise ShareError("the start is a date and time")
     if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return _iso(moment.astimezone(timezone.utc))
+        moment = moment.replace(tzinfo=UTC)
+    return _iso(moment.astimezone(UTC))
 
 
 def _expiry(days) -> str | None:
@@ -141,7 +138,7 @@ def _expiry(days) -> str | None:
         return None
     if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= MAX_DAYS:
         raise ShareError("a link lasts between 1 and 3650 days")
-    return _iso(datetime.now(timezone.utc) + timedelta(days=days))
+    return _iso(datetime.now(UTC) + timedelta(days=days))
 
 
 def _check_name(name) -> str:
@@ -370,7 +367,7 @@ def _uptime(conn: sqlite3.Connection, opts: dict, scope_ids: set[int] | None, se
     core = [r["id"] for r in rows if r["always_on"] and r["id"] in ids]
     use = set(core or ids)
     now = utcnow()
-    since = (datetime.now(timezone.utc) - timedelta(days=days - 1)).strftime("%Y-%m-%dT00")
+    since = (datetime.now(UTC) - timedelta(days=days - 1)).strftime("%Y-%m-%dT00")
     daily: dict[str, list[int]] = {}
     if use and checkstats.current(conn):
         for r in conn.execute("SELECT device_id, substr(hour, 1, 10) AS day, SUM(up) AS u, SUM(n) AS n FROM checks_hourly WHERE hour >= ? GROUP BY device_id, day", (since,)):
@@ -378,7 +375,7 @@ def _uptime(conn: sqlite3.Connection, opts: dict, scope_ids: set[int] | None, se
                 acc = daily.setdefault(r["day"], [0, 0])
                 acc[0] += r["u"] or 0
                 acc[1] += r["n"] or 0
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     series = []
     for k in range(days - 1, -1, -1):
         day = (today - timedelta(days=k)).isoformat()

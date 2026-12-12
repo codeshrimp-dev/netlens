@@ -61,7 +61,15 @@ def ask(body: AskBody, request: Request, conn=Depends(get_conn)) -> dict[str, An
         made = approvals.request(conn, principal, body.action, body.target, label, body.reason)
     except approvals.ApprovalError as exc:
         raise _fail(exc) from None
-    audit.record_by(conn, principal, client_ip(request), "POST", request.url.path, 201, f"Asked for approval to {approvals.ACTIONS[body.action].lower()}{' ' + label if label else ''}: {made['reason']}")
+    audit.record_by(
+        conn,
+        principal,
+        client_ip(request),
+        "POST",
+        request.url.path,
+        201,
+        f"Asked for approval to {approvals.ACTIONS[body.action].lower()}{' ' + label if label else ''}: {made['reason']}",
+    )
     return made
 
 

@@ -4,7 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, field_validator, model_validator
 
-from app.db import connect, get_setting, set_setting
+from app.db import get_setting, opened, set_setting
 
 KEY = "map_default_layout"
 SUFFIX_KEY = "domain_suffix"
@@ -58,18 +58,14 @@ class MapSettingsBody(BaseModel):
 
 @router.get("/map-settings")
 def get_map_settings(request: Request) -> dict:
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         return _view(conn)
-    finally:
-        conn.close()
 
 
 @router.put("/map-settings")
 def put_map_settings(request: Request, body: MapSettingsBody) -> dict:
     """The layout the map opens with in browsers where nobody picked one, and the domain suffix hidden in displayed names."""
-    conn = connect(request.app.state.db_path)
-    try:
+    with opened(request.app.state.db_path) as conn:
         if body.default_layout is not None:
             set_setting(conn, KEY, body.default_layout)
         if body.domain_suffix is not None:
@@ -77,5 +73,3 @@ def put_map_settings(request: Request, body: MapSettingsBody) -> dict:
         if body.show_guests is not None:
             set_setting(conn, GUESTS_KEY, "1" if body.show_guests else "0")
         return _view(conn)
-    finally:
-        conn.close()

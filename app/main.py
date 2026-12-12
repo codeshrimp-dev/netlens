@@ -1,33 +1,128 @@
 """Netlens application entry point."""
 
 import asyncio
-import logging
 import contextlib
+import logging
 import os
 from pathlib import Path
 from typing import Any
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request
-from starlette.requests import HTTPConnection
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-
 from starlette.middleware.gzip import GZipMiddleware
+from starlette.requests import HTTPConnection
 
-from app.api import changelog as changelog_api, dns as dns_api, passive as passive_api, backup as backup_api, backups as backups_api, channels as channels_api, config, devices, events, export, groups as groups_api, hierarchy as hierarchy_api, ignored, maintenance as maintenance_api, mapsettings, sites as sites_api, guest_backups as guest_backups_api, storage as storage_api, features as features_api, reliability as reliability_api, interface as interface_api, traffic as traffic_api, layouts as layouts_api, metrics as metrics_api, plugin_index, plugins, relations, scans, services as services_api, speedtest as speedtest_api, stats as stats_api, dashboard as dashboard_api, netchecks as netchecks_api, configchange as configchange_api, public_share, setup as setup_api, vendor_db as vendor_db_api, shares as shares_api, update as update_api, users as users_api, uptime, wifi, switchports as switchports_api, airspace as airspace_api, tableviews as tableviews_api, alertrules as alertrules_api, reporttemplates as reporttemplates_api, wizard as wizard_api, vault as vault_api, remote as remote_api, timeseries as timeseries_api, monitors as monitors_api, probes as probes_api, central as central_api, database as database_api, syslog as syslog_api, licence as licence_api, ipv6 as ipv6_api, inventory as inventory_api, remediation as remediation_api, escalation as escalation_api, sso as sso_api, siem as siem_api, reports as reports_api, preferences as preferences_api, snoozes as snoozes_api, audit as audit_api, changes as changes_api, insights as insights_api, vulns as vulns_api, cvecheck as cvecheck_api, usage as usage_api, siteview as siteview_api, documentation as documentation_api, inbound as inbound_api, oncall as oncall_api, assistant as assistant_api, mcp as mcp_api, hostprobe as hostprobe_api, analysis as analysis_api, credentials as credentials_api, hosts as hosts_api, ingest as ingest_api, totp as totp_api, sbom as sbom_api, security as security_api, webauthn as webauthn_api, roles as roles_api, tls as tls_api, approvals as approvals_api, recordings as recordings_api, accessreview as accessreview_api, scim as scim_api, linkgroups as linkgroups_api, networks as networks_api
+from app.api import accessreview as accessreview_api
+from app.api import airspace as airspace_api
+from app.api import alertrules as alertrules_api
+from app.api import analysis as analysis_api
+from app.api import approvals as approvals_api
+from app.api import assistant as assistant_api
+from app.api import audit as audit_api
+from app.api import backup as backup_api
+from app.api import backups as backups_api
+from app.api import central as central_api
+from app.api import changelog as changelog_api
+from app.api import changes as changes_api
+from app.api import channels as channels_api
+from app.api import (
+    config,
+    devices,
+    events,
+    export,
+    ignored,
+    mapsettings,
+    plugin_index,
+    plugins,
+    public_share,
+    relations,
+    scans,
+    uptime,
+    wifi,
+)
+from app.api import configchange as configchange_api
+from app.api import credentials as credentials_api
+from app.api import cvecheck as cvecheck_api
+from app.api import dashboard as dashboard_api
+from app.api import database as database_api
+from app.api import dns as dns_api
+from app.api import documentation as documentation_api
+from app.api import escalation as escalation_api
+from app.api import features as features_api
+from app.api import groups as groups_api
+from app.api import guest_backups as guest_backups_api
+from app.api import hierarchy as hierarchy_api
+from app.api import hostprobe as hostprobe_api
+from app.api import hosts as hosts_api
+from app.api import inbound as inbound_api
+from app.api import ingest as ingest_api
+from app.api import insights as insights_api
+from app.api import interface as interface_api
+from app.api import inventory as inventory_api
+from app.api import ipv6 as ipv6_api
+from app.api import layouts as layouts_api
+from app.api import licence as licence_api
+from app.api import linkgroups as linkgroups_api
+from app.api import maintenance as maintenance_api
+from app.api import mcp as mcp_api
+from app.api import metrics as metrics_api
+from app.api import monitors as monitors_api
+from app.api import netchecks as netchecks_api
+from app.api import networks as networks_api
+from app.api import oncall as oncall_api
+from app.api import passive as passive_api
+from app.api import preferences as preferences_api
+from app.api import probes as probes_api
+from app.api import recordings as recordings_api
+from app.api import reliability as reliability_api
+from app.api import remediation as remediation_api
+from app.api import remote as remote_api
+from app.api import reports as reports_api
+from app.api import reporttemplates as reporttemplates_api
+from app.api import roles as roles_api
+from app.api import sbom as sbom_api
+from app.api import scim as scim_api
+from app.api import security as security_api
+from app.api import services as services_api
+from app.api import setup as setup_api
+from app.api import shares as shares_api
+from app.api import siem as siem_api
+from app.api import sites as sites_api
+from app.api import siteview as siteview_api
+from app.api import snoozes as snoozes_api
+from app.api import speedtest as speedtest_api
+from app.api import sso as sso_api
+from app.api import stats as stats_api
+from app.api import storage as storage_api
+from app.api import switchports as switchports_api
+from app.api import syslog as syslog_api
+from app.api import tableviews as tableviews_api
+from app.api import timeseries as timeseries_api
+from app.api import tls as tls_api
+from app.api import totp as totp_api
+from app.api import traffic as traffic_api
+from app.api import update as update_api
+from app.api import usage as usage_api
+from app.api import users as users_api
+from app.api import vault as vault_api
+from app.api import vendor_db as vendor_db_api
+from app.api import vulns as vulns_api
+from app.api import webauthn as webauthn_api
+from app.api import wizard as wizard_api
 from app.api.auth import router as auth_router
 from app.api.terminal import router as terminal_router
 from app.auth import LoginLimiter, identify, require_auth
 from app.config import load_settings
-from app.db import connect, init_db
+from app.db import connect, init_db, opened
 from app.scanner.orchestrator import ScanManager
 from app.scanner.scheduler import scheduler_loop
 from app.security import BodyLimitMiddleware, SecurityHeadersMiddleware
+from app.services import service_loop
 from app.terminal.ssh import SSHBackend
 from app.terminal.telnet import TelnetBackend
-from app.services import service_loop
 from app.version import FROM_ENV, STALE_ENV, VERSION
-
 
 
 async def require_terminal_enabled(conn: HTTPConnection) -> None:
@@ -46,11 +141,8 @@ def _fold_checks(db_path: str) -> None:
     from app import checkstats
 
     try:
-        main = connect(db_path)
-        try:
+        with opened(db_path) as main:
             checkstats.backfill(main)
-        finally:
-            main.close()
     except Exception:  # noqa: BLE001 - until it is done the pages simply use the slower way
         logging.getLogger(__name__).exception("could not build the hourly roll-up of the checks")
 
@@ -61,11 +153,8 @@ def _backfill_graphs(db_path: str) -> None:
     from app import tsdb
 
     try:
-        main = connect(db_path)
-        try:
+        with opened(db_path) as main:
             tsdb.for_path(db_path).backfill(main)
-        finally:
-            main.close()
     except Exception:  # noqa: BLE001 - graphs are a convenience
         logging.getLogger(__name__).exception("could not fill the graphs from the history")
 
@@ -88,7 +177,6 @@ async def lifespan(app: FastAPI):
     conn = connect(app.state.db_path)
     init_db(conn)
     from app import hardening, secpolicy, vault
-
     from app.api.plugins import load_extra_ca
 
     load_extra_ca(conn)          # the certificate authorities the administrator added for plugins
@@ -103,7 +191,8 @@ async def lifespan(app: FastAPI):
         from app import credstore
 
         credstore.migrate_monitors(conn)     # logins typed into health monitors move into the credential store (once)
-        from app.hostmetrics import service as host_metrics, winrm as host_winrm
+        from app.hostmetrics import service as host_metrics
+        from app.hostmetrics import winrm as host_winrm
 
         host_winrm.ALLOW_PLAIN_HTTP = host_metrics.plain_winrm_allowed(conn)          # WinRM over plain http is off unless someone allowed it on purpose
     except Exception:  # noqa: BLE001 - a failed move leaves the monitors as they were
@@ -246,8 +335,6 @@ def create_app(
     @app.exception_handler(OverflowError)
     async def _number_too_large(request, exc):
         """An id or a number that does not fit in the database (more than 63 bits) names nothing: the same answer as for an id that does not exist, not a server error."""
-        from fastapi.responses import JSONResponse
-
         return JSONResponse({"detail": "not found"}, status_code=404)
 
     @app.middleware("http")
@@ -406,8 +493,6 @@ def create_app(
 
     @app.get("/api/health")
     async def health(request: Request):
-        from fastapi.responses import JSONResponse
-
         from app import watchdog
 
         who = identify(request)
@@ -444,7 +529,11 @@ def main() -> None:
     app = create_app(settings, scheduler=True)
     logging.getLogger("netlens").info("Netlens %s started", VERSION)
     if STALE_ENV:
-        logging.getLogger("netlens").warning("The container has NETLENS_VERSION=%s set, but this image is %s. The variable is ignored; remove it from the container or stack settings (Portainer copies it from the old container when you edit one).", FROM_ENV, VERSION)
+        logging.getLogger("netlens").warning(
+            "The container has NETLENS_VERSION=%s set, but this image is %s. The variable is ignored; remove it from the container or stack settings (Portainer copies it from the old container when you edit one).",
+            FROM_ENV,
+            VERSION,
+        )
     from app import tls
 
     options = tls.uvicorn_options(settings.data_dir)

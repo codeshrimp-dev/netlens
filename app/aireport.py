@@ -13,11 +13,12 @@ import json
 import re
 import sqlite3
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app import changes, engineer, incidents, insights, relevance
-from app.db import Error as db_Error, get_setting, set_setting, utcnow
+from app.db import Error as db_Error
+from app.db import get_setting, set_setting, utcnow
 from app.hierarchy import ancestors, device_name, load_hierarchy
 
 PERIODS = {"6h": "the last 6 hours", "24h": "the last 24 hours", "3d": "the last 3 days", "7d": "the last 7 days"}
@@ -42,7 +43,7 @@ def hours_of(period: str) -> int:
 
 
 def _ts(text: str) -> datetime:
-    return datetime.strptime(text, changes.STAMP).replace(tzinfo=timezone.utc)
+    return datetime.strptime(text, changes.STAMP).replace(tzinfo=UTC)
 
 
 def _age(minutes: float) -> str:
@@ -55,7 +56,7 @@ def collect(conn: sqlite3.Connection, period: str = "24h", now: datetime | None 
     `scope` "important": only what happened to the devices marked always-on counts (see app/relevance.py); "all": every device."""
     only = relevance.important_ids(conn) if scope == "important" else None
     period = period if period in PERIODS else "24h"
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     hours = hours_of(period)
     since = (now - timedelta(hours=hours)).strftime(changes.STAMP)
     raw: list[dict[str, Any]] = []
@@ -185,19 +186,37 @@ def _monitoring_findings(conn: sqlite3.Connection, period: str, hours: int, only
         if r["watching"]["devices"] + r["watching"]["services"]:
             outages = r["devices"]["outages"] + r["services"]["outages"]
             if r["meets_target"] is False:
-                out.append({"type": "reliability", "strength": "strong", "ts": now, "devices": [],
-                            "text": f"Availability of the devices that matter was {r['availability']}% in the last {r['days']} days, below the target of {r['target']}% ({outages} outage(s), average recovery {_age((r['mttr_seconds'] or 0) / 60)})."})
+                out.append(
+                    {
+                        "type": "reliability",
+                        "strength": "strong",
+                        "ts": now,
+                        "devices": [],
+                        "text": f"Availability of the devices that matter was {r['availability']}% in the last {r['days']} days, below the target of {r['target']}% ({outages} outage(s), average recovery {_age((r['mttr_seconds'] or 0) / 60)}).",
+                    }
+                )
             elif outages:
                 longest = r["longest"][0] if r["longest"] else None
-                out.append({"type": "reliability", "strength": "info", "ts": now, "devices": [longest["name"]] if longest else [],
-                            "text": f"{outages} outage(s) of the devices and services that matter in the last {r['days']} days, average recovery {_age((r['mttr_seconds'] or 0) / 60)}, availability {r['availability']}% (target {r['target']}%)"
-                                    + (f"; the longest was {longest['name']} ({_age(longest['seconds'] / 60)})." if longest else ".")})
+                out.append(
+                    {
+                        "type": "reliability",
+                        "strength": "info",
+                        "ts": now,
+                        "devices": [longest["name"]] if longest else [],
+                        "text": f"{outages} outage(s) of the devices and services that matter in the last {r['days']} days, average recovery {_age((r['mttr_seconds'] or 0) / 60)}, availability {r['availability']}% (target {r['target']}%)"
+                        + (
+                            f"; the longest was {longest['name']} ({_age(longest['seconds'] / 60)})."
+                            if longest
+                            else "."
+                        ),
+                    }
+                )
     except Exception:  # noqa: BLE001
         pass
     try:
         from app import stats
 
-        since = (datetime.now(timezone.utc) - timedelta(hours=min(hours, 24))).strftime(changes.STAMP)
+        since = (datetime.now(UTC) - timedelta(hours=min(hours, 24))).strftime(changes.STAMP)
         names = {r["id"]: r["name"] for r in conn.execute("SELECT id, COALESCE(custom_name, hostname, primary_ip) AS name FROM devices WHERE always_on = 1")}
         flapping = [names[d] for d, n in stats._flaps(conn, since).items() if d in names and n >= stats.FLAP_TRANSITIONS and (only is None or d in only)]
         if flapping:

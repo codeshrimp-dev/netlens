@@ -11,12 +11,11 @@ import base64
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import asyncssh
 
 from app import sshroute
-
 from app.hostmetrics.snmp import MAX_INTERFACES, SKIP_MOUNTS, _delta
 
 # One round trip. Plain sh syntax only (the login shell may be anything); the command ends with a marker so a cut-off is noticed.
@@ -136,7 +135,7 @@ def parse_windows(text: str, state: dict, now: float | None = None) -> tuple[lis
     if isinstance(boot, str):
         try:
             started = datetime.fromisoformat(boot.replace("Z", "+00:00"))
-            points.append(("uptime_s", "", max(0.0, now - started.astimezone(timezone.utc).timestamp()), "s"))
+            points.append(("uptime_s", "", max(0.0, now - started.astimezone(UTC).timestamp()), "s"))
             found.append("uptime")
         except ValueError:
             pass
@@ -207,7 +206,11 @@ def parse_windows(text: str, state: dict, now: float | None = None) -> tuple[lis
             points.append(("service_stopped", name[:60], 1.0, "state"))
         found.append("services")
     if not points and problems:
-        raise SshError("Windows refused the readings: " + "; ".join(problems[:3]) + ". Make the account a member of the local Administrators group, or of Performance Monitor Users (see the setup notes).")
+        raise SshError(
+            "Windows refused the readings: "
+            + "; ".join(problems[:3])
+            + ". Make the account a member of the local Administrators group, or of Performance Monitor Users (see the setup notes)."
+        )
     return points, found
 
 
@@ -229,7 +232,7 @@ WIN_DISK_LEVEL = {"healthy": 0, "warning": 1, "unhealthy": 2}
 
 def parse_mdstat(lines: list[str]) -> list[tuple]:
     """Linux software RAID: 0 for a complete array, 1 when a member is missing or failed, 2 when the array is not active."""
-    out, name, state_line = [], None, ""
+    out, name = [], None
     arrays: dict[str, dict] = {}
     for line in lines:
         m = re.match(r"^(md\d+)\s*:\s*(\S+)\s+(.*)$", line)

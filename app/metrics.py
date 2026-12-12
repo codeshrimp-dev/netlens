@@ -137,8 +137,20 @@ def render_metrics(conn: sqlite3.Connection, now: str | None = None, scan_runnin
         out.sample("netlens_sites_unmatched", st["unmatched"], "Enabled proxy sites that Netlens could not tie to a device or container")
         out.sample("netlens_sites_down", st["down"], "Sites whose check fails (a server error or no answer)")
         for cert in sites.certificates(conn):
-            out.sample("netlens_certificate_expires_timestamp_seconds", _ts(cert["expires"]), "When a certificate used by a reverse proxy site ends", certificate=cert["name"], proxy=cert["proxy"] or "")
-            out.sample("netlens_certificate_days_left", cert["days"], "Days until a certificate used by a reverse proxy site ends (negative: expired)", certificate=cert["name"], proxy=cert["proxy"] or "")
+            out.sample(
+                "netlens_certificate_expires_timestamp_seconds",
+                _ts(cert["expires"]),
+                "When a certificate used by a reverse proxy site ends",
+                certificate=cert["name"],
+                proxy=cert["proxy"] or "",
+            )
+            out.sample(
+                "netlens_certificate_days_left",
+                cert["days"],
+                "Days until a certificate used by a reverse proxy site ends (negative: expired)",
+                certificate=cert["name"],
+                proxy=cert["proxy"] or "",
+            )
 
     gb = doc.get("guest_backups") or {}
     if gb.get("configured"):

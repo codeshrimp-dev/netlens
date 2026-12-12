@@ -11,7 +11,6 @@ import json
 import sys
 from pathlib import Path
 
-
 LIB = Path(__file__).resolve().parent / "lib"      # netlens_http and friends: what a plugin may import from Netlens
 
 
@@ -55,8 +54,11 @@ def main() -> int:
             import netlens_http
 
             hosts = netlens_http.cleartext_logins()
-            if hosts:                                                  # the admin should know before the plugin runs for months
-                result = {**result, "message": f"{result.get('message') or 'Connected.'} Note: the login was sent over plain http, which anybody on the network path can read. Use https if the device offers it."}
+            if hosts:  # the admin should know before the plugin runs for months
+                result = {
+                    **result,
+                    "message": f"{result.get('message') or 'Connected.'} Note: the login was sent over plain http, which anybody on the network path can read. Use https if the device offers it.",
+                }
         payload = {"ok": True, "result": result}
     except BaseException as exc:  # noqa: BLE001 - everything the plugin raises is reported, not crashed on
         payload = {

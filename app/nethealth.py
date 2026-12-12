@@ -11,7 +11,8 @@ import asyncio
 import json
 import logging
 import sqlite3
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from app.db import add_event, get_setting, set_setting, utcnow
 

@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.hierarchy import ancestors, children_map, device_name, load_hierarchy
+from app.stamps import STAMP
+from app.stamps import parse as _ts
 
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 MAX_HOURS = 72
 SUSPECTS = 8
 
@@ -39,10 +40,6 @@ NOT_A_CHANGE = re.compile(r"/(run|ping|trace|wake|scan|scans|login|logout|anchor
 DEVICE_PATH = re.compile(r"^/api/devices/(\d+)(?:/|$)")
 
 
-def _ts(text: str) -> datetime:
-    return datetime.strptime(text, STAMP).replace(tzinfo=timezone.utc)
-
-
 def _before(minutes: float) -> str:
     minutes = max(0, round(minutes))
     if minutes < 2:
@@ -55,14 +52,14 @@ def _before(minutes: float) -> str:
 
 def outages(conn: sqlite3.Connection, device_id: int, limit: int = 10, days: int = 30, now: datetime | None = None) -> list[str]:
     """When the device went offline (a stamp each), newest first."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     since = (now - timedelta(days=days)).strftime(STAMP)
     return [r[0] for r in conn.execute("SELECT ts FROM events WHERE device_id = ? AND kind = 'device_offline' AND ts >= ? ORDER BY id DESC LIMIT ?", (device_id, since, limit))]
 
 
 def before(conn: sqlite3.Connection, device_id: int, at: str | None = None, hours: float = 6, now: datetime | None = None) -> dict[str, Any] | None:
     """The suspects for an outage of `device_id` at `at` (a stamp; the latest outage when None). None when the device does not exist."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     devices, tree = load_hierarchy(conn)
     if device_id not in devices:
         return None
@@ -148,22 +145,43 @@ def impact(conn: sqlite3.Connection, device_id: int, now: datetime | None = None
                         "always_on": bool(info[i]["always_on"]) if i in info else False, "children": len(kids.get(i, []))}
                        for i in sorted(nxt, key=lambda i: device_name(devices[i]).lower())])
         frontier = nxt
-    below = seen - {device_id}
     hosts = seen
     marks = ",".join("?" * len(hosts))
-    guests = [{"name": r["name"], "kind": r["kind"], "state": r["status"], "host": device_name(devices[r["host_device_id"]])}
-              for r in conn.execute(f"SELECT name, kind, status, host_device_id FROM hypervisor_guests WHERE device_id IS NULL AND host_device_id IN ({marks}) AND kind NOT IN ('qemu', 'vm') ORDER BY LOWER(name)", tuple(hosts))]
+    guests = [
+        {"name": r["name"], "kind": r["kind"], "state": r["status"], "host": device_name(devices[r["host_device_id"]])}
+        for r in conn.execute(
+            f"SELECT name, kind, status, host_device_id FROM hypervisor_guests WHERE device_id IS NULL AND host_device_id IN ({marks}) AND kind NOT IN ('qemu', 'vm') ORDER BY LOWER(name)",
+            tuple(hosts),
+        )
+    ]
     services = [{"name": r["name"], "device": device_name(devices[r["device_id"]]), "up": None if r["last_up"] is None else bool(r["last_up"])}
                 for r in conn.execute(f"SELECT name, device_id, last_up FROM service_checks WHERE enabled = 1 AND device_id IN ({marks}) ORDER BY LOWER(name)", tuple(hosts))]
     flat = [d for level in levels for d in level]
     core = [d for d in flat if d["always_on"]]
     parent = tree.get(device_id)
     summary = _summary(device_name(devices[device_id]), len(flat), len(levels), core, guests, services)
-    return {"device_id": device_id, "device": device_name(devices[device_id]), "type": _kind(info[device_id]) if device_id in info else "device",
-            "plugged_into": device_name(devices[parent.parent_id]) if parent and parent.parent_id in devices else None,
-            "total": len(flat), "depth": len(levels), "levels": levels, "guests": guests, "services": services, "always_on_count": len(core),
-            "already_offline": sum(1 for d in flat if not d["online"]), "risk": "none" if not (flat or guests or services) else "high" if len(core) >= 3 or len(flat) >= 10 else "medium" if core or len(flat) >= 3 else "low",
-            "summary": summary, "note": "Worked out from the network layout as Netlens knows it today; a device with a second way to the network may stay reachable."}
+    return {
+        "device_id": device_id,
+        "device": device_name(devices[device_id]),
+        "type": _kind(info[device_id]) if device_id in info else "device",
+        "plugged_into": device_name(devices[parent.parent_id]) if parent and parent.parent_id in devices else None,
+        "total": len(flat),
+        "depth": len(levels),
+        "levels": levels,
+        "guests": guests,
+        "services": services,
+        "always_on_count": len(core),
+        "already_offline": sum(1 for d in flat if not d["online"]),
+        "risk": "none"
+        if not (flat or guests or services)
+        else "high"
+        if len(core) >= 3 or len(flat) >= 10
+        else "medium"
+        if core or len(flat) >= 3
+        else "low",
+        "summary": summary,
+        "note": "Worked out from the network layout as Netlens knows it today; a device with a second way to the network may stay reachable.",
+    }
 
 
 def _summary(name: str, devices: int, depth: int, core: list, guests: list, services: list) -> str:

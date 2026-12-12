@@ -16,7 +16,9 @@ from app.db import ago, utcnow
 RETENTION_DAYS = 365
 MAX_ROWS = 50000
 # what is not worth a line: personal preferences, probes reporting with their token, the browser's own speed test, the terminal protocol
-SKIP = re.compile(r"^/api/(login|logout|me/totp/(confirm|disable|recovery)|me/preferences|dashboard/layout|probe/(push|relay)|speedtest/(up|down|ping|browser)|devices/\d+/(ping|trace)|insights/(ask|identify|model-check|incidents/\d+/words)|hostprobe/(ca|settings)$|credentials(/[0-9a-f]+)?$|tls(/(self-signed|upload|restart))?$|vault/kms/(rewrap|finish)$|cert-login$|recordings/\d+$|access-review/(pack|complete|verify)$|scim(/token)?$|approvals(/\d+/(decide|cancel))?$|hosts/(apply|settings)$|devices/\d+/hostprobe/(run|diagnose|install)$|analysis/\d+/send$)")
+SKIP = re.compile(
+    r"^/api/(login|logout|me/totp/(confirm|disable|recovery)|me/preferences|dashboard/layout|probe/(push|relay)|speedtest/(up|down|ping|browser)|devices/\d+/(ping|trace)|insights/(ask|identify|model-check|incidents/\d+/words)|hostprobe/(ca|settings)$|credentials(/[0-9a-f]+)?$|tls(/(self-signed|upload|restart))?$|vault/kms/(rewrap|finish)$|cert-login$|recordings/\d+$|access-review/(pack|complete|verify)$|scim(/token)?$|approvals(/\d+/(decide|cancel))?$|hosts/(apply|settings)$|devices/\d+/hostprobe/(run|diagnose|install)$|analysis/\d+/send$)"
+)
 
 # (method, path regex, sentence). {0}, {1}... are the groups; a device id becomes the device's name.
 PATTERNS: list[tuple[str, str, str]] = [
@@ -153,9 +155,7 @@ def log_request(conn: sqlite3.Connection, principal, ip: str, method: str, path:
 
 
 def prune(conn: sqlite3.Connection) -> None:
-    from app import dbmaint
-
-    from app import auditchain
+    from app import auditchain, dbmaint
 
     auditchain.prune(conn, ago(days=dbmaint.days(conn, "audit_days")), MAX_ROWS)
 

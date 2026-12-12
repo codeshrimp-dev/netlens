@@ -13,11 +13,13 @@ import logging
 import re
 import socket
 import sqlite3
-from datetime import datetime, timezone
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
 from app import licence
 from app.db import get_setting, set_setting
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 KEY = "siem.policy"
@@ -37,8 +39,15 @@ def get_policy(conn: sqlite3.Connection) -> dict[str, Any]:
         doc = json.loads(get_setting(conn, KEY) or "{}")
     except ValueError:
         doc = {}
-    return {"enabled": bool(doc.get("enabled")), "host": str(doc.get("host") or ""), "port": int(doc.get("port") or 514), "protocol": doc.get("protocol") if doc.get("protocol") in ("udp", "tcp") else "udp",
-            "facility": doc.get("facility") if doc.get("facility") in FACILITIES else "local0", "send_events": doc.get("send_events", True) is not False, "send_audit": doc.get("send_audit", True) is not False}
+    return {
+        "enabled": bool(doc.get("enabled")),
+        "host": str(doc.get("host") or ""),
+        "port": int(doc.get("port") or 514),
+        "protocol": doc.get("protocol") if doc.get("protocol") in ("udp", "tcp") else "udp",
+        "facility": doc.get("facility") if doc.get("facility") in FACILITIES else "local0",
+        "send_events": doc.get("send_events", True) is not False,
+        "send_audit": doc.get("send_audit", True) is not False,
+    }
 
 
 def save_policy(conn: sqlite3.Connection, data: dict) -> dict[str, Any]:
@@ -98,7 +107,18 @@ def pending(conn: sqlite3.Connection, policy: dict) -> tuple[list[str], dict[str
             last = str(top)
         for e in conn.execute("SELECT e.id, e.ts, e.kind, e.detail, e.maintenance, COALESCE(d.custom_name, d.hostname, d.primary_ip) AS device FROM events e LEFT JOIN devices d ON d.id = e.device_id "
                               "WHERE e.id > ? ORDER BY e.id LIMIT ?", (int(last), BATCH)):
-            out.append(format_message(policy["facility"], severity(e["kind"]), e["ts"], "netlens", "EVENT", {"kind": e["kind"], "device": e["device"], "maintenance": e["maintenance"]}, e["detail"] or e["kind"], host))
+            out.append(
+                format_message(
+                    policy["facility"],
+                    severity(e["kind"]),
+                    e["ts"],
+                    "netlens",
+                    "EVENT",
+                    {"kind": e["kind"], "device": e["device"], "maintenance": e["maintenance"]},
+                    e["detail"] or e["kind"],
+                    host,
+                )
+            )
             cursors[CURSOR_EVENTS] = e["id"]
     if policy["send_audit"]:
         last = get_setting(conn, CURSOR_AUDIT)
@@ -107,7 +127,25 @@ def pending(conn: sqlite3.Connection, policy: dict) -> tuple[list[str], dict[str
             set_setting(conn, CURSOR_AUDIT, str(top))
             last = str(top)
         for a in conn.execute("SELECT id, ts, user, role, ip, method, path, status, action FROM audit_log WHERE id > ? ORDER BY id LIMIT ?", (int(last), BATCH)):
-            out.append(format_message(policy["facility"], 6 if a["status"] < 400 else 4, a["ts"], "netlens", "AUDIT", {"user": a["user"], "role": a["role"], "src": a["ip"], "method": a["method"], "path": a["path"], "status": a["status"]}, a["action"], host))
+            out.append(
+                format_message(
+                    policy["facility"],
+                    6 if a["status"] < 400 else 4,
+                    a["ts"],
+                    "netlens",
+                    "AUDIT",
+                    {
+                        "user": a["user"],
+                        "role": a["role"],
+                        "src": a["ip"],
+                        "method": a["method"],
+                        "path": a["path"],
+                        "status": a["status"],
+                    },
+                    a["action"],
+                    host,
+                )
+            )
             cursors[CURSOR_AUDIT] = a["id"]
     return out, cursors
 
@@ -133,7 +171,7 @@ def run_once(conn: sqlite3.Connection, sender: Callable[[dict, list[str]], None]
     messages, cursors = pending(conn, policy)
     if not messages:
         return 0
-    stamp = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = (now or datetime.now(UTC)).strftime(STAMP)
     try:
         sender(policy, messages)
     except SiemError as exc:
@@ -149,7 +187,7 @@ def test_message(conn: sqlite3.Connection, sender: Callable[[dict, list[str]], N
     policy = get_policy(conn)
     if not policy["host"]:
         raise SiemError("enter the address of the syslog server first")
-    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ts = datetime.now(UTC).strftime(STAMP)
     sender(policy, [format_message(policy["facility"], 6, ts, "netlens", "TEST", {"kind": "test"}, "Netlens log forwarding test", socket.gethostname().split(".")[0] or "netlens")])
 
 

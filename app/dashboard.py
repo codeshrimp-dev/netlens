@@ -3,9 +3,10 @@ import json
 import re
 import sqlite3
 
+from app import checkstats, speedtest
+from app import sites as sites_mod
 from app.maintenance import covered
 from app.stats import _ago, _pct, utcnow
-from app import checkstats, sites as sites_mod, speedtest
 
 
 def _site_vuln_attention(conn: sqlite3.Connection) -> list[dict]:
@@ -17,7 +18,13 @@ def _site_vuln_attention(conn: sqlite3.Connection) -> list[dict]:
         p = probes.present(conn, r)
         crit = (p["vulns"].get("counts") or {}).get("critical", 0) if p["vulns"].get("configured") and not p["locked"] else 0
         if crit:
-            out.append({"level": "bad", "text": f"{p['customer'] + ' / ' if p['customer'] else ''}{p['name']}: {crit} critical vulnerabilit{'ies' if crit != 1 else 'y'}", "href": f"#/remote-sites?id={p['id']}"})
+            out.append(
+                {
+                    "level": "bad",
+                    "text": f"{p['customer'] + ' / ' if p['customer'] else ''}{p['name']}: {crit} critical vulnerabilit{'ies' if crit != 1 else 'y'}",
+                    "href": f"#/remote-sites?id={p['id']}",
+                }
+            )
     return out
 
 
@@ -122,8 +129,12 @@ def _attention(s: dict, certs: list[dict], login_failed: int, down: list[str], c
             behind_root.setdefault(dev["behind"], []).append(dev)
     for root, kids in sorted(behind_root.items()):
         names_ = [k["name"] or f"device {k['id']}" for k in kids]
-        add("bad", f"{kids[0].get('behind_name') or 'A device'} is not answering, so {len(kids)} always-on device{'s' if len(kids) != 1 else ''} behind it cannot be reached: {', '.join(names_[:3])}{'…' if len(names_) > 3 else ''}",
-            f"#/device/{root}", f"device:{root}")
+        add(
+            "bad",
+            f"{kids[0].get('behind_name') or 'A device'} is not answering, so {len(kids)} always-on device{'s' if len(kids) != 1 else ''} behind it cannot be reached: {', '.join(names_[:3])}{'…' if len(names_) > 3 else ''}",
+            f"#/device/{root}",
+            f"device:{root}",
+        )
     core_down = shown_down
     for dev in (core_down or [])[:3]:
         add("bad", f"{dev['name']} should always be online but is not answering", f"#/device/{dev['id']}", f"device:{dev['id']}")
@@ -134,7 +145,11 @@ def _attention(s: dict, certs: list[dict], login_failed: int, down: list[str], c
     if core_flap:     # the always-on devices are the ones that matter; a phone or tablet flapping is only worth a note
         add("warn", f"{core_flap} always-on device{'s' if core_flap != 1 else ''} keep going up and down", "#/uptime?focus=problems")
     if other_flap > 0:
-        add("warn" if not core_flap and not (s.get("core") or {}).get("devices") else "info", f"{other_flap} other device{'s' if other_flap != 1 else ''} keep going up and down", "#/uptime?focus=problems")
+        add(
+            "warn" if not core_flap and not (s.get("core") or {}).get("devices") else "info",
+            f"{other_flap} other device{'s' if other_flap != 1 else ''} keep going up and down",
+            "#/uptime?focus=problems",
+        )
     if s["devices"]["unknown"]:
         add("info", f"{s['devices']['unknown']} device{'s' if s['devices']['unknown'] != 1 else ''} not marked as known yet", "#/devices?trusted=false")
     if s["dns"]["conflicts"]:
@@ -170,12 +185,21 @@ def _attention(s: dict, certs: list[dict], login_failed: int, down: list[str], c
     if lg.get("down"):
         add("bad", f"{lg['down']} bonded connection{'s' if lg['down'] != 1 else ''} lost every link", f"#/device/{lg['first_host']}/network/linkgroups" if lg.get("first_host") else "#/devices")
     if lg.get("degraded"):
-        add("warn", f"{lg['degraded']} bonded connection{'s' if lg['degraded'] != 1 else ''} lost a link (the host is still reachable)", f"#/device/{lg['first_host']}/network/linkgroups" if lg.get("first_host") else "#/devices")
+        add(
+            "warn",
+            f"{lg['degraded']} bonded connection{'s' if lg['degraded'] != 1 else ''} lost a link (the host is still reachable)",
+            f"#/device/{lg['first_host']}/network/linkgroups" if lg.get("first_host") else "#/devices",
+        )
     vu = s.get("vulns") or {}
     if vu.get("allowed") and vu.get("configured"):
         crit = (vu.get("counts") or {}).get("critical", 0)
         if crit:
-            add("bad", f"{crit} critical vulnerabilit{'ies' if crit != 1 else 'y'}" + (f", {vu['exploited']} known to be exploited" if vu.get("exploited") else ""), "#/vulnerabilities?severity=critical")
+            add(
+                "bad",
+                f"{crit} critical vulnerabilit{'ies' if crit != 1 else 'y'}"
+                + (f", {vu['exploited']} known to be exploited" if vu.get("exploited") else ""),
+                "#/vulnerabilities?severity=critical",
+            )
         elif vu.get("exploited"):
             add("warn", f"{vu['exploited']} vulnerabilit{'ies' if vu['exploited'] != 1 else 'y'} known to be exploited", "#/vulnerabilities?exploited=1")
     rm = s.get("remediation") or {}
@@ -197,7 +221,8 @@ def _attention(s: dict, certs: list[dict], login_failed: int, down: list[str], c
 
 def _extra_attention(conn: sqlite3.Connection) -> list[dict]:
     """What the summary does not hold: a key that cannot be read, a host reading past its limit, a disk that fills up, a remote site in trouble."""
-    from app import forecast, probes as probes_mod, vault
+    from app import forecast, vault
+    from app import probes as probes_mod
     from app.hostmetrics import service as host_monitors
 
     out: list[dict] = []
@@ -230,7 +255,13 @@ def _extra_attention(conn: sqlite3.Connection) -> list[dict]:
             import os
 
             if os.environ.get("NETLENS_TOKEN", "").strip():
-                out.append({"level": "warn", "text": "The access token (NETLENS_TOKEN) still signs in as administrator without a second factor: remove it from the container's environment", "href": "#/settings/security"})
+                out.append(
+                    {
+                        "level": "warn",
+                        "text": "The access token (NETLENS_TOKEN) still signs in as administrator without a second factor: remove it from the container's environment",
+                        "href": "#/settings/security",
+                    }
+                )
     except Exception:  # noqa: BLE001 - a warning must never break the dashboard
         pass
 
@@ -245,16 +276,26 @@ def _extra_attention(conn: sqlite3.Connection) -> list[dict]:
     if licence.allows(conn, "agents"):
         for p in ingest.problems(conn):          # a collector that stopped sending, a certificate that is about to end
             out.append({"level": "warn", "text": p["text"], "href": "#/settings/ingest", "snooze": f"agent:{p['agent_id']}"})
-    from app import approvals, auditchain, credstore
-
-    from app import accessreview, secpolicy as _sp
+    from app import accessreview, approvals, auditchain, credstore
+    from app import secpolicy as _sp
 
     days = _sp.get(conn)["review_days"]
     if days:
         done = accessreview.last_review(conn)
         age = accessreview._days_since(done["at"], __import__("datetime").datetime.now(__import__("datetime").timezone.utc)) if done else None
         if age is None or age >= days:
-            out.append({"level": "warn", "text": ("The access review has never been done" if done is None else f"The last access review was {age} days ago") + f" (due every {days} days)", "href": "#/settings/accessreview"})
+            out.append(
+                {
+                    "level": "warn",
+                    "text": (
+                        "The access review has never been done"
+                        if done is None
+                        else f"The last access review was {age} days ago"
+                    )
+                    + f" (due every {days} days)",
+                    "href": "#/settings/accessreview",
+                }
+            )
     waiting = approvals.waiting_count(conn)
     if waiting:
         out.append({"level": "warn", "text": f"{waiting} approval request{'s' if waiting != 1 else ''} waiting for an administrator", "href": "#/settings/approvals"})
@@ -317,8 +358,16 @@ def build(conn: sqlite3.Connection, s: dict, now: str | None = None) -> dict:
     ]
     from app import rootcause
 
-    behind = rootcause.unreachable(conn)               # offline devices behind another offline device: one cause, not a list of separate outages
-    core_down = [{"id": r["id"], "name": names.get(r["id"]), "behind": behind.get(r["id"]), "behind_name": names.get(behind.get(r["id"]))} for r in conn.execute("SELECT id FROM devices WHERE always_on = 1 AND online = 0 ORDER BY id")]
+    behind = rootcause.unreachable(conn)  # offline devices behind another offline device: one cause, not a list of separate outages
+    core_down = [
+        {
+            "id": r["id"],
+            "name": names.get(r["id"]),
+            "behind": behind.get(r["id"]),
+            "behind_name": names.get(behind.get(r["id"])),
+        }
+        for r in conn.execute("SELECT id FROM devices WHERE always_on = 1 AND online = 0 ORDER BY id")
+    ]
     since = _ago(now, days=14)[:10]
     trend = [{"day": r["day"], "devices": r["devices"], "online": r["online"], "events": r["events"]}
              for r in conn.execute("SELECT day, devices, online, events FROM stats_daily WHERE day >= ? ORDER BY day", (since,))]
@@ -333,15 +382,25 @@ def build(conn: sqlite3.Connection, s: dict, now: str | None = None) -> dict:
         "summary": s,
         "devices_uptime": uptime,
         "service_checks": _services(conn, now)["checks"],
-        "attention": sorted(_attention(s, certs, login_failed, down, core_down, down_checks, _tiers(conn)) + _network_attention(conn) + _router_attention(conn) + _config_attention(conn) + _site_vuln_attention(conn) + _llm_attention(conn)
-                            + _extra_attention(conn), key=lambda i: {"bad": 0, "warn": 1}.get(i["level"], 2)),
+        "attention": sorted(
+            _attention(s, certs, login_failed, down, core_down, down_checks, _tiers(conn))
+            + _network_attention(conn)
+            + _router_attention(conn)
+            + _config_attention(conn)
+            + _site_vuln_attention(conn)
+            + _llm_attention(conn)
+            + _extra_attention(conn),
+            key=lambda i: {"bad": 0, "warn": 1}.get(i["level"], 2),
+        ),
         "events": events,
         "services_down": down,
         "login_failed_24h": login_failed,
         "worst": worst,
         "trend": trend,
         "new_devices": new_devices,
-        "certificates": [{"name": c["name"], "proxy": c["proxy"], "days": c["days"], "expires": c["expires"]} for c in certs[:5]],
+        "certificates": [
+            {"name": c["name"], "proxy": c["proxy"], "days": c["days"], "expires": c["expires"]} for c in certs[:5]
+        ],
         "maintenance": len(covered(conn)),
         "speed": speedtest.latest(conn, "internet"),
     }

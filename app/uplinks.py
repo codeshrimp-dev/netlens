@@ -26,9 +26,25 @@ def record(conn: sqlite3.Connection, plugin_id: str, data: dict, now: str | None
         before = {r["name"]: dict(r) for r in conn.execute("SELECT * FROM node_uplinks WHERE device_id = ? AND plugin_id = ?", (device_id, plugin_id))}
         conn.execute("DELETE FROM node_uplinks WHERE device_id = ? AND plugin_id = ?", (device_id, plugin_id))
         for c in up["connections"]:
-            conn.execute("INSERT INTO node_uplinks (device_id, name, plugin_id, mode, interface, up, active, ip, gateway, weight, priority, latency_ms, loss_pct, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                         (device_id, c["name"], plugin_id, up["mode"], c["interface"], None if c["up"] is None else int(c["up"]), None if c["active"] is None else int(c["active"]),
-                          c["ip"], c["gateway"], c["weight"], c["priority"], c["latency_ms"], c["loss_pct"], now))
+            conn.execute(
+                "INSERT INTO node_uplinks (device_id, name, plugin_id, mode, interface, up, active, ip, gateway, weight, priority, latency_ms, loss_pct, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    device_id,
+                    c["name"],
+                    plugin_id,
+                    up["mode"],
+                    c["interface"],
+                    None if c["up"] is None else int(c["up"]),
+                    None if c["active"] is None else int(c["active"]),
+                    c["ip"],
+                    c["gateway"],
+                    c["weight"],
+                    c["priority"],
+                    c["latency_ms"],
+                    c["loss_pct"],
+                    now,
+                ),
+            )
             stored += 1
         if not before:
             continue                                   # the first sync tells nothing about a change
@@ -37,7 +53,14 @@ def record(conn: sqlite3.Connection, plugin_id: str, data: dict, now: str | None
             old = before.get(c["name"])
             if old is None or c["up"] is None or old["up"] is None or bool(old["up"]) == c["up"]:
                 continue
-            add_event(conn, "uplink_up" if c["up"] else "uplink_down", f"{who}: {c['name']} {'is back' if c['up'] else 'went down'}", device_id=device_id, now=now, subject=f"uplink:{device_id}:{c['name']}")
+            add_event(
+                conn,
+                "uplink_up" if c["up"] else "uplink_down",
+                f"{who}: {c['name']} {'is back' if c['up'] else 'went down'}",
+                device_id=device_id,
+                now=now,
+                subject=f"uplink:{device_id}:{c['name']}",
+            )
             events += 1
         was = next((n for n, r in before.items() if r["active"]), None)
         now_active = next((c["name"] for c in up["connections"] if c["active"]), None)
@@ -79,7 +102,14 @@ def attention(conn: sqlite3.Connection) -> list[dict]:
         down = [r["name"] for r in rows if r["up"] is False]
         if down:
             left = sum(1 for r in rows if r["up"])
-            out.append({"level": "bad" if not left else "warn", "text": f"{name}: internet connection {', '.join(down)} is down" + (f" ({left} of {len(rows)} still up)" if left else " (no connection left)"), "href": href})
+            out.append(
+                {
+                    "level": "bad" if not left else "warn",
+                    "text": f"{name}: internet connection {', '.join(down)} is down"
+                    + (f" ({left} of {len(rows)} still up)" if left else " (no connection left)"),
+                    "href": href,
+                }
+            )
         elif info["mode"] == "failover":
             priorities = [x["priority"] for x in rows if x["priority"] is not None]
             backup = [r["name"] for r in rows if r["active"] and r["priority"] is not None and r["priority"] > min(priorities)]

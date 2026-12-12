@@ -19,11 +19,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 from app import vulns
 from app.db import get_setting, set_setting
+from app.stamps import STAMP
 
 PLUGIN_ID = "cvecheck"
 SETTINGS_KEY = "cvecheck.settings"
@@ -33,7 +34,6 @@ NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 CACHE_DAYS = 7
 MAX_QUERIES = 60            # new questions to the NVD in one run (without an API key that takes about seven minutes); the rest follows at the next run
 PER_SERVICE = 15            # findings kept per service, the most serious first
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 SEVERITIES = ("critical", "high", "medium", "low")
 DISTRIBUTION = re.compile(r"debian|ubuntu|\+deb\d|raspbian|el\d|\.fc\d|centos|red ?hat|rhel|alpine|suse|fedora|amazon", re.I)
 DEFAULTS = {"enabled": False, "min_severity": "medium"}
@@ -243,7 +243,7 @@ def _cached(conn: sqlite3.Connection, cpe_name: str, now: datetime) -> dict | No
     if not row:
         return None
     try:
-        age = now - datetime.strptime(row["fetched"], STAMP).replace(tzinfo=timezone.utc)
+        age = now - datetime.strptime(row["fetched"], STAMP).replace(tzinfo=UTC)
         return json.loads(row["data"]) if age < timedelta(days=CACHE_DAYS) else None
     except ValueError:
         return None
@@ -254,7 +254,7 @@ def run(conn: sqlite3.Connection, *, fetch: Callable[[str, str], dict] = http_js
         max_queries: int = MAX_QUERIES) -> dict:
     """Look up every distinct service version (new questions only; the rest comes from the cache), then replace the findings of this check.
     A run that the NVD cuts short keeps what it has: the services not looked up yet are tried at the next run."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     settings = get_settings(conn)
     floor = SEVERITIES.index(settings["min_severity"])
     delay = 0.8 if settings["api_key"] else 6.5          # the NVD allows 5 questions per 30 seconds without a key, 50 with one
@@ -296,14 +296,31 @@ def run(conn: sqlite3.Connection, *, fetch: Callable[[str, str], dict] = http_js
         label = " ".join(x for x in (s["product"], s["version"]) if x) or "service"
         for c in shown:
             fid = f"{s['device_id']}-{s['proto']}{s['port']}-{c['id']}"
-            findings.append({
-                "id": fid, "server_id": "nvd", "host_ip": s["primary_ip"], "host_mac": (s["mac"] or "").lower() or None, "host_name": s["name"] or "",
-                "title": f"{label}: {c['id']}" + (f" - {c['summary'][:110]}" if c["summary"] else ""), "cve": [c["id"]], "severity": c["severity"], "score": c["score"],
-                "port": s["port"], "proto": s["proto"], "first_seen": earlier.get(fid) or stamp, "last_seen": stamp, "exploited": False,
-                "solution": "Found by the version number only: nothing was sent to the device. Update the software, or check that this version is not already patched" +
-                            (" (this looks like a distribution package, and distributions often fix a hole without changing the version number: look the CVE up in the distribution's security tracker)." if distro else "."),
-                "url": f"https://nvd.nist.gov/vuln/detail/{c['id']}",
-            })
+            findings.append(
+                {
+                    "id": fid,
+                    "server_id": "nvd",
+                    "host_ip": s["primary_ip"],
+                    "host_mac": (s["mac"] or "").lower() or None,
+                    "host_name": s["name"] or "",
+                    "title": f"{label}: {c['id']}" + (f" - {c['summary'][:110]}" if c["summary"] else ""),
+                    "cve": [c["id"]],
+                    "severity": c["severity"],
+                    "score": c["score"],
+                    "port": s["port"],
+                    "proto": s["proto"],
+                    "first_seen": earlier.get(fid) or stamp,
+                    "last_seen": stamp,
+                    "exploited": False,
+                    "solution": "Found by the version number only: nothing was sent to the device. Update the software, or check that this version is not already patched"
+                    + (
+                        " (this looks like a distribution package, and distributions often fix a hole without changing the version number: look the CVE up in the distribution's security tracker)."
+                        if distro
+                        else "."
+                    ),
+                    "url": f"https://nvd.nist.gov/vuln/detail/{c['id']}",
+                }
+            )
     findings = [f for f in findings if f["host_ip"] or f["host_mac"]]
     plan = {"servers": [{"id": "nvd", "name": "Version check against the NVD", "version": "", "online": error is None, "last_scan": stamp,
                          "warnings": [error] if error else []}], "findings": findings}
@@ -321,11 +338,11 @@ def due(conn: sqlite3.Connection, now: datetime | None = None) -> bool:
     if not get_settings(conn)["enabled"]:
         return False
     last = get_last(conn)
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     if not last:
         return True
     try:
-        age = now - datetime.strptime(last["at"], STAMP).replace(tzinfo=timezone.utc)
+        age = now - datetime.strptime(last["at"], STAMP).replace(tzinfo=UTC)
     except (KeyError, ValueError):
         return True
     return age >= (timedelta(minutes=30) if last.get("left") else timedelta(hours=24))

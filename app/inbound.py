@@ -17,11 +17,12 @@ import json
 import logging
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
-from app.db import add_event, connect, get_setting, set_setting
+from app.db import add_event, get_setting, opened, set_setting
 from app.hostmetrics import snmp
+from app.stamps import STAMP
 
 log = logging.getLogger(__name__)
 KEY = "inbound.policy"
@@ -308,7 +309,7 @@ def remove_matching(conn, patterns: list[str]) -> int:
 
 # ----------------------------------------------------------------------------------------------- the listeners
 class _Protocol(asyncio.DatagramProtocol):
-    def __init__(self, receiver: "Receiver", which: str) -> None:
+    def __init__(self, receiver: Receiver, which: str) -> None:
         self.receiver, self.which, self.transport = receiver, which, None
 
     def connection_made(self, transport) -> None:
@@ -334,8 +335,7 @@ class Receiver:
         self._skip = (None, None)                       # (patterns, matcher): compiled once per change of the list
 
     def handle(self, which: str, data: bytes, sender: str, transport, addr) -> None:
-        conn = connect(self.db_path)
-        try:
+        with opened(self.db_path) as conn:
             policy = get_policy(conn)
             if which == "traps":
                 try:
@@ -371,8 +371,6 @@ class Receiver:
                     return
                 if record_syslog(conn, message, sender, policy["syslog"]["min_severity"]) is not None:
                     self.stats["syslog"]["kept"] += 1
-        finally:
-            conn.close()
 
     def _skips(self, patterns: list[str]):
         if self._skip[0] != patterns:
@@ -380,11 +378,8 @@ class Receiver:
         return self._skip[1]
 
     async def apply(self) -> None:
-        conn = connect(self.db_path)
-        try:
+        with opened(self.db_path) as conn:
             policy = get_policy(conn)
-        finally:
-            conn.close()
         loop = asyncio.get_running_loop()
         for which in ("traps", "syslog"):
             wanted = policy[which]["port"] if policy[which]["enabled"] else None
@@ -424,4 +419,4 @@ class Receiver:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime(STAMP)

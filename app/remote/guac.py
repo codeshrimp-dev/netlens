@@ -80,7 +80,7 @@ class Connection:
         self._queue: list[tuple[str, list[str]]] = []
 
     @classmethod
-    async def open(cls, host: str, port: int, timeout: float = 5.0) -> "Connection":
+    async def open(cls, host: str, port: int, timeout: float = 5.0) -> Connection:
         reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
         return cls(reader, writer)
 

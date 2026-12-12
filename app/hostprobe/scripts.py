@@ -46,7 +46,7 @@ fi
 
 LINUX_BODIES: dict[str, str] = {}
 
-LINUX_BODIES["storage"] = r'''echo "##version @VERSION@"
+LINUX_BODIES["storage"] = r"""echo "##version @VERSION@"
 echo "##host"; uname -sr 2>/dev/null; id -u
 echo "##df"; df -PkT 2>/dev/null
 for M in $(df -PkT 2>/dev/null | awk 'NR>1 && $2 !~ /^(tmpfs|devtmpfs|squashfs|overlay|nfs|nfs4|cifs|smb3|smbfs|fuse.*|9p|proc|sysfs|cgroup.*|ramfs|iso9660|efivarfs|autofs)$/ && $7 ~ /^\// {print $7}' | sort -u | head -n 6); do
@@ -64,7 +64,7 @@ fi
 echo "##deleted"
 if command -v lsof >/dev/null 2>&1; then $R $T lsof -nP +L1 2>/dev/null | awk 'NR>1 && $4 ~ /^[0-9]+[urw]/ && $7+0 > 10485760 {n=""; for (i=10; i<=NF; i++) n = n (i>10 ? " " : "") $i; if (n !~ /^\/(memfd:|dev\/shm\/)/) print $7"|"$1"|"n}' | sort -rn | head -n 10; fi
 echo "##end"
-'''
+"""
 
 # every probe that lists processes also maps a process to its container (the 64 hex characters in its cgroup), so "java" becomes "greenbone-gvmd"
 CONTAINER_MAP = r'''echo "##containers"
@@ -89,7 +89,7 @@ if [ -n "$D" ]; then $T $D stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{
 echo "##end"
 '''
 
-LINUX_BODIES["memory"] = r'''echo "##version @VERSION@"
+LINUX_BODIES["memory"] = r"""echo "##version @VERSION@"
 echo "##meminfo"; grep -E '^(MemTotal|MemFree|MemAvailable|Buffers|Cached|SwapTotal|SwapFree|Slab|SReclaimable|Shmem|AnonPages|Dirty|Committed_AS|CommitLimit):' /proc/meminfo 2>/dev/null
 echo "##pressure"; for F in cpu io memory; do [ -r /proc/pressure/$F ] && echo "$F $(head -n 1 /proc/pressure/$F)"; done
 echo "##vmstat"; vmstat 1 2 2>/dev/null | tail -n 1
@@ -103,7 +103,7 @@ if [ -n "$D" ]; then $T $D stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{
 echo "##dockeroom"
 if [ -n "$D" ]; then for C in $($D ps -aq 2>/dev/null); do $D inspect -f '{{.Name}}|{{.State.OOMKilled}}|{{.RestartCount}}|{{.HostConfig.Memory}}' "$C" 2>/dev/null; done; fi
 echo "##end"
-'''
+"""
 
 LINUX_BODIES["network"] = r'''echo "##version @VERSION@"
 echo "##time"; date +%s
@@ -128,7 +128,7 @@ if [ -n "$D" ]; then $T $D stats --no-stream --format '{{.Name}}|{{.NetIO}}' 2>/
 echo "##end"
 '''
 
-LINUX_BODIES["apps"] = r'''echo "##version @VERSION@"
+LINUX_BODIES["apps"] = r"""echo "##version @VERSION@"
 echo "##uptime"; cat /proc/uptime 2>/dev/null
 echo "##failed"; systemctl list-units --state=failed --no-legend --plain 2>/dev/null | head -n 15
 echo "##failedinfo"
@@ -143,7 +143,7 @@ if [ -n "$D" ]; then for C in $($D ps -aq 2>/dev/null); do
   case "$I" in *"|restarting|"*|*"|exited|"*|*unhealthy*|*"|"[1-9]*"|"*) echo "${I%%|*}|$($T $D logs --since 1h --tail 300 "$C" 2>&1 | grep -ciE 'error|exception|fatal|panic')";; esac
 done | head -n 12; fi
 echo "##end"
-'''
+"""
 
 LINUX_BODIES["changes"] = r'''echo "##version @VERSION@"
 echo "##time"; date +%s
@@ -176,7 +176,7 @@ echo "##crondirs"; for D2 in hourly daily weekly monthly; do echo "$D2|$(ls /etc
 echo "##end"
 '''
 
-LINUX_BODIES["hardware"] = r'''echo "##version @VERSION@"
+LINUX_BODIES["hardware"] = r"""echo "##version @VERSION@"
 echo "##virt"; systemd-detect-virt 2>/dev/null
 echo "##smart"
 for DEV in /dev/sd? /dev/vd? /dev/nvme?n1; do [ -e "$DEV" ] || continue
@@ -192,9 +192,9 @@ echo "##ioerrors"
 echo "##readonly"; awk '$4 ~ /(^|,)ro(,|$)/ && $3 !~ /^(squashfs|iso9660|proc|sysfs|cgroup2?|tmpfs|devtmpfs|overlay|autofs|fuse.*|tracefs|bpf|securityfs|debugfs|configfs|pstore|efivarfs|mqueue|hugetlbfs|nsfs|ramfs)$/ {print $2"|"$3}' /proc/mounts 2>/dev/null | head -n 10
 echo "##ups"; if command -v upsc >/dev/null 2>&1; then for U in $(upsc -l 2>/dev/null | head -n 2); do echo "$U|$(upsc "$U" 2>/dev/null | grep -E '^(ups.status|battery.charge|battery.runtime|ups.load):' | tr '\n' ' ')"; done; fi
 echo "##end"
-'''
+"""
 
-LINUX_BODIES["security"] = r'''echo "##version @VERSION@"
+LINUX_BODIES["security"] = r"""echo "##version @VERSION@"
 echo "##failedlogins"
 { journalctl -u ssh -u sshd --since '24 hours ago' --no-pager -q 2>/dev/null; grep -h -E 'sshd' /var/log/auth.log 2>/dev/null | tail -n 3000; } | grep -E 'Failed password|Invalid user|authentication failure|Connection closed by authenticating user' | grep -oE 'from [0-9a-fA-F:.]+' | awk '{print $2}' | sort | uniq -c | sort -rn | head -n 10
 echo "##accepted"
@@ -211,7 +211,7 @@ if command -v dnf >/dev/null 2>&1; then echo "dnf|$($T dnf -q check-update 2>/de
 echo "##timesync"; timedatectl show -p NTPSynchronized -p NTP 2>/dev/null; chronyc tracking 2>/dev/null | grep -E 'System time|Last offset'
 echo "##firewall"; for F in ufw firewalld nftables iptables; do echo "$F|$(systemctl is-active $F 2>/dev/null | head -n 1)"; done
 echo "##end"
-'''
+"""
 
 
 def _readings_linux() -> str:
@@ -272,21 +272,31 @@ _WIN_HEAD = ("$ProgressPreference='SilentlyContinue';$ErrorActionPreference='Sil
              "function note($m){[void]$r.notes.Add(([string]$m -replace '\\s+',' '))};")
 _WIN_TAIL = "\n'##netlens-probe';$r|ConvertTo-Json -Compress -Depth 5"
 
-WINDOWS["cpu"] = _WIN_HEAD + r"""
+WINDOWS["cpu"] = (
+    _WIN_HEAD
+    + r"""
 $r.cpus=[Environment]::ProcessorCount
 try{$r.load=[math]::Round((Get-Counter '\Processor Information(_Total)\% Processor Time' -ErrorAction Stop).CounterSamples[0].CookedValue,1)}catch{note ('processor load: '+$_.Exception.Message)}
 try{$r.queue=(Get-Counter '\System\Processor Queue Length' -ErrorAction Stop).CounterSamples[0].CookedValue}catch{}
 try{$r.diskq=(Get-Counter '\PhysicalDisk(_Total)\Current Disk Queue Length' -ErrorAction Stop).CounterSamples[0].CookedValue}catch{}
 try{$s=(Get-Counter '\Process(*)\% Processor Time' -SampleInterval 2 -MaxSamples 1 -ErrorAction Stop).CounterSamples|Where-Object{$_.InstanceName -ne '_total' -and $_.InstanceName -ne 'idle'}|Sort-Object CookedValue -Descending|Select-Object -First 12
-$r.procs=@($s|ForEach-Object{@{id=0;n=($_.InstanceName -replace '#\d+$','');cpu=[math]::Round($_.CookedValue,1);ws=0}})}catch{note ('processes: '+$_.Exception.Message)}""" + _WIN_TAIL
+$r.procs=@($s|ForEach-Object{@{id=0;n=($_.InstanceName -replace '#\d+$','');cpu=[math]::Round($_.CookedValue,1);ws=0}})}catch{note ('processes: '+$_.Exception.Message)}"""
+    + _WIN_TAIL
+)
 
-WINDOWS["memory"] = _WIN_HEAD + r"""
+WINDOWS["memory"] = (
+    _WIN_HEAD
+    + r"""
 try{Add-Type -AssemblyName Microsoft.VisualBasic;$c=New-Object Microsoft.VisualBasic.Devices.ComputerInfo;$r.total_kb=[double]$c.TotalPhysicalMemory/1024;$r.free_kb=[double]$c.AvailablePhysicalMemory/1024;$r.commit_total_kb=[double]$c.TotalVirtualMemory/1024;$r.commit_free_kb=[double]$c.AvailableVirtualMemory/1024}catch{note ('memory totals: '+$_.Exception.Message)}
 try{$r.procs=@((Get-Counter '\Process(*)\Working Set - Private' -ErrorAction Stop).CounterSamples|Where-Object{$_.InstanceName -ne '_total' -and $_.InstanceName -ne 'idle'}|Sort-Object CookedValue -Descending|Select-Object -First 12|ForEach-Object{@{id=0;n=($_.InstanceName -replace '#\d+$','');ws=[int64]$_.CookedValue;pm=0}})}catch{note ('processes: '+$_.Exception.Message)}
 try{$r.pagefile_pct=(Get-Counter '\Paging File(_Total)\% Usage' -ErrorAction Stop).CounterSamples[0].CookedValue}catch{}
-try{$r.events=@(Get-WinEvent -FilterHashtable @{LogName='System';Id=2004;StartTime=(Get-Date).AddHours(-72)} -MaxEvents 5 -ErrorAction Stop|ForEach-Object{@{t=$_.TimeCreated.ToUniversalTime().ToString('o');m=(($_.Message -replace '\s+',' ')+'').Substring(0,[math]::Min(200,(($_.Message+'').Length)))}})}catch{}""" + _WIN_TAIL
+try{$r.events=@(Get-WinEvent -FilterHashtable @{LogName='System';Id=2004;StartTime=(Get-Date).AddHours(-72)} -MaxEvents 5 -ErrorAction Stop|ForEach-Object{@{t=$_.TimeCreated.ToUniversalTime().ToString('o');m=(($_.Message -replace '\s+',' ')+'').Substring(0,[math]::Min(200,(($_.Message+'').Length)))}})}catch{}"""
+    + _WIN_TAIL
+)
 
-WINDOWS["network"] = _WIN_HEAD + r"""
+WINDOWS["network"] = (
+    _WIN_HEAD
+    + r"""
 function Stat($n){$s=$n.GetIPv4Statistics();@{rx=[double]$s.BytesReceived;tx=[double]$s.BytesSent;re=[double]$s.IncomingPacketsWithErrors;te=[double]$s.OutgoingPacketsWithErrors;rd=[double]$s.IncomingPacketsDiscarded;td=[double]$s.OutgoingPacketsDiscarded}}
 function PingIt($ip){$p=New-Object Net.NetworkInformation.Ping;$ok=0;$tot=0;1..3|ForEach-Object{try{$x=$p.Send($ip,1000);if($x.Status -eq 'Success'){$ok++;$tot+=$x.RoundtripTime}}catch{}};@{ok=$ok;ms=$(if($ok){[math]::Round($tot/$ok,1)}else{$null})}}
 $nics=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()|Where-Object{$_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -ne 'Loopback' -and $_.NetworkInterfaceType -ne 'Tunnel'})
@@ -302,43 +312,63 @@ $r.remote=@($est|Group-Object{($_.r -replace ':\d+$','')}|Sort-Object Count -Des
 $r.processes=@($est|Group-Object{$names[$_.pid]}|Sort-Object Count -Descending|Select-Object -First 8|ForEach-Object{@{n=[string]$_.Name;c=$_.Count}})
 $r.listening=@($ns|Where-Object{$_.s -eq 'LISTENING'}|Select-Object -First 25|ForEach-Object{@{a=$_.l;n=[string]$names[$_.pid]}})
 $pg=@();if($r.gateway){$g=PingIt $r.gateway;$pg+=@{t='gateway';ip=$r.gateway;ok=$g.ok;ms=$g.ms}};$i=PingIt '1.1.1.1';$pg+=@{t='internet';ip='1.1.1.1';ok=$i.ok;ms=$i.ms};$r.ping=$pg
-$sw=[Diagnostics.Stopwatch]::StartNew();try{[void][Net.Dns]::GetHostAddresses('example.com');$r.dns=@{ok=$true;ms=$sw.ElapsedMilliseconds}}catch{$r.dns=@{ok=$false;ms=$sw.ElapsedMilliseconds}}""" + _WIN_TAIL
+$sw=[Diagnostics.Stopwatch]::StartNew();try{[void][Net.Dns]::GetHostAddresses('example.com');$r.dns=@{ok=$true;ms=$sw.ElapsedMilliseconds}}catch{$r.dns=@{ok=$false;ms=$sw.ElapsedMilliseconds}}"""
+    + _WIN_TAIL
+)
 
-WINDOWS["apps"] = _WIN_HEAD + r"""
+WINDOWS["apps"] = (
+    _WIN_HEAD
+    + r"""
 try{$r.boot=[DateTime]::UtcNow.AddMilliseconds(-[Environment]::TickCount).ToString('o')}catch{}
 try{$e=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Service Control Manager';Id=7031,7034,7023;StartTime=(Get-Date).AddHours(-24)} -MaxEvents 100 -ErrorAction Stop)
 $r.services=@($e|ForEach-Object{if($_.Message -match 'The (.+?) service (terminated|entered|failed)'){$Matches[1]}}|Group-Object|Sort-Object Count -Descending|Select-Object -First 10|ForEach-Object{@{n=[string]$_.Name;state='stopped unexpectedly';exit=0;c=$_.Count}})}catch{if($_.Exception.Message -notlike '*No events*'){note ('service failures: '+$_.Exception.Message)}}
 try{$e=@(Get-WinEvent -FilterHashtable @{LogName='Application','System';Level=1,2;StartTime=(Get-Date).AddHours(-1)} -MaxEvents 300 -ErrorAction Stop)
 $r.errors=@($e|Group-Object ProviderName|Sort-Object Count -Descending|Select-Object -First 10|ForEach-Object{@{n=[string]$_.Name;c=$_.Count}})
 $r.sample=@($e|Select-Object -First 6|ForEach-Object{@{t=$_.TimeCreated.ToUniversalTime().ToString('o');n=[string]$_.ProviderName;m=(($_.Message -replace '\s+',' ')+'').Substring(0,[math]::Min(160,(($_.Message+'').Length)))}})}catch{if($_.Exception.Message -notlike '*No events*'){note ('event log: '+$_.Exception.Message)}}
-try{$r.crashes=@(Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000,1002;StartTime=(Get-Date).AddHours(-24)} -MaxEvents 10 -ErrorAction Stop|ForEach-Object{@{t=$_.TimeCreated.ToUniversalTime().ToString('o');m=(($_.Message -replace '\s+',' ')+'').Substring(0,[math]::Min(160,(($_.Message+'').Length)))}})}catch{}""" + _WIN_TAIL
+try{$r.crashes=@(Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000,1002;StartTime=(Get-Date).AddHours(-24)} -MaxEvents 10 -ErrorAction Stop|ForEach-Object{@{t=$_.TimeCreated.ToUniversalTime().ToString('o');m=(($_.Message -replace '\s+',' ')+'').Substring(0,[math]::Min(160,(($_.Message+'').Length)))}})}catch{}"""
+    + _WIN_TAIL
+)
 
-WINDOWS["changes"] = _WIN_HEAD + r"""
+WINDOWS["changes"] = (
+    _WIN_HEAD
+    + r"""
 $since=(Get-Date).AddDays(-3)
 try{$r.boots=@(Get-WinEvent -FilterHashtable @{LogName='System';Id=41,1074,6005,6006,6008;StartTime=(Get-Date).AddDays(-7)} -MaxEvents 15 -ErrorAction Stop|ForEach-Object{@{t=$_.TimeCreated.ToUniversalTime().ToString('o');id=$_.Id}})}catch{}
 try{$r.hotfixes=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Microsoft-Windows-WindowsUpdateClient';Id=19;StartTime=$since} -MaxEvents 15 -ErrorAction Stop|ForEach-Object{@{id=(($_.Message -replace '\s+',' ')+'').Substring(0,[math]::Min(120,(($_.Message+'').Length)));t=$_.TimeCreated.ToUniversalTime().ToString('o')}})}catch{}
 try{$r.installs=@(Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='MsiInstaller';Id=11707,11724;StartTime=$since} -MaxEvents 20 -ErrorAction Stop|ForEach-Object{@{t=$_.TimeCreated.ToUniversalTime().ToString('o');m=(($_.Message -replace '\s+',' ')+'').Substring(0,[math]::Min(140,(($_.Message+'').Length)))}})}catch{}
 try{$r.services=@(Get-WinEvent -FilterHashtable @{LogName='System';Id=7045;StartTime=$since} -MaxEvents 10 -ErrorAction Stop|ForEach-Object{@{t=$_.TimeCreated.ToUniversalTime().ToString('o');m=(($_.Message -replace '\s+',' ')+'').Substring(0,[math]::Min(140,(($_.Message+'').Length)))}})}catch{}
-try{$r.users=@(Get-LocalUser -ErrorAction Stop|Where-Object{$_.Enabled}|ForEach-Object{@{n=$_.Name;pwd=$(if($_.PasswordLastSet){$_.PasswordLastSet.ToUniversalTime().ToString('o')}else{$null})}})}catch{note ('accounts: '+$_.Exception.Message)}""" + _WIN_TAIL
+try{$r.users=@(Get-LocalUser -ErrorAction Stop|Where-Object{$_.Enabled}|ForEach-Object{@{n=$_.Name;pwd=$(if($_.PasswordLastSet){$_.PasswordLastSet.ToUniversalTime().ToString('o')}else{$null})}})}catch{note ('accounts: '+$_.Exception.Message)}"""
+    + _WIN_TAIL
+)
 
-WINDOWS["schedule"] = _WIN_HEAD + r"""
+WINDOWS["schedule"] = (
+    _WIN_HEAD
+    + r"""
 try{$cu=[Globalization.CultureInfo]::CurrentCulture
 function T($x){try{$d=[datetime]::Parse([string]$x,$cu);if($d.Year -gt 2000){$d.ToUniversalTime().ToString('o')}else{$null}}catch{$null}}
 $seen=@{};$tasks=New-Object System.Collections.ArrayList
 foreach($t in @(schtasks.exe /query /fo csv /v 2>$null|ConvertFrom-Csv)){if(-not $t.TaskName -or $t.TaskName -eq 'TaskName' -or $t.TaskName -like '\Microsoft\*' -or $t.'Scheduled Task State' -ne 'Enabled' -or $seen[$t.TaskName]){continue};$seen[$t.TaskName]=1
 $res=0;[void][int]::TryParse([string]$t.'Last Result',[ref]$res);[void]$tasks.Add(@{n=[string]$t.TaskName;last=(T $t.'Last Run Time');next=(T $t.'Next Run Time');res=$res})
 if($tasks.Count -ge 80){break}}
-$r.tasks=@($tasks);if(-not $tasks.Count){note 'scheduled tasks: schtasks gave nothing'}}catch{note ('scheduled tasks: '+$_.Exception.Message)}""" + _WIN_TAIL
+$r.tasks=@($tasks);if(-not $tasks.Count){note 'scheduled tasks: schtasks gave nothing'}}catch{note ('scheduled tasks: '+$_.Exception.Message)}"""
+    + _WIN_TAIL
+)
 
-WINDOWS["hardware"] = _WIN_HEAD + r"""
+WINDOWS["hardware"] = (
+    _WIN_HEAD
+    + r"""
 try{$r.disks=@(Get-PhysicalDisk -ErrorAction Stop|ForEach-Object{$c=$_|Get-StorageReliabilityCounter -ErrorAction SilentlyContinue;@{n=[string]$_.FriendlyName;health=[string]$_.HealthStatus;op=[string]$_.OperationalStatus;temp=$c.Temperature;wear=$c.Wear;rerr=$c.ReadErrorsTotal;werr=$c.WriteErrorsTotal}})}catch{note ('disk health (SMART) needs more rights than the probe account has: '+$_.Exception.Message)}
 try{$e=@()
 $e+=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='disk','Disk';Id=7,11,15,51,52,153;StartTime=(Get-Date).AddDays(-3)} -MaxEvents 8 -ErrorAction Stop)
 $e+=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Ntfs','Microsoft-Windows-Ntfs';Id=55,57,140;StartTime=(Get-Date).AddDays(-3)} -MaxEvents 8 -ErrorAction Stop)
 $e+=@(Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='stornvme','storahci','Microsoft-Windows-WHEA-Logger';Level=1,2,3;StartTime=(Get-Date).AddDays(-3)} -MaxEvents 8 -ErrorAction Stop)
-$r.ioerrors=@($e|Sort-Object TimeCreated -Descending|Select-Object -First 12|ForEach-Object{@{t=$_.TimeCreated.ToUniversalTime().ToString('o');id=$_.Id;m=(($_.ProviderName+': '+($_.Message -replace '\s+',' '))+'').Substring(0,[math]::Min(160,(($_.ProviderName+': '+$_.Message).Length)))}})}catch{if($_.Exception.Message -notlike '*No events*'){note ('disk errors: '+$_.Exception.Message)}}""" + _WIN_TAIL
+$r.ioerrors=@($e|Sort-Object TimeCreated -Descending|Select-Object -First 12|ForEach-Object{@{t=$_.TimeCreated.ToUniversalTime().ToString('o');id=$_.Id;m=(($_.ProviderName+': '+($_.Message -replace '\s+',' '))+'').Substring(0,[math]::Min(160,(($_.ProviderName+': '+$_.Message).Length)))}})}catch{if($_.Exception.Message -notlike '*No events*'){note ('disk errors: '+$_.Exception.Message)}}"""
+    + _WIN_TAIL
+)
 
-WINDOWS["security"] = _WIN_HEAD + r"""
+WINDOWS["security"] = (
+    _WIN_HEAD
+    + r"""
 $since=(Get-Date).AddHours(-24)
 try{$f=@(Get-WinEvent -FilterHashtable @{LogName='Security';Id=4625;StartTime=$since} -MaxEvents 2000 -ErrorAction Stop)
 $r.failed_total=$f.Count;$r.failed=@($f|ForEach-Object{$x=[xml]$_.ToXml();($x.Event.EventData.Data|Where-Object{$_.Name -eq 'IpAddress'}).'#text'}|Where-Object{$_ -and $_ -ne '-'}|Group-Object|Sort-Object Count -Descending|Select-Object -First 10|ForEach-Object{@{ip=[string]$_.Name;c=$_.Count}})}catch{if($_.Exception.Message -notlike '*No events*'){note ('failed sign-ins (needs the Event Log Readers group): '+$_.Exception.Message)}}
@@ -347,7 +377,9 @@ try{$r.users=@(Get-LocalUser -ErrorAction Stop|Where-Object{$_.Enabled}|ForEach-
 try{$fw=@();foreach($p in 'DomainProfile','StandardProfile','PublicProfile'){$v=(Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\$p" -ErrorAction Stop).EnableFirewall;$fw+=@{n=$p -replace 'Profile','';on=[bool]$v}};$r.firewall=$fw}catch{note ('firewall state: '+$_.Exception.Message)}
 try{$d=Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Real-Time Protection' -ErrorAction Stop;$r.defender=@{enabled=-not [bool]$d.DisableRealtimeMonitoring;sig_age=$null}}catch{}
 try{$r.reboot_pending=[bool](Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')}catch{}
-try{$r.time_synced=[bool]((Get-Service w32time -ErrorAction Stop).Status -eq 'Running')}catch{}""" + _WIN_TAIL
+try{$r.time_synced=[bool]((Get-Service w32time -ErrorAction Stop).Status -eq 'Running')}catch{}"""
+    + _WIN_TAIL
+)
 
 
 def windows_script(name: str) -> str:
@@ -377,8 +409,12 @@ def linux_wrapper() -> str:
     """/usr/local/sbin/netlens-probe: owned by root, not writable by anyone else. `netlens-probe <name>` runs one of the probes above and nothing else."""
     cases = "\n".join(f"  {name}) probe_{name} ;;" for name in INSTALLED)
     functions = "\n".join(f"probe_{name}() {{\n{linux_body(name)}}}" for name in INSTALLED)
-    return (f"#!/bin/sh\n# netlens-probe-script-version: {SCRIPT_VERSION}\n# Installed for Netlens. Read-only: reports on the host (storage, processor, memory, network, applications, changes, schedule, hardware, security). Generated by Netlens; do not edit.\n"
-            + PREAMBLE + functions + f'\ncase "${{1:-storage}}" in\n{cases}\n  *) echo "unknown probe" >&2; exit 2 ;;\nesac\n')
+    return (
+        f"#!/bin/sh\n# netlens-probe-script-version: {SCRIPT_VERSION}\n# Installed for Netlens. Read-only: reports on the host (storage, processor, memory, network, applications, changes, schedule, hardware, security). Generated by Netlens; do not edit.\n"
+        + PREAMBLE
+        + functions
+        + f'\ncase "${{1:-storage}}" in\n{cases}\n  *) echo "unknown probe" >&2; exit 2 ;;\nesac\n'
+    )
 
 
 def linux_entry() -> str:
@@ -443,8 +479,10 @@ def linux_setup(user: str, public_key: str | None, ca_public_key: str | None) ->
     if public_key:
         out["authorized_keys"] = f'command="{ENTRY_PATH}",restrict {public_key.strip()}\n'
     if ca_public_key:
-        out["sshd_config"] = (f"# trust certificates signed by the Netlens CA, for the user {user} only, and run the probe entry whatever is asked\n"
-                              f"TrustedUserCAKeys /etc/ssh/netlens_ca.pub\nMatch User {user}\n    ForceCommand {ENTRY_PATH}\n    PermitTTY no\n    X11Forwarding no\n    AllowTcpForwarding no\n    AllowAgentForwarding no\n")
+        out["sshd_config"] = (
+            f"# trust certificates signed by the Netlens CA, for the user {user} only, and run the probe entry whatever is asked\n"
+            f"TrustedUserCAKeys /etc/ssh/netlens_ca.pub\nMatch User {user}\n    ForceCommand {ENTRY_PATH}\n    PermitTTY no\n    X11Forwarding no\n    AllowTcpForwarding no\n    AllowAgentForwarding no\n"
+        )
         out["ca_public_key"] = ca_public_key.strip() + "\n"
     return out
 

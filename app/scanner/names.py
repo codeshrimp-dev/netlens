@@ -6,9 +6,9 @@ Collect extra device names from the LAN without root privileges.
 
 import asyncio
 import re
-from typing import Optional
-
+import urllib.request
 import xml.etree.ElementTree as ET
+from urllib.parse import urlparse
 
 from app import safexml
 
@@ -125,15 +125,11 @@ def hints_from_mdns(service_type: str, properties: dict | None = None) -> tuple[
 
 async def fetch_upnp_description(location: str, expected_ip: str, timeout: float = 2.0) -> dict[str, str]:
     """Fetch a device's UPnP description (only from the host that announced it, plain http, small answers only)."""
-    from urllib.parse import urlparse
-
     parsed = urlparse(location)
     if parsed.scheme != "http" or parsed.hostname != expected_ip:
         return {}
 
     def get() -> str:
-        import urllib.request
-
         with urllib.request.urlopen(location, timeout=timeout) as resp:  # noqa: S310 - checked above
             return resp.read(65536).decode("utf-8", errors="replace")
 
@@ -186,7 +182,7 @@ async def ssdp_search(timeout: float = 3.0, locations: dict[str, str] | None = N
                     loop.sock_recv(sock, 4096),
                     timeout=deadline - asyncio.get_event_loop().time(),
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 break
             except OSError:
                 break
@@ -230,8 +226,7 @@ async def mdns_browse(timeout: float = 3.0) -> dict[str, list[tuple[str, str]]]:
     result: dict[str, list[tuple[str, str]]] = {}
 
     try:
-        import zeroconf
-        from zeroconf.asyncio import AsyncZeroconf, AsyncServiceBrowser
+        from zeroconf.asyncio import AsyncServiceBrowser, AsyncZeroconf
     except ImportError:
         return {}
 
