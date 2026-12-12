@@ -94,7 +94,7 @@ def test_pool_growth_comes_from_the_recorded_history(conn):
     store.rollup(NOW)
     nas_plugin(conn, used=600)
     tank = by_name(by_name(storagemap.build(conn, NOW)["root"])["nas"])["tank"]
-    assert tank["growth"] == pytest.approx(300, rel=0.05)           # 200 in 20 days is 300 a month
+    assert tank["growth"] == 200 and tank["growth_days"] == pytest.approx(20, abs=0.2)     # what really changed, not stretched to a month
     assert tank["days_to_full"] == pytest.approx(40, abs=2)         # 400 free at 10 a day
 
 
@@ -103,7 +103,7 @@ def test_monitor_disks_grow_and_fill_up(conn):
     out = storagemap.build(conn, NOW)
     disk = by_name(by_name(out["root"])["web"])["/data"]
     assert disk["source"] == "Health monitor" and disk["total"] == pytest.approx(1_000_000, rel=0.01)
-    assert disk["growth"] == pytest.approx(300_000, rel=0.05)
+    assert disk["growth"] == pytest.approx(100_000, rel=0.05) and disk["growth_days"] == pytest.approx(10, abs=0.3)
     assert 30 < disk["days_to_full"] < 50
     assert out["summary"]["first_full"]["name"] == "/data" and out["summary"]["first_full"]["device"] == "web"
     assert any("/data on web is full in about" in w["text"] for w in out["worth_a_look"])
@@ -119,7 +119,7 @@ def test_probe_folders_are_private_with_growth_and_monitor_disks_are_not_counted
     srv = by_name(root_disk)["srv"]
     data = by_name(srv)["data"]
     assert data["private"] and data["path"] == "/srv/data" and data["size"] == 30_000
-    assert data["growth"] == pytest.approx(15_000, rel=0.1)          # 10 000 in 20 days
+    assert data["growth"] == 10_000 and data["growth_days"] == pytest.approx(20, abs=0.1)
     assert by_name(root_disk)["Files and smaller folders"]["size"] == 60_000 - 35_000 - 10_000
     assert root_disk["growth"] is not None                          # the monitor's history still tells the disk's growth
 

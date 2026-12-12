@@ -2,6 +2,11 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.4.493 — 2026-12-12
+
+### Fixed
+- **Storage map: honest growth**: growth was stretched to a month from a few days of history, so a clean-up of a few days looked like a steep monthly fall. The map now shows what really changed and over how many days; only "full in" uses the rate.
+
 ## 0.4.492 — 2026-12-12
 
 ### Added

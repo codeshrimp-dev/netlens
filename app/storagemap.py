@@ -24,7 +24,7 @@ from typing import Any
 from app import tsdb
 
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
-SPAN = 30 * 86400                 # growth is told per 30 days
+SPAN = 30 * 86400                 # growth is the change over at most the last 30 days (never projected from a shorter history)
 FRESH_MONITOR = 3 * 3600          # a disk reading older than this is not shown
 BACKUP_FRESH = 3 * 86400          # a backup older than this does not count as "backed up"
 MIN_LEAF = 0.004                  # folders smaller than this share of their parent go into "other"
@@ -61,7 +61,7 @@ def _epoch(stamp: str | None) -> float | None:
 
 
 def _node(nid: str, name: str, kind: str, size: float, **extra: Any) -> dict[str, Any]:
-    node = {"id": nid, "name": name, "kind": kind, "size": max(0, int(size or 0)), "total": None, "content": None, "growth": None, "backup": None,
+    node = {"id": nid, "name": name, "kind": kind, "size": max(0, int(size or 0)), "total": None, "content": None, "growth": None, "growth_days": None, "backup": None,
             "days_to_full": None, "source": "", "device_id": None, "private": False, "children": []}
     node.update(extra)
     return node
@@ -119,20 +119,24 @@ class _Ctx:
             return {"state": "ok", "copies": copies, "text": f"{copies} backup server{'s' if copies > 1 else ''} hold{'' if copies > 1 else 's'} a recent copy of this device"}
         return {"state": "failing", "copies": 0, "text": "The last backup failed or is older than 3 days"}
 
-    def growth(self, device_id: int | None, metric: str, label: str, now_value: float | None, invert: bool = False) -> float | None:
-        """Change over the last 30 days (or since the oldest point, at least 3 days back). invert: the metric is free space, so growth is its fall."""
+    def growth(self, device_id: int | None, metric: str, label: str, now_value: float | None, invert: bool = False) -> tuple[float | None, float | None]:
+        """(change, days): the change since the oldest point of the last 30 days, at least 3 days back. invert: the metric is free space, so growth is its fall.
+        The change is what really happened in those days; it is not stretched to a month (a clean-up of a few days would look like a trend)."""
         if self.store is None or not device_id or now_value is None:
-            return None
+            return None, None
         try:
             pts = self.store.query("device", device_id, metric, label, span=SPAN, end=int(self.now), points=60)["points"]
         except Exception:                      # noqa: BLE001 - no history is not an error
-            return None
+            return None, None
         pts = [p for p in pts if p[1] is not None]
         if len(pts) < 2 or self.now - pts[0][0] < 3 * 86400:
-            return None
+            return None, None
         then = pts[0][1]
-        scale = SPAN / max(self.now - pts[0][0], 1)
-        return round(((then - now_value) if invert else (now_value - then)) * scale)
+        return round((then - now_value) if invert else (now_value - then)), round((self.now - pts[0][0]) / 86400, 1)
+
+
+def _g(pair: tuple) -> dict[str, Any]:
+    return {"growth": pair[0], "growth_days": pair[1]}
 
 
 def conn_rows(conn, sql: str, args: tuple = ()) -> list:
@@ -140,9 +144,9 @@ def conn_rows(conn, sql: str, args: tuple = ()) -> list:
 
 
 def _fill(node: dict[str, Any]) -> None:
-    if node["total"] and node["growth"] and node["growth"] > 0:
+    if node["total"] and node["growth"] and node["growth"] > 0 and node["growth_days"]:
         free = node["total"] - node["size"]
-        node["days_to_full"] = max(0, round(free / (node["growth"] / 30))) if free > 0 else 0
+        node["days_to_full"] = max(0, round(free / (node["growth"] / node["growth_days"]))) if free > 0 else 0
 
 
 def _remainder(parent: dict[str, Any], name: str = "Other") -> None:
@@ -169,7 +173,7 @@ def _plugin_devices(ctx: _Ctx) -> dict[str, dict[str, Any]]:
             if p["used"] is None:
                 continue
             pn = _node(f"{key}/p:{p['pool_id']}", p["name"], "pool", p["used"], total=p["total"], content=content_of(p["name"]), device_id=s["device_id"], source=dev["source"],
-                       detail=p["raid"] or "", health=p["health"], backup=dev["backup"], growth=ctx.growth(s["device_id"], USED_METRIC, f"pool:{p['name']}"[:60], p["used"]))
+                       detail=p["raid"] or "", health=p["health"], backup=dev["backup"], **_g(ctx.growth(s["device_id"], USED_METRIC, f"pool:{p['name']}"[:60], p["used"])))
             for v in by_pool.pop(p["pool_id"], []):
                 pn["children"].append(_volume(ctx, key, s, v, dev))
             pn["children"] = [c for c in pn["children"] if c["size"] > 0]
@@ -187,7 +191,7 @@ def _volume(ctx: _Ctx, key: str, s, v, dev) -> dict[str, Any]:
     clients = [ctx.names.get(c.get("device_id")) or c.get("ip") for c in json.loads(v["clients"] or "[]")]
     n = _node(f"{key}/v:{v['volume_id']}", v["name"], "volume", v["used"] or 0, total=v["size"], content=content_of(v["name"]), device_id=s["device_id"], source=dev["source"],
               detail=" · ".join(x for x in (v["kind"], v["protocol"]) if x), health=v["health"], backup=dev["backup"], used_by=[c for c in clients if c][:8],
-              growth=ctx.growth(s["device_id"], USED_METRIC, f"vol:{v['name']}"[:60], v["used"]))
+              **_g(ctx.growth(s["device_id"], USED_METRIC, f"vol:{v['name']}"[:60], v["used"])))
     _fill(n)
     return n
 
@@ -234,7 +238,7 @@ def _monitor_disks(ctx: _Ctx) -> dict[int, list[dict[str, Any]]]:
                 used = total - f
             if not used:
                 continue
-            out.setdefault(device_id, []).append({"label": label, "total": round(total), "used": round(used), "growth": ctx.growth(device_id, "disk_free_b", label, f, invert=True)})
+            out.setdefault(device_id, []).append({"label": label, "total": round(total), "used": round(used), **_g(ctx.growth(device_id, "disk_free_b", label, f, invert=True))})
     return out
 
 
@@ -257,9 +261,9 @@ def _probe_tree(ctx: _Ctx, key: str, device_id: int, snap: dict[str, Any], old: 
         mount = m["mount"]
         mon = monitor.get(mount) or monitor.get(mount.rstrip("\\") + "\\") or {}
         mn = _node(f"{key}/m:{mount}", mount, "disk", m.get("used") or 0, total=m.get("size") or None, content=content_of(mount), device_id=device_id,
-                   source="Storage inspection (host probe)", backup=backup, growth=mon.get("growth"), taken=snap["taken"])
+                   source="Storage inspection (host probe)", backup=backup, growth=mon.get("growth"), growth_days=mon.get("growth_days"), taken=snap["taken"])
         if used_before.get(mount) is not None:             # the probe's own history of this disk; the monitor's only when the probe has none
-            mn["growth"] = round((mn["size"] - used_before[mount]) * 30 / days)
+            mn["growth"], mn["growth_days"] = round(mn["size"] - used_before[mount]), round(days, 1)
         dirs = {d["path"]: d["bytes"] for d in m.get("dirs") or []}
         nodes: dict[str, dict[str, Any]] = {mount: mn}
         for path in sorted(dirs, key=lambda p: (len(p), p)):
@@ -272,9 +276,9 @@ def _probe_tree(ctx: _Ctx, key: str, device_id: int, snap: dict[str, Any], old: 
             name = path[len(parent):].lstrip("/\\") if path.startswith(parent) else path
             g = None
             if path in before and days:
-                g = round((dirs[path] - before[path]) * 30 / max(days, 1))
+                g = round(dirs[path] - before[path])
             child = _node(f"{key}/f:{path}", name or path, "folder", dirs[path], content=content_of(path), device_id=device_id, source=mn["source"], backup=backup,
-                          growth=g, private=True, path=path)
+                          growth=g, growth_days=round(days, 1) if g is not None else None, private=True, path=path)
             holder["children"].append(child)
             nodes[path] = child
         for n in nodes.values():
@@ -310,7 +314,7 @@ def _host_devices(ctx: _Ctx, have: dict[str, dict[str, Any]]) -> None:
             mons = {k: v for k, v in mons.items() if k not in seen and k.rstrip("\\") not in seen}
         for d in mons.values():
             n = _node(f"{key}/m:{d['label']}", d["label"], "disk", d["used"], total=d["total"], content=content_of(d["label"]), device_id=device_id, backup=backup,
-                      growth=d["growth"], source="Health monitor")
+                      growth=d["growth"], growth_days=d["growth_days"], source="Health monitor")
             _fill(n)
             dev["children"].append(n)
         dev["source"] = dev["source"] or "Health monitor"
@@ -329,6 +333,8 @@ def _sum_up(node: dict[str, Any]) -> None:
         node["total"] = sum(caps) if caps and all(caps) else None
         grows = [c["growth"] for c in node["children"] if c["growth"] is not None]
         node["growth"] = sum(grows) if grows else None
+        spans = [c["growth_days"] for c in node["children"] if c["growth_days"]]
+        node["growth_days"] = max(spans) if spans else None
     node["children"].sort(key=lambda c: -c["size"])
 
 
@@ -373,7 +379,7 @@ def _summary(root: dict[str, Any]) -> dict[str, Any]:
     first = min(filling, key=lambda n: n["days_to_full"]) if filling else None
     owner = lambda n: next((p for p in _walk_parents(root, n) if p["kind"] == "device"), None)    # noqa: E731
     unprotected = [n for n in leaves if (n["backup"] or {}).get("state") in ("none", "failing") and n["content"] != "backup"]
-    return {"used": root["size"], "total": root["total"], "growth": root["growth"], "devices": len(root["children"]),
+    return {"used": root["size"], "total": root["total"], "growth": root["growth"], "growth_days": root["growth_days"], "devices": len(root["children"]),
             "first_full": {"name": first["name"], "device": (owner(first) or {}).get("name"), "days": first["days_to_full"], "id": first["id"]} if first else None,
             "no_backup": sum(n["size"] for n in unprotected), "no_backup_devices": len({(owner(n) or {}).get("id") for n in unprotected}),
             "backup_data": sum(n["size"] for n in leaves if n["content"] == "backup"),
@@ -401,7 +407,7 @@ def _largest(root: dict[str, Any], limit: int = 12) -> list[dict[str, Any]]:
         if n["kind"] not in ("volume", "folder", "store") or any(c["kind"] == "folder" for c in n["children"]):
             continue
         dev = next((p for p in path if p["kind"] == "device"), None)
-        out.append({"id": n["id"], "name": n.get("path") or n["name"], "device": dev["name"] if dev else "", "device_id": n["device_id"], "size": n["size"], "growth": n["growth"],
+        out.append({"id": n["id"], "name": n.get("path") or n["name"], "device": dev["name"] if dev else "", "device_id": n["device_id"], "size": n["size"], "growth": n["growth"], "growth_days": n["growth_days"],
                     "backup": n["backup"], "content": n["content"], "private": n["private"]})
     out.sort(key=lambda x: -x["size"])
     return out[:limit]
@@ -428,10 +434,10 @@ def _worth(root: dict[str, Any]) -> list[dict[str, Any]]:
     full = sorted((n for n, _ in _walk(root) if n["days_to_full"] is not None and n["days_to_full"] <= 180 and n["kind"] in ("pool", "disk", "volume", "store")), key=lambda n: n["days_to_full"])
     for n in full[:2]:
         out.append({"id": n["id"], "level": "warning" if n["days_to_full"] > 30 else "critical",
-                    "text": f"{n['name']} on {owner[n['id']]} is full in about {_days(n['days_to_full'])} at the growth of the last month (+{nice(n['growth'])} a month)."})
+                    "text": f"{n['name']} on {owner[n['id']]} is full in about {_days(n['days_to_full'])} at its recent growth (+{nice(n['growth'])} in {_span(n['growth_days'])})."})
     fast = sorted((n for n, _ in _walk(root) if n["growth"] and n["kind"] in ("folder", "volume") and n["growth"] > max(5e9, n["size"] * 0.1)), key=lambda n: -n["growth"])
     for n in fast[:2]:
-        out.append({"id": n["id"], "level": "info", "private": n["private"], "text": f"{n.get('path') or n['name']} on {owner[n['id']]} grew {nice(n['growth'])} in a month."})
+        out.append({"id": n["id"], "level": "info", "private": n["private"], "text": f"{n.get('path') or n['name']} on {owner[n['id']]} grew {nice(n['growth'])} in {_span(n['growth_days'])}."})
     bare = {}
     for n in _leaves(root):
         if (n["backup"] or {}).get("state") in ("none", "failing") and n["content"] != "backup":
@@ -441,6 +447,10 @@ def _worth(root: dict[str, Any]) -> list[dict[str, Any]]:
         if size >= 50e9:
             out.append({"id": next((c["id"] for c in root["children"] if c["name"] == dev), None), "level": "warning", "text": f"{nice(size)} on {dev} has no backup Netlens knows of."})
     return out
+
+
+def _span(d: float | None) -> str:
+    return "the last month" if not d or d >= 28 else f"{round(d)} days"
 
 
 def _days(d: int) -> str:
@@ -458,13 +468,13 @@ def for_model(conn, names: bool, now: float | None = None) -> dict[str, Any]:
 
     devices = []
     for d in root["children"][:15]:
-        devices.append({"device": d["name"], "used": nice(d["size"]), "capacity": nice(d["total"]) if d["total"] else None, "growth_30d": nice(d["growth"]) if d["growth"] is not None else None,
+        devices.append({"device": d["name"], "used": nice(d["size"]), "capacity": nice(d["total"]) if d["total"] else None, "growth": f"{nice(d['growth'])} in {_span(d['growth_days'])}" if d["growth"] is not None else None,
                         "backup": (d["backup"] or {}).get("text"),
                         "parts": [{"name": c["name"], "kind": c["kind"], "used": nice(c["size"]), "capacity": nice(c["total"]) if c["total"] else None,
                                    "full_in_days": c["days_to_full"], "content": CONTENT_TITLES.get(c["content"] or "other")} for c in d["children"][:6]]})
-    return {"used": nice(s["used"]), "capacity": nice(s["total"]) if s["total"] else None, "growth_30d": nice(s["growth"]) if s["growth"] is not None else None,
+    return {"used": nice(s["used"]), "capacity": nice(s["total"]) if s["total"] else None, "growth": f"{nice(s['growth'])} in {_span(s['growth_days'])}" if s["growth"] is not None else None,
             "first_to_fill": s["first_full"], "without_backup": nice(s["no_backup"]), "by_content": [{"what": c["title"], "size": nice(c["size"])} for c in s["by_content"]],
-            "devices": devices, "largest": [{"name": label(x), "device": x["device"], "size": nice(x["size"]), "growth_30d": nice(x["growth"]) if x["growth"] is not None else None,
+            "devices": devices, "largest": [{"name": label(x), "device": x["device"], "size": nice(x["size"]), "growth": f"{nice(x['growth'])} in {_span(x['growth_days'])}" if x["growth"] is not None else None,
                                             "backup": (x["backup"] or {}).get("state")} for x in data["largest"][:8]],
             "worth_a_look": [w["text"] if names or not w.get("private") else "A folder grew fast (name withheld)." for w in data["worth_a_look"]],
             "note": "Sizes come from the storage plugins, the health monitors and the host probes. Space inside a virtual machine is also counted in its host's pool."}

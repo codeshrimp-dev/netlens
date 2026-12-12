@@ -391,7 +391,7 @@ def t_storage_map(conn, args, now=None) -> dict:
 
 
 def r_storage_map(r: dict) -> str:
-    text = f"Your devices hold {r['used']}" + (f" of {r['capacity']}" if r.get("capacity") else "") + (f", {r['growth_30d']} more than a month ago" if r.get("growth_30d") else "") + "."
+    text = f"Your devices hold {r['used']}" + (f" of {r['capacity']}" if r.get("capacity") else "") + (f" (change: {r['growth']})" if r.get("growth") else "") + "."
     text += " Biggest: " + ", ".join(f"{d['device']} {d['used']}" for d in r["devices"][:4]) + "."
     f = r.get("first_to_fill")
     if f:

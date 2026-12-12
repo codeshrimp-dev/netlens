@@ -20,7 +20,7 @@ let picked = null;           // id of the block shown on the right
 
 function growthColour(n) {
   if (n.growth === null || n.growth === undefined) return ["#64748b", "No history yet"];
-  const r = n.size ? n.growth / n.size : 0;
+  const r = n.size ? (n.growth / n.size) * (30 / Math.max(n.growth_days || 30, 1)) : 0;          // share of its size per month
   if (r > 0.05) return ["#c2410c", "Fast: over 5% a month"];
   if (r > 0.005) return ["#1d4ed8", "Growing"];
   if (r < -0.005) return ["#0f766e", "Shrinking"];
@@ -100,7 +100,9 @@ function findNode(root, id) {
 }
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "");
-const growthText = (g) => (g === null || g === undefined ? "No history yet" : g === 0 ? "No change" : `${g > 0 ? "+" : "−"}${bytes(Math.abs(g))} in 30 days`);
+const span = (d) => (!d || d >= 28 ? "30 days" : `${Math.round(d)} days`);
+const signed = (g) => `${g > 0 ? "+" : "−"}${bytes(Math.abs(g))}`;
+const growthText = (n) => (n.growth === null || n.growth === undefined ? "No history yet" : n.growth === 0 ? "No change" : `${signed(n.growth)} in ${span(n.growth_days)}`);
 const fullText = (d) => (d === null || d === undefined ? null : d === 0 ? "Full now" : d < 60 ? `Full in about ${d} days` : `Full in about ${Math.round(d / 30)} months`);
 
 export async function render(container) {
@@ -168,7 +170,7 @@ export async function render(container) {
         h("p", { class: "hint" }, `${bytes(node.size)} of ${bytes(node.total)} used`));
     }
     const rows = [
-      ["Growth", growthText(node.growth)],
+      ["Change", growthText(node)],
       ["Fills up", fullText(node.days_to_full)],
       ["Content", (CONTENT[node.content] || CONTENT.other)[1]],
       ["Backup", b(node).text],
@@ -190,7 +192,7 @@ export async function render(container) {
     clear(extra);
     if (data.largest.length) {
       const t = h("table", { class: "data" });
-      t.appendChild(h("thead", {}, h("tr", {}, ...["Folder or share", "Device", "Size", "30 days", "Backup"].map((c) => h("th", { scope: "col" }, c)))));
+      t.appendChild(h("thead", {}, h("tr", {}, ...["Folder or share", "Device", "Size", "Change", "Backup"].map((c) => h("th", { scope: "col" }, c)))));
       const tb = h("tbody");
       for (const x of data.largest) {
         const chain = findNode(data.root, x.id) || [];
@@ -199,7 +201,7 @@ export async function render(container) {
           h("th", { scope: "row" }, h("button", { type: "button", class: "smap-link", onclick: go }, x.name)),
           h("td", {}, x.device_id ? h("a", { href: `#/device/${x.device_id}` }, x.device) : x.device),
           h("td", { class: "num" }, bytes(x.size)),
-          h("td", { class: `num${x.growth > x.size * 0.05 ? " warn-text" : ""}` }, x.growth === null || x.growth === undefined || x.growth === 0 ? "" : `${x.growth > 0 ? "+" : "−"}${bytes(Math.abs(x.growth))}`),
+          h("td", { class: `num${x.growth > x.size * 0.05 * (Math.max(x.growth_days || 30, 1) / 30) ? " warn-text" : ""}` }, x.growth === null || x.growth === undefined || x.growth === 0 ? "" : `${signed(x.growth)} in ${span(x.growth_days)}`),
           h("td", { class: (x.backup || {}).state === "none" ? "error" : (x.backup || {}).state === "failing" ? "warn-text" : "" }, (BACKUP[(x.backup || {}).state] || BACKUP.none)[1])));
       }
       t.appendChild(tb);
@@ -248,7 +250,7 @@ export async function render(container) {
     const jump = (id) => () => { const c = findNode(data.root, id) || []; open(c.slice(1, -1).map((x) => x.id), id); };
     body.appendChild(tileRow(
       tile("used", bytes(s.used), s.total ? `${pct(s.used, s.total)} of ${bytes(s.total)}` : "", ""),
-      tile("growth in 30 days", s.growth === null ? "–" : s.growth === 0 ? "No change" : `${s.growth > 0 ? "+" : "−"}${bytes(Math.abs(s.growth))}`, "From the history of the health monitors, the storage plugins and the snapshots of Storage inspection", ""),
+      tile(`change in ${span(s.growth_days)}`, s.growth === null ? "–" : s.growth === 0 ? "No change" : signed(s.growth), "What really changed in that time, from the history of the health monitors, the storage plugins and the snapshots of Storage inspection. Space freed by a clean-up counts as a fall.", ""),
       tile("first to fill up", firstFull ? fullText(firstFull.days).replace("Full in about ", "") : "–", firstFull ? `${firstFull.name} on ${firstFull.device}` : "Nothing is filling up at the current rate", firstFull && firstFull.days < 30 ? "bad" : firstFull && firstFull.days < 180 ? "warn" : "", firstFull ? jump(firstFull.id) : null),
       tile("without a known backup", bytes(s.no_backup), "Data on devices that no backup plugin reports a recent copy of. Backup stores themselves are left out.", s.no_backup ? "warn" : "", s.no_backup ? () => { mode = "backup"; open([], null); } : null),
       tile("is backup data", bytes(s.backup_data), "", ""),
