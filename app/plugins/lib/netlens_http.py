@@ -217,11 +217,36 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
+# The cloud metadata services: never a target, whatever name points there. Filtering the lookup itself closes the gap between checking a name and
+# using it (a name that resolves to an allowed address when checked and to the metadata service a moment later).
+RESOLVER_BLOCKED = frozenset({"169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254"})
+
+
+def guard_resolver() -> None:
+    """Make socket.getaddrinfo drop the metadata-service addresses (call once per process)."""
+    import socket as _socket
+
+    real = _socket.getaddrinfo
+    if getattr(real, "_netlens_guard", False):
+        return
+
+    def getaddrinfo(host, *args, **kwargs):
+        infos = real(host, *args, **kwargs)
+        kept = [i for i in infos if str(i[4][0]).split("%")[0].lower() not in RESOLVER_BLOCKED and not str(i[4][0]).lower().startswith("::ffff:169.254.169.254")]
+        if infos and not kept:
+            raise _socket.gaierror(_socket.EAI_NONAME, "that name points to the metadata service of a cloud provider")
+        return kept
+
+    getaddrinfo._netlens_guard = True
+    _socket.getaddrinfo = getaddrinfo
+
+
 def guard_urllib() -> None:
     """For plugin code that still calls urllib itself: apply the redirect rules to urllib globally (the worker does this)."""
     def guarded(self, req, fp, code, msg, headers, newurl):
         return redirect_request(self, req, fp, code, msg, headers, newurl)
 
+    guard_resolver()
     if getattr(urllib.request.HTTPRedirectHandler.redirect_request, "_netlens_guard", False):
         return
     guarded._netlens_guard = True

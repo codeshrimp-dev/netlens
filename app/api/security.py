@@ -48,6 +48,10 @@ def _doc(conn) -> dict[str, Any]:
 def _doc_for(request: Request, conn) -> dict[str, Any]:
     doc = _doc(conn)
     doc["token_configured"] = bool(request.app.state.settings.token)         # NETLENS_TOKEN is set in the environment
+    from app.auth import unlisted_proxy
+
+    seen = unlisted_proxy(request.app)
+    doc["unlisted_proxy"] = {"address": seen["address"]} if seen else None        # a reverse proxy that is not in NETLENS_TRUSTED_PROXIES
     return doc
 
 

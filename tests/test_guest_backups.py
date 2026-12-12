@@ -187,3 +187,16 @@ def test_backups_of_remote_sites_roll_up(tmp_path):
     probes.ingest(conn, row, {"devices": [], "services": [], "backups": {"configured": False}}, remote_ip="1.2.3.4")
     assert sites(conn) == []
     assert guestbackups.report(conn) == {"configured": False}
+
+
+def test_a_new_problem_of_the_backup_server_raises_one_event(conn):
+    prune = {"id": "p1", "server_id": "s", "kind": "prune", "state": "failed", "at": at(hours=1), "text": "datastore locked"}
+    guest = {"id": "p2", "server_id": "s", "kind": "backup", "state": "failed", "at": at(hours=1), "text": "vm 100", "target_id": "a"}
+    old = {**prune, "id": "p0", "text": "an old one"}
+    gb.apply_backup(conn, "pbs", output(target("a", "vm", "100", "BlueIris", at(hours=3)), problems=[old]), now=NOW)
+    gb.apply_backup(conn, "pbs", output(target("a", "vm", "100", "BlueIris", at(hours=3)), problems=[old]), now=NOW)
+    assert events(conn, "backup_problem") == []                                   # the first sync tells the past, not news
+    gb.apply_backup(conn, "pbs", output(target("a", "vm", "100", "BlueIris", at(hours=3)), problems=[old, prune, guest]), now=NOW)
+    gb.apply_backup(conn, "pbs", output(target("a", "vm", "100", "BlueIris", at(hours=3)), problems=[old, prune, guest]), now=NOW)
+    got = events(conn, "backup_problem")
+    assert len(got) == 1 and "prune failed: datastore locked" in got[0][1]     # once, and not for the guest's own backup (that has its event)

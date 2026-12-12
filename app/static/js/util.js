@@ -3,6 +3,19 @@ import { decorate } from "./actions.js";
 // An address that came from a device, a scanner or a plugin is only a link when it is a web address (never javascript: or data:).
 export const webUrl = (url) => (/^https?:\/\//i.test(String(url || "").trim()) ? String(url).trim() : null);
 
+// A link or source is only written when it cannot run script: no javascript:, vbscript: or data: (except pictures in an <img>). Addresses come from devices,
+// plugins and remote sites, so this is checked in one place rather than at every link. Browsers ignore spaces and control characters inside a scheme, so do we.
+const URL_ATTRS = new Set(["href", "src", "action", "formaction", "xlink:href"]);
+export function safeLink(value, attr = "href", tag = "a") {
+  const text = String(value);
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(text.replace(/[\u0000-\u0020]/g, ""));
+  if (!scheme) return text;                                           // relative: #/route, /api/..., page.html
+  const name = scheme[1].toLowerCase();
+  if (["http", "https", "mailto", "blob"].includes(name)) return text;
+  if (name === "data" && tag === "img" && attr === "src" && /^data:image\/(png|jpe?g|gif|webp);/i.test(text.trim())) return text;
+  return null;
+}
+
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
 
@@ -19,6 +32,9 @@ export function h(tag, attrs = {}, ...children) {
       el.setAttribute(key, "");
     } else if (value === false || value === null || value === undefined) {
       // skip
+    } else if (URL_ATTRS.has(key)) {
+      const safe = safeLink(value, key, String(tag).toLowerCase());
+      if (safe !== null) el.setAttribute(key, safe);
     } else {
       el.setAttribute(key, String(value));
     }

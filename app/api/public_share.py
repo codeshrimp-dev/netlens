@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app import shares
 from app.auth import LoginLimiter, client_ip
-from app.db import connect
+from app.db import add_event, connect
 
 router = APIRouter(tags=["share"])
 PAGE = Path(__file__).resolve().parent.parent / "static" / "share.html"
@@ -71,12 +71,19 @@ def share_unlock(request: Request, token: str, body: Pin) -> JSONResponse:
         if link is None:
             _missing(request)
         pins: LoginLimiter = request.app.state.share_pin_limiter
-        host = client_ip(request)
+        per_link: LoginLimiter = request.app.state.share_link_pin_limiter        # also per link: many addresses (an IPv6 range) must not add up to many guesses
+        host, link_key = client_ip(request), f"link:{link['id']}"
+        if not per_link.allowed(link_key):
+            raise HTTPException(status_code=429, detail="this link's PIN is locked for a day after too many wrong tries; ask whoever shared it")
         if not pins.allowed(host):
             raise HTTPException(status_code=429, detail="too many wrong PINs, try again in a few minutes")
         key = shares.unlock(link, body.pin)
         if key is None:
             pins.record_failure(host)
+            per_link.record_failure(link_key)
+            if per_link.reached(link_key):
+                add_event(conn, "login_failed", f"The PIN of the share link “{link['name']}” was entered wrongly {per_link.max_failures} times today; it is locked for a day (last try from {host})")
+                conn.commit()
             raise HTTPException(status_code=403, detail="that PIN is not right")
         return JSONResponse({"key": key}, headers=HEADERS)
     finally:

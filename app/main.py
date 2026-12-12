@@ -42,7 +42,6 @@ async def require_terminal_enabled(conn: HTTPConnection) -> None:
 
 def _fold_checks(db_path: str) -> None:
     """After the update that brought the hourly roll-up of the checks: count the history into it, in chunks (see app/checkstats.py)."""
-    import logging
 
     from app import checkstats
 
@@ -58,7 +57,6 @@ def _fold_checks(db_path: str) -> None:
 
 def _backfill_graphs(db_path: str) -> None:
     """Once, after the update that brought the graphs: fill them from the uptime history Netlens already has."""
-    import logging
 
     from app import tsdb
 
@@ -122,7 +120,6 @@ async def lifespan(app: FastAPI):
     try:
         refresh_identification(conn)
     except Exception:  # noqa: BLE001 - never block the start
-        import logging
 
         logging.getLogger(__name__).exception("could not refresh the device identification")
 
@@ -199,7 +196,6 @@ async def lifespan(app: FastAPI):
         app.state.passive = Control(app.state.db_path)
         if app.state.passive.enabled():
             app.state.passive.start()
-        import logging
 
         from app import speedtest as speedtest_mod
 
@@ -281,6 +277,7 @@ def create_app(
 
     from app import safenet
 
+    safenet.guard_resolver()                  # no name lookup may lead to the cloud metadata service, also not one that changes after it was checked
     safenet.install_redirect_guard()          # an outbound request that is redirected is checked at every step (not to the cloud metadata service, not to a file)
     app.state.settings = settings
     app.state.env_settings = settings
@@ -295,6 +292,7 @@ def create_app(
     app.state.user_limiter = LoginLimiter(max_failures=20, window=900.0)
     app.state.share_limiter = LoginLimiter(max_failures=30, window=60.0)
     app.state.share_pin_limiter = LoginLimiter(max_failures=5, window=300.0)   # a PIN is short: five wrong ones per address, then wait
+    app.state.share_link_pin_limiter = LoginLimiter(max_failures=20, window=86400.0)   # and twenty per link and day, from wherever they come
     app.state.terminal_backends = {"ssh": SSHBackend, "telnet": TelnetBackend}
     app.state.terminal_sessions = 0
 

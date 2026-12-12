@@ -15,7 +15,12 @@ def test_what_is_never_relayed():
           "/api/export", "/api/central", "/api/database/compact", "/api/tokens", "/api/session", "/static/x.js", "/api/../etc", "/api//users", "devices", "/api/usersx/../users"]
     assert all(relay.allowed_path(p) for p in ok)
     assert not any(relay.allowed_path(p) for p in no[:-1] if p != "/api/usersx/../users") and not relay.allowed_path("/api/usersx/../users")
-    assert relay.allowed_path("/api/user-list") is True        # only the listed first segments are refused, not anything that starts with the same letters
+    # an allow-list: anything a site view does not show stays on the site
+    for private in ("/api/user-list", "/api/recordings/1/download", "/api/devices/3/config", "/api/devices/3/hostprobe/storage", "/api/credentials",
+                    "/api/hostprobe/setup", "/api/access-review.csv", "/api/documentation/export", "/api/storage/map", "/api/config-changes", "/api/security-policy"):
+        assert relay.allowed_path(private) is False, private
+    for shown in ("/api/storage", "/api/backups", "/api/reports/weekly", "/api/devices/3/uptime", "/api/insights/incidents"):
+        assert relay.allowed_path(shown) is True, shown
 
 
 def test_a_request_is_queued_picked_up_and_answered():
@@ -117,6 +122,7 @@ def test_the_central_netlens_shows_the_pages_of_a_remote_site(pair):
                 break
             time.sleep(0.1)
         got = central.get(f"/api/site-view/{pid}/api/devices")
+        assert got.headers["content-security-policy"].startswith("sandbox") and got.headers["x-content-type-options"] == "nosniff"
         assert got.status_code == 200 and [d["primary_ip"] for d in got.json()] == ["10.9.0.7"]          # the site's own device list, not the central one's
         assert central.get("/api/devices").json() == []
         assert central.get(f"/api/site-view/{pid}/api/devices/1").json()["primary_ip"] == "10.9.0.7"
@@ -200,3 +206,11 @@ def test_a_question_nobody_waits_for_is_not_sent_to_the_site():
         assert not hub.inflight
 
     asyncio.run(go())
+
+
+def test_only_data_types_pass_from_a_site():
+    from app.api.siteview import _safe_type
+
+    assert _safe_type("application/json; charset=utf-8") == "application/json" and _safe_type("text/csv") == "text/csv" and _safe_type(None) == "application/json"
+    for risky in ("text/html", "application/javascript", "image/svg+xml", "text/xml", "TEXT/HTML; charset=utf-8"):
+        assert _safe_type(risky) == "application/octet-stream", risky

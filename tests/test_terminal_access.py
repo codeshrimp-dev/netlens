@@ -27,14 +27,23 @@ def test_public_peers_and_proxied_requests_are_refused_by_default():
         assert classify(req({header: "192.168.0.5"}), "off")[0] is False, header
 
 
-def test_lan_mode_trusts_the_last_forwarded_address_only():
-    assert classify(req({"X-Forwarded-For": "192.168.0.5"}), "lan")[0] is True
-    assert classify(req({"X-Forwarded-For": "203.0.113.9"}), "lan")[0] is False
+def test_lan_mode_trusts_the_last_forwarded_address_of_a_named_proxy_only():
+    from types import SimpleNamespace
+
+    def via(headers, peer="192.168.0.20", proxies=("192.168.0.20",)):
+        return SimpleNamespace(client=SimpleNamespace(host=peer), headers={k.lower(): v for k, v in headers.items()},
+                               app=SimpleNamespace(state=SimpleNamespace(settings=SimpleNamespace(trusted_proxies=proxies))))
+
+    assert classify(via({"X-Forwarded-For": "192.168.0.5"}), "lan")[0] is True
+    assert classify(via({"X-Forwarded-For": "203.0.113.9"}), "lan")[0] is False
     # a client cannot make itself local by sending its own X-Forwarded-For: the proxy appends the real address at the end
-    assert classify(req({"X-Forwarded-For": "192.168.0.5, 203.0.113.9"}), "lan")[0] is False
-    assert classify(req({"X-Forwarded-Proto": "https"}), "lan")[0] is False   # a proxy that does not say who the client is
-    assert classify(req({"X-Forwarded-For": "[fd00::5]:1234"}), "lan")[0] is True
-    assert classify(req({"X-Forwarded-For": "203.0.113.9"}, client=("8.8.8.8", 1)), "lan")[0] is False
+    assert classify(via({"X-Forwarded-For": "192.168.0.5, 203.0.113.9"}), "lan")[0] is False
+    assert classify(via({"X-Forwarded-Proto": "https"}), "lan")[0] is False   # a proxy that does not say who the client is
+    assert classify(via({"X-Forwarded-For": "[fd00::5]:1234"}), "lan")[0] is True
+    assert classify(via({"X-Forwarded-For": "203.0.113.9"}, peer="8.8.8.8"), "lan")[0] is False
+    # from a sender that is not a named proxy the header is not believed at all: it may be the client's own, passed on unchanged
+    assert classify(req({"X-Forwarded-For": "192.168.0.5"}), "lan")[0] is False
+    assert classify(via({"X-Forwarded-For": "192.168.0.5"}, proxies=()), "lan")[0] is False
 
 
 def test_any_mode_allows_everything():

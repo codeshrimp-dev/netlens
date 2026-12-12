@@ -131,9 +131,18 @@ def apply_backup(conn: sqlite3.Connection, plugin_id: str, data: dict, config: d
         elif not stale and t["last_state"] == "ok" and (old["stale"] or old["last_state"] == "failed"):
             add_event(conn, "guest_backup_recovered", f"{who}: backed up again", device_id=device_id, now=stamp, subject=subject)
             events += 1
+    first_sync = not before and not store_before and not seen_before          # what a new plugin finds is the past, not news
+    told = 0
     for p in data["problems"]:
         conn.execute("INSERT INTO backup_problems (plugin_id, problem_id, server_id, kind, state, at, text, target_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                      (plugin_id, p["id"], p["server_id"], p["kind"], p["state"], p["at"], p["text"], p["target_id"]))
+        # a new problem of the backup server itself (prune, garbage collection, verify, sync ...); a failed backup of a guest already has its own event
+        if not first_sync and p["id"] not in seen_before and not (p["kind"] == "backup" and p["target_id"]) and told < 10:
+            server = names.get(p["server_id"], p["server_id"])
+            add_event(conn, "backup_problem", f"{server}: {p['kind']} {'failed' if p['state'] == 'failed' else 'warning'}" + (f": {p['text']}" if p["text"] else ""), now=stamp,
+                      subject=f"backup_problem:{plugin_id}:{p['id']}")
+            told += 1
+            events += 1
     conn.commit()
     return {"servers": len(data["servers"]), "stores": len(data["stores"]), "targets": len(data["targets"]), "late": late, "failed": failed,
             "problems": len(data["problems"]), "events": events, "matched": conn.execute("SELECT COUNT(*) FROM backup_targets WHERE plugin_id = ? AND guest_id IS NOT NULL", (plugin_id,)).fetchone()[0]}

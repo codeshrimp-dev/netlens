@@ -12,6 +12,9 @@ export async function buildSecurityCard() {
     card.appendChild(h("p", { class: "hint" },
       "A second factor (a code from an authenticator app) is free for every user to set up under Settings → Account. Here an administrator can require it, and limit how long a sign-in lasts. A setting stays in force when a licence ends; only changing it needs the edition."));
 
+    if (info.unlisted_proxy) card.appendChild(h("p", { class: "error" },
+      `Requests arrive through a reverse proxy at ${info.unlisted_proxy.address} that is not in NETLENS_TRUSTED_PROXIES. Every visitor then looks like that local address, so limits by network (access token on the local network only, administration from certain networks, the terminal) cannot tell inside from outside. Add the proxy's address to NETLENS_TRUSTED_PROXIES in the container's environment.`));
+
     const signin = h("div"), access = h("div"), priv = h("div");           // the three tabs; every field stays in the page, so one Save keeps them all
 
     // ---- requiring a second factor ------------------------------------------------------------------------------------------------------

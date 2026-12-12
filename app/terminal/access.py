@@ -6,7 +6,7 @@ treated as coming from outside, because those are the requests an HTTPS address 
 
 `NETLENS_TERMINAL_REMOTE` (environment only, so nobody can change it from the web interface) widens that:
   off  (default)  direct local connections only
-  lan             also through a proxy, when the client address the proxy reports is a private one
+  lan             also through a proxy named in NETLENS_TRUSTED_PROXIES, when the client address it reports is a private one
   any             from anywhere (only sensible behind a VPN or another login in front of Netlens)
 """
 
@@ -58,13 +58,13 @@ def is_local_address(addr: ipaddress._BaseAddress) -> bool:
 
 
 def _forwarded_client(conn: HTTPConnection, trusted: bool = False) -> Optional[ipaddress._BaseAddress]:
-    """The client address the nearest proxy saw: the LAST entry of X-Forwarded-For (earlier ones can be made up by the client).
-    X-Real-IP and CF-Connecting-IP are only believed from a proxy named in NETLENS_TRUSTED_PROXIES: from any other sender the client could have written them itself."""
+    """The client address the nearest proxy saw: the LAST entry of X-Forwarded-For (earlier ones can be made up by the client), else X-Real-IP or CF-Connecting-IP.
+    Only believed from a proxy named in NETLENS_TRUSTED_PROXIES: a proxy that passes the client's own headers on unchanged would otherwise let anybody write a local address."""
+    if not trusted:
+        return None
     xff = conn.headers.get("x-forwarded-for")
     if xff:
         return _address(xff.split(",")[-1])
-    if not trusted:
-        return None
     return _address(conn.headers.get("x-real-ip")) or _address(conn.headers.get("cf-connecting-ip"))
 
 

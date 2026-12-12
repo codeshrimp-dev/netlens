@@ -491,8 +491,8 @@ Restoring the backup matters because a newer version may have changed the databa
 | `NETLENS_DEEP_INTERVAL` | `86400` | Deep scan interval in seconds |
 | `NETLENS_TERMINAL` | `on` | Enable/disable web terminal |
 | `NETLENS_GUACD` | `127.0.0.1:4822` | Address of the optional guacd helper container for RDP and VNC (`off` disables it) |
-| `NETLENS_TERMINAL_REMOTE` | `off` | Where the terminal may be used from: `off` = direct local connections only (not through a reverse proxy / HTTPS address), `lan` = also through a proxy for local clients, `any` = anywhere |
-| `NETLENS_TRUSTED_PROXIES` | *(empty)* | Reverse proxies whose `X-Forwarded-For` header is believed, as addresses or networks (`192.168.0.184` or `192.168.0.0/24`, comma separated). **Set this when you reach Netlens through a reverse proxy**: without it every visitor looks like the proxy, so the login throttle (5 wrong attempts a minute) is shared by everybody and a stranger can lock you out |
+| `NETLENS_TERMINAL_REMOTE` | `off` | Where the terminal may be used from: `off` = direct local connections only (not through a reverse proxy / HTTPS address), `lan` = also through a proxy named in `NETLENS_TRUSTED_PROXIES` for local clients, `any` = anywhere |
+| `NETLENS_TRUSTED_PROXIES` | *(empty)* | Reverse proxies whose `X-Forwarded-For` header is believed, as addresses or networks (`192.168.0.184` or `192.168.0.0/24`, comma separated). **Set this when you reach Netlens through a reverse proxy**: without it every visitor looks like the proxy, so the login throttle (5 wrong attempts a minute) is shared by everybody and a stranger can lock you out, and limits by network (access token on the local network only, administration from certain networks) cannot tell inside from outside. Settings → Sign-in security warns when it sees an unlisted proxy |
 | `NETLENS_API_DOCS` | `off` | `on` serves the API documentation pages `/docs`, `/redoc` and `/openapi.json`; they are off so a stranger cannot read a map of the API |
 | `NETLENS_SLOW_QUERY_MS` | `0` (off) | Write every database statement that takes longer than this many milliseconds to the system log (with its duration, where in the code it ran, and the statement) |
 | `NETLENS_BIND` | `0.0.0.0:8080` | Bind address and port |
@@ -1295,7 +1295,7 @@ A device that was online and is not seen by a scan is asked for once more on its
 - Idle timeout: 15 minutes
 - Max 5 concurrent sessions
 - `NETLENS_TERMINAL=off` disables it
-- **Only on the local network by default.** A request that came through a reverse proxy (it carries `X-Forwarded-*` headers) is treated as coming from outside, so the terminal does not work on your HTTPS address; open `http://<netlens>:8080` on the local network instead. `NETLENS_TERMINAL_REMOTE` widens this: `off` (default), `lan` (also through a proxy when the client address the proxy reports is a local one; the proxy must set `X-Forwarded-For`, which the recipes above do or do by default) or `any`. It is an environment variable on purpose: nobody who reaches the web interface from outside can change it, and the on/off switch for the terminal (Settings) can only be changed from the local network either. The device page's console is in the left column (with a *Wide view* button) and the top bar has an **SSH** button that jumps to it.
+- **Only on the local network by default.** A request that came through a reverse proxy (it carries `X-Forwarded-*` headers) is treated as coming from outside, so the terminal does not work on your HTTPS address; open `http://<netlens>:8080` on the local network instead. `NETLENS_TERMINAL_REMOTE` widens this: `off` (default), `lan` (also through a proxy when the client address the proxy reports is a local one; the proxy must be listed in `NETLENS_TRUSTED_PROXIES` and set `X-Forwarded-For`, which the recipes above do or do by default) or `any`. It is an environment variable on purpose: nobody who reaches the web interface from outside can change it, and the on/off switch for the terminal (Settings) can only be changed from the local network either. The device page's console is in the left column (with a *Wide view* button) and the top bar has an **SSH** button that jumps to it.
 - For a guarantee that does not depend on Netlens, also block it in the reverse proxy, for example nginx `location /api/terminal { return 404; }` or Caddy `respond /api/terminal/* 404`. Nginx Proxy Manager: *Custom Locations* with `/api/terminal` and an advanced `return 404;`.
 - HTTP/HTTPS admin UIs opened via plain links ("Open" next to ports 80/443/...)
 
@@ -1359,7 +1359,7 @@ and names are fictional (`192.168.42.0/24`, `home.example.net`).
 ## Security notes
 
 - Access token required (cookie HttpOnly, SameSite=Strict, Secure behind HTTPS)
-- Login rate limit: 5 wrong attempts a minute per client address and 20 per quarter hour per user name. Behind a reverse proxy set `NETLENS_TRUSTED_PROXIES`, otherwise all visitors share the proxy's address
+- Login rate limit: 5 wrong attempts a minute per client address and 20 per quarter hour per user name. A sign-in with the access token lasts 30 days and ends everywhere when you sign out of it. Behind a reverse proxy set `NETLENS_TRUSTED_PROXIES`, otherwise all visitors share the proxy's address
 - The API documentation pages and the version number are hidden from visitors who are not logged in; HSTS is sent over HTTPS
 - No TLS built in — put behind a reverse proxy with HTTPS
   - `X-Forwarded-Proto` must be set

@@ -100,3 +100,22 @@ def test_the_places_that_call_out_refuse_the_metadata_service(monkeypatch):
     with pytest.raises(central.LinkError, match="refused"):
         central._check_url("http://169.254.169.254")
     assert imageupdates._bearer('Bearer realm="http://169.254.169.254/token",service="x"', "registry.example.com", "lib/x") is None
+
+
+def test_no_name_lookup_leads_to_the_metadata_service(monkeypatch):
+    import socket
+
+    from app import safenet
+
+    answers = {"rebind.example": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 80))],
+               "mixed.example": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 80)), (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.0.5", 80))],
+               "nas.lan": [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.10.20", 80))]}
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **k: answers[host])
+    safenet.guard_resolver()
+    try:
+        with pytest.raises(socket.gaierror):
+            socket.getaddrinfo("rebind.example", 80)
+        assert [i[4][0] for i in socket.getaddrinfo("mixed.example", 80)] == ["192.168.0.5"]
+        assert socket.getaddrinfo("nas.lan", 80)[0][4][0] == "169.254.10.20"           # other link-local devices on the LAN stay reachable
+    finally:
+        monkeypatch.undo()

@@ -88,6 +88,16 @@ async def view(probe_id: int, path: str, request: Request) -> Response:
         answer_ = await relay.HUB.ask(probe_id, target)
     except relay.SiteOffline as exc:
         raise HTTPException(status_code=504, detail=str(exc))
-    return Response(content=base64.b64decode(answer_.get("body") or ""), status_code=int(answer_.get("status") or 502),
-                    media_type=str(answer_.get("content_type") or "application/json").split(";")[0] or "application/json",
-                    headers={"Cache-Control": "no-store", "X-Netlens-Site": str(probe_id)})
+    kind = _safe_type(answer_.get("content_type"))
+    return Response(content=base64.b64decode(answer_.get("body") or ""), status_code=int(answer_.get("status") or 502), media_type=kind,
+                    headers={"Cache-Control": "no-store", "X-Netlens-Site": str(probe_id), "X-Content-Type-Options": "nosniff",
+                             "Content-Security-Policy": "sandbox; default-src 'none'", "Content-Disposition": "attachment" if kind == "application/octet-stream" else "inline"})
+
+
+SAFE_TYPES = {"application/json", "text/csv", "text/plain"}
+
+
+def _safe_type(value) -> str:
+    """The answer comes from another installation: only data types pass. Anything a browser would run (HTML, JavaScript, SVG ...) is sent as a download."""
+    kind = str(value or "application/json").split(";")[0].strip().lower()
+    return kind if kind in SAFE_TYPES else "application/octet-stream"

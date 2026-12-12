@@ -36,9 +36,20 @@ DENIED = re.compile(
     r"setup|login|logout|session|siem|inbound|update|terminal|audit|notify-channels|engineer|ai|oidc|sso)(/|$|\?)")
 
 
+# what the central Netlens may read: the pages a site view shows (an allow-list, so a new route is private until it is added here)
+ALLOWED = re.compile(
+    r"^/api/(devices|events|uptime|timeseries|dashboard|layouts|stats|map|map-settings|hierarchy|relations|scans|service-checks|monitors|agent-status|monitoring|"
+    r"forecast|reliability|traffic|snoozes|changes|groups|features|storage|backups|guest-backups|inventory|vulns|dns|insights|ipv4|ipv6|coverage|link-groups|"
+    r"speedtest|netchecks|airspace|maintenance|escalation|oncall|usage|networks|interface|passive|wifi|switchports|reports/(availability|availability\.csv|weekly|monthly))(/|$)")
+# and within those, what still stays on the site: configuration backups and host-probe findings of a device, the storage map (folder names)
+SITE_ONLY = re.compile(r"^/api/(devices/\d+/(config|hostprobe)|storage/map|insights/report)(/|$)")
+
+
 def allowed_path(path: str) -> bool:
-    return (isinstance(path, str) and path.startswith("/api/") and len(path) <= MAX_PATH and ".." not in path and "//" not in path
-            and not DENIED.match(path.split("?", 1)[0] + "/"))
+    if not (isinstance(path, str) and path.startswith("/api/") and len(path) <= MAX_PATH and ".." not in path and "//" not in path):
+        return False
+    bare = path.split("?", 1)[0]
+    return bool(ALLOWED.match(bare)) and not SITE_ONLY.match(bare) and not DENIED.match(bare + "/")
 
 
 # ----------------------------------------------------------------------------- central side: a queue per site

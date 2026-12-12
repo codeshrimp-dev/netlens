@@ -141,7 +141,9 @@ async def login(request: Request, body: LoginBody) -> JSONResponse:
     limiter.reset(host)
     _audit(request, "access token", "admin", "Signed in with the access token", 200)
     response = JSONResponse({"ok": True})
-    _session_cookie(response, request, session_value(settings.token))
+    from app.auth import token_generation
+
+    _session_cookie(response, request, session_value(settings.token, generation=token_generation(request.app.state.db_path)))
     return response
 
 
@@ -292,6 +294,10 @@ async def logout(request: Request) -> JSONResponse:
     who = identify(request)
     if who is not None:
         _audit(request, who.username, who.role, "Signed out", 200)
+    if who is not None and who.builtin and (request.cookies.get(COOKIE_NAME) or "").startswith("nlt2."):
+        from app.auth import end_token_sessions
+
+        end_token_sessions(request.app.state.db_path)          # an access-token cookie cannot be told apart from its copies: signing out ends them all
     db = connect(request.app.state.db_path)
     try:
         users.end_session(db, request.cookies.get(COOKIE_NAME))

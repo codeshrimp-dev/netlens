@@ -3,11 +3,11 @@ import json
 from typing import Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 
 from app import audit, credstore
-from app.auth import client_ip, identify, require_auth
+from app.auth import admin_policy, client_ip, identify, require_auth
 from app.db import connect
 from app.terminal.base import AuthFailed, ConnectFailed, HostKeyMismatch
 from app.terminal.hostkeys import forget_fingerprint, get_fingerprint, remember_fingerprint
@@ -52,16 +52,12 @@ async def terminal_ws(
         await websocket.close(code=1008)
         return
 
-    # a shell on a host is a privileged action: with step-up on it needs a fresh confirmation (a WebSocket does not pass through the route dependency)
-    from fastapi import HTTPException
-
-    from app import stepup
-
+    # a shell on a host is a privileged action: the administrator rules apply here too (a WebSocket does not pass through the route dependency)
     try:
-        stepup.check(websocket, principal, "WS", websocket.url.path)
+        admin_policy(websocket, principal)              # administration only from the allowed networks, and step-up when it is on
     except HTTPException as exc:
         await websocket.accept()
-        await websocket.send_json({"type": "error", "code": "step_up", "message": str(exc.detail)})
+        await websocket.send_json({"type": "error", "code": "step_up" if str(exc.detail).startswith("step_up") else "policy", "message": str(exc.detail)})
         await websocket.close(code=1008)
         return
 

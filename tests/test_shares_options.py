@@ -148,6 +148,21 @@ def test_wrong_pins_are_limited(env):
     assert anon.post(f"/share-api/{link['token']}/unlock", json={"pin": "1234"}).status_code == 429
 
 
+def test_wrong_pins_from_many_addresses_lock_the_link(env):
+    c, app, *_ = env
+    link = new(c, pin="1234")
+    for n in range(20):                                       # every guess from another address (an IPv6 range has millions)
+        assert TestClient(app, client=(f"2001:db8::{n + 1}", 1)).post(f"/share-api/{link['token']}/unlock", json={"pin": f"9{n:03d}"}).status_code == 403
+    locked = TestClient(app, client=("2001:db8::999", 1)).post(f"/share-api/{link['token']}/unlock", json={"pin": "1234"})
+    assert locked.status_code == 429 and "locked for a day" in locked.json()["detail"]
+    assert c.get("/api/events?kind=login_failed", headers={"Authorization": "Bearer secret"}).status_code == 200
+    conn = connect(app.state.db_path)
+    assert conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'login_failed' AND detail LIKE '%share link%'").fetchone()[0] == 1
+    conn.close()
+    other = new(c, pin="4321")                                # another link is not affected
+    assert TestClient(app, client=("2001:db8::998", 1)).post(f"/share-api/{other['token']}/unlock", json={"pin": "4321"}).status_code == 200
+
+
 def test_changing_pin_or_address_drops_old_keys(env):
     c, app, *_ = env
     link = new(c, pin="1234")

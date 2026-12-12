@@ -160,3 +160,14 @@ def test_the_kind_of_a_device_decides_which_cards_it_gets():
     assert out["host"] == ["pc", "server", "nas", "vm", "unknown"]
     assert out["gear"] == ["switch", "router", "ap"]
     assert out["override"] == "switch" and set(out["hosted"]) == {"vm", "container", "app"}
+
+
+def test_links_that_could_run_script_are_never_written():
+    out = run("util.js", """
+      const cases = [["#/devices"], ["/api/export/devices.csv"], ["https://ha.local/"], ["HTTP://x"], ["mailto:a@b"], ["blob:https://x/1"],
+                     ["javascript:alert(1)"], [" JaVa\\tScRiPt:alert(1)"], ["vbscript:x"], ["data:text/html,<script>"], ["data:image/png;base64,AA", "src", "img"],
+                     ["data:image/svg+xml;base64,AA", "src", "img"], ["data:image/png;base64,AA", "href", "a"], ["file:///etc/passwd"]];
+      return cases.map(([v, a, t]) => m.safeLink(v, a, t));""")
+    assert out[:6] == ["#/devices", "/api/export/devices.csv", "https://ha.local/", "HTTP://x", "mailto:a@b", "blob:https://x/1"]
+    assert out[6:10] == [None, None, None, None]
+    assert out[10] == "data:image/png;base64,AA" and out[11] is None and out[12] is None and out[13] is None

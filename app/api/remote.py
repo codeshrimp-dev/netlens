@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
 from pydantic import BaseModel
 
 from app import audit, credstore
-from app.auth import client_ip, identify, require_admin
+from app.auth import admin_policy, client_ip, identify, require_admin
 from app.db import connect, get_setting, set_setting
 from app.remote import guac
 from app.terminal.access import classify
@@ -311,10 +311,8 @@ async def remote_ws(websocket: WebSocket, ticket: str = "") -> None:
         return
     from fastapi import HTTPException
 
-    from app import stepup
-
     try:
-        stepup.check(websocket, principal, "WS", websocket.url.path)
+        admin_policy(websocket, principal)                                  # allowed networks and step-up, like every administrator request
     except HTTPException:                                                    # the ticket was made by a privileged request; this is the second look
         await websocket.close(code=1008)
         return

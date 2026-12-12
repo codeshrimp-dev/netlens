@@ -17,16 +17,34 @@ from app.db import connect
 COOKIE_NAME = "netlens_session"
 
 
-def session_value(token: str) -> str:
-    return hmac.new(token.encode(), b"netlens-session-v1", hashlib.sha256).hexdigest()
+TOKEN_SESSION_SECONDS = 30 * 24 * 3600         # a sign-in with the access token lasts as long as a user session
+TOKEN_GEN_KEY = "auth.token_session_gen"       # raised when somebody signs out of an access-token session: every such cookie ends
 
 
-def is_authorized(token: str, cookie: Optional[str], authorization: Optional[str]) -> bool:
+def session_value(token: str, issued: Optional[int] = None, generation: str = "0") -> str:
+    """The cookie of a sign-in with the access token: when it was made and a signature over that and the current generation. Unlike a fixed value it
+    runs out, and signing out (a new generation) ends it everywhere."""
+    issued = int(time.time()) if issued is None else int(issued)
+    mac = hmac.new(token.encode(), f"netlens-session-v2|{issued}|{generation}".encode(), hashlib.sha256).hexdigest()
+    return f"nlt2.{issued}.{mac}"
+
+
+def _token_cookie_ok(token: str, cookie: str, generation: str, now: Optional[float] = None) -> bool:
+    parts = cookie.split(".")
+    if len(parts) != 3 or parts[0] != "nlt2" or not parts[1].isdigit():
+        return False
+    issued, now = int(parts[1]), time.time() if now is None else now
+    if issued > now + 300 or now - issued > TOKEN_SESSION_SECONDS:
+        return False
+    return hmac.compare_digest(cookie.encode(), session_value(token, issued, generation).encode())
+
+
+def is_authorized(token: str, cookie: Optional[str], authorization: Optional[str], generation: str = "0", now: Optional[float] = None) -> bool:
     if not token:  # no access token configured: nothing can match it (an empty cookie or bearer must not)
         return False
     if cookie is not None:
         try:
-            if hmac.compare_digest(cookie.encode(), session_value(token).encode()):
+            if _token_cookie_ok(token, cookie, generation, now):
                 return True
         except Exception:
             pass
@@ -41,6 +59,40 @@ def is_authorized(token: str, cookie: Optional[str], authorization: Optional[str
             pass
 
     return False
+
+
+_gen_cache: dict[str, tuple[float, str]] = {}
+
+
+def token_generation(db_path) -> str:
+    """The current generation of access-token sessions (cached for a few seconds: it is read on every request)."""
+    key = str(db_path)
+    hit = _gen_cache.get(key)
+    if hit and time.monotonic() - hit[0] < 5:
+        return hit[1]
+    from app.db import get_setting
+
+    db = connect(db_path)
+    try:
+        value = get_setting(db, TOKEN_GEN_KEY) or "0"
+    finally:
+        db.close()
+    _gen_cache[key] = (time.monotonic(), value)
+    return value
+
+
+def end_token_sessions(db_path) -> None:
+    """Sign out of every access-token session (they all share the one token, so they end together)."""
+    from app.db import set_setting
+    import secrets as _secrets
+
+    db = connect(db_path)
+    try:
+        set_setting(db, TOKEN_GEN_KEY, _secrets.token_hex(8))
+        db.commit()
+    finally:
+        db.close()
+    _gen_cache.pop(str(db_path), None)
 
 
 def client_ip(conn: HTTPConnection) -> str:
@@ -65,6 +117,8 @@ def client_ip(conn: HTTPConnection) -> str:
         return any(ip.version == n.version and ip in n for n in nets)
 
     if not nets or not trusted(peer):
+        if conn.headers.get("x-forwarded-for") or conn.headers.get("x-real-ip") or conn.headers.get("forwarded"):
+            _note_unlisted_proxy(conn, peer)
         return peer
     for entry in reversed([e.strip() for e in conn.headers.get("x-forwarded-for", "").split(",") if e.strip()]):
         if not trusted(entry):
@@ -73,6 +127,21 @@ def client_ip(conn: HTTPConnection) -> str:
             except ValueError:
                 return peer       # not an address: do not let a made-up value become a key
     return peer
+
+
+def _note_unlisted_proxy(conn: HTTPConnection, peer: str) -> None:
+    """Requests come through a reverse proxy that is not in NETLENS_TRUSTED_PROXIES: every client then looks like the proxy's own (local) address, so
+    "access token only from the local network" and "administration only from these networks" cannot tell inside from outside. Remembered for Sign-in security."""
+    try:
+        conn.app.state.unlisted_proxy = {"address": str(peer)[:60], "seen": time.time()}
+    except AttributeError:
+        pass
+
+
+def unlisted_proxy(app) -> Optional[dict]:
+    """The unlisted proxy seen in the last 7 days, if any."""
+    seen = getattr(app.state, "unlisted_proxy", None)
+    return seen if seen and time.time() - seen["seen"] < 7 * 86400 else None
 
 
 class LoginLimiter:
@@ -199,7 +268,9 @@ def identify(conn: HTTPConnection) -> Optional[Principal]:
     token = conn.app.state.settings.token
     cookie = conn.cookies.get(COOKIE_NAME)
     authorization = conn.headers.get("authorization")
-    if is_authorized(token, cookie, authorization) and _static_token_allowed(conn):
+    db_path = getattr(conn.app.state, "db_path", None)
+    generation = token_generation(db_path) if db_path and token and cookie and cookie.startswith("nlt2.") else "0"
+    if is_authorized(token, cookie, authorization, generation) and _static_token_allowed(conn):
         return BUILTIN
     bearer = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
     if (cookie and cookie.startswith(users.SESSION_PREFIX)) or (bearer and bearer.startswith(users.TOKEN_PREFIX)):
@@ -289,15 +360,7 @@ def require_auth(request: HTTPConnection) -> None:
 
         assistant.check(request.scope.get("method", "GET"), request.url.path, principal.assistant)
         return
-    if principal.role == "admin" and not principal.break_glass and principal.username != "central Netlens":
-        from app import secpolicy
-
-        pol = secpolicy.get_by_path(getattr(request.app.state, "db_path", None))
-        if pol["admin_networks"] and not secpolicy.admin_allowed(pol, client_ip(request)):
-            raise HTTPException(status_code=403, detail="administration is limited to certain networks (Settings → Sign-in security); this address is not one of them")
-    from app import stepup
-
-    stepup.check(request, principal, request.scope.get("method") or "WS", request.url.path)
+    admin_policy(request, principal)
     if principal.role != "admin":
         method = request.scope.get("method", "GET")
         path = request.url.path
@@ -316,6 +379,20 @@ def require_auth(request: HTTPConnection) -> None:
                        or any(method == m and rx.match(path) for m, rx in OPERATOR_WRITABLE))
         if not allowed:
             raise HTTPException(status_code=403, detail="this needs an administrator" if principal.role == "viewer" else "an operator may not do this")
+
+
+def admin_policy(request: HTTPConnection, principal: Principal) -> None:
+    """The rules every administrator request obeys, also on routes and WebSockets that check the user themselves (terminal, remote desktop):
+    administration only from the allowed networks, and a fresh confirmation (step-up) for privileged actions."""
+    if principal.role == "admin" and not principal.break_glass and principal.username != "central Netlens":
+        from app import secpolicy
+
+        pol = secpolicy.get_by_path(getattr(request.app.state, "db_path", None))
+        if pol["admin_networks"] and not secpolicy.admin_allowed(pol, client_ip(request)):
+            raise HTTPException(status_code=403, detail="administration is limited to certain networks (Settings → Sign-in security); this address is not one of them")
+    from app import stepup
+
+    stepup.check(request, principal, request.scope.get("method") or "WS", request.url.path)
 
 
 def _check_scoped(request: HTTPConnection, principal: Principal, method: str, path: str) -> None:
@@ -357,3 +434,5 @@ def require_admin(request: HTTPConnection) -> None:
         raise HTTPException(status_code=401, detail="authentication required")
     if not principal.is_admin:
         raise HTTPException(status_code=403, detail="this needs an administrator")
+    request.state.user = principal
+    admin_policy(request, principal)

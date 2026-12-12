@@ -280,6 +280,11 @@ def test_through_the_api(tmp_path, monkeypatch):
     assert inside.put("/api/security-policy", json={"admin_networks": ["10.0.0.0/8"]}, headers=ADMIN).status_code == 200
     assert inside.get("/api/security-policy", headers=ADMIN).json()["policy"]["admin_networks"] == ["10.0.0.0/8"]
     assert outside.get("/api/users", headers=ADMIN).status_code == 403                  # the access token is an administrator too
+    assert outside.get("/api/remote", headers=ADMIN).status_code == 403                 # also routes that check the user themselves (remote desktop)
+    app.state.settings = app.state.settings.__class__(**{**app.state.settings.__dict__, "terminal_enabled": True, "terminal_remote": "any"})
+    with outside.websocket_connect("/api/terminal/1/ws", headers=ADMIN) as ws:     # and the terminal: refused before a shell is opened
+        msg = ws.receive_json()
+    assert msg["code"] == "policy" and "certain networks" in msg["message"]
     refused = outside.post("/api/login", json={"username": "alice", "password": "longenough1"})
     assert refused.status_code == 403 and "certain networks" in refused.json()["detail"]
     assert outside.post("/api/login", json={"username": "vera", "password": "longenough1"}).status_code == 200          # a viewer is not affected
@@ -290,3 +295,20 @@ def test_through_the_api(tmp_path, monkeypatch):
     assert cli.run(["--db", str(tmp_path / "t.db"), "clear-admin-networks"]) == 0
     secpolicy.forget()
     assert outside.get("/api/users", headers=ADMIN).status_code == 200
+
+
+def test_an_unlisted_reverse_proxy_is_reported(tmp_path):
+    from app.db import init_db
+
+    boot = connect(tmp_path / "t.db")
+    init_db(boot)
+    boot.close()
+    app = create_app(load_settings({"NETLENS_TOKEN": "secret"}), db_path=tmp_path / "t.db")
+    c = TestClient(app, client=("192.168.0.184", 40000))
+    assert c.get("/api/security-policy", headers=ADMIN).json()["unlisted_proxy"] is None
+    c.post("/api/login", json={"username": "x", "password": "wrong-password"}, headers={"X-Forwarded-For": "203.0.113.9"})
+    assert c.get("/api/security-policy", headers=ADMIN).json()["unlisted_proxy"] == {"address": "192.168.0.184"}
+    listed = create_app(load_settings({"NETLENS_TOKEN": "secret", "NETLENS_TRUSTED_PROXIES": "192.168.0.184"}), db_path=tmp_path / "t.db")
+    c2 = TestClient(listed, client=("192.168.0.184", 40000))
+    c2.post("/api/login", json={"username": "x", "password": "wrong-password"}, headers={"X-Forwarded-For": "203.0.113.9"})
+    assert c2.get("/api/security-policy", headers=ADMIN).json()["unlisted_proxy"] is None

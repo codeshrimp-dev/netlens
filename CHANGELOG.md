@@ -2,6 +2,26 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.4.499 — 2026-12-12
+
+### Changed
+- ★ **Security hardening**: a review of the sign-in, remote-site and terminal code led to these changes:
+  - The web terminal and remote desktop follow "administration only from these networks" and step-up like every other administrator page.
+  - The central Netlens reads only the pages a site view shows (devices, events, uptime, graphs, dashboard, statistics, services, backups, storage); session recordings, device configuration backups, stored logins, host probes, the storage map and settings stay on the site. What a site sends back is passed on as data only.
+  - A sign-in with the access token lasts 30 days and signing out of it ends every copy of it. You may have to sign in with the token once more after this update.
+  - `NETLENS_TERMINAL_REMOTE=lan` believes the client address only from a proxy listed in `NETLENS_TRUSTED_PROXIES`.
+  - Settings → Sign-in security warns when requests arrive through a reverse proxy that is not in `NETLENS_TRUSTED_PROXIES`.
+  - A share link's PIN locks for a day after 20 wrong tries from anywhere, with an event.
+  - Links built from device or plugin data are checked in one place, and no name lookup can lead to the cloud metadata service.
+
+### Added
+- **Backup server problems raise an event**: a new prune, garbage-collection, verify or sync problem that a backup plugin reports now becomes an event (`backup_problem`) that alert channels can pick.
+
+### Fixed
+- **Start-up could stop** when moving monitor logins into the credential store failed: the error is now only logged, as intended.
+- **Remote site pages could time out** now and then because a relayed request was dropped half-way.
+- **Closing the terminal right away** wrote an error to the log.
+
 ## 0.4.498 — 2026-12-12
 
 ### Added

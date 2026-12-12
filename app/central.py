@@ -404,6 +404,7 @@ def _relay_request(link: dict[str, Any], path: str, body: dict[str, Any] | None,
 
 
 RELAY_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="relay")
+_RELAY_TASKS: set = set()          # relayed requests being answered
 
 
 def relay_poll(link: dict[str, Any]) -> list[dict[str, Any]]:
@@ -442,7 +443,9 @@ async def relay_loop(app) -> None:
             items = await loop.run_in_executor(RELAY_POOL, relay_poll, link)          # the relay's own threads: the application's other work cannot hold its answers back
             failures = 0
             for item in items:
-                asyncio.create_task(relay.serve(app, answer, item, RELAY_POOL))
+                task = asyncio.create_task(relay.serve(app, answer, item, RELAY_POOL))
+                _RELAY_TASKS.add(task)                                # the loop only keeps a weak reference: without this an answer can vanish half-way
+                task.add_done_callback(_RELAY_TASKS.discard)
         except asyncio.CancelledError:
             raise
         except LinkError:
