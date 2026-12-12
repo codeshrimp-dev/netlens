@@ -29,8 +29,8 @@ TEMPLATE = (
     "{% if e.startswith('update.') and s == 'on' %}{% set ns2.upd = true %}{% endif %}"
     "{% endfor %}"
     "{% set ns.out = ns.out + [{'id': d, 'name': device_attr(d, 'name_by_user') or device_attr(d, 'name'), 'manufacturer': device_attr(d, 'manufacturer'), "
-    "'model': device_attr(d, 'model'), 'sw': device_attr(d, 'sw_version'), 'area': area_name(d), 'connections': device_attr(d, 'connections') | list, "
-    "'via': device_attr(d, 'via_device_id'), 'identifiers': device_attr(d, 'identifiers') | list, 'url': device_attr(d, 'configuration_url'), "
+    "'model': device_attr(d, 'model'), 'sw': device_attr(d, 'sw_version'), 'area': area_name(d), 'connections': (device_attr(d, 'connections') or []) | list, "
+    "'via': device_attr(d, 'via_device_id'), 'identifiers': (device_attr(d, 'identifiers') or []) | list, 'url': device_attr(d, 'configuration_url'), "
     "'entry_type': device_attr(d, 'entry_type'), 'disabled': device_attr(d, 'disabled_by'), 'avail': ns2.avail, 'batt': ns2.batt, 'low': ns2.low, "
     "'upd': ns2.upd, 'entities': ns2.n}] %}"
     "{% endfor %}{{ ns.out | to_json }}"
@@ -128,8 +128,17 @@ class Server:
         if status in (401, 403):
             raise AuthRefused(f"{self.id} refused the access token (wrong, expired or revoked)")
         if status != 200:
-            raise HaError(f"{self.id} answered HTTP {status} for {path}" + (" (the template request needs an administrator user)" if status == 400 and path == "/api/template" else ""))
+            raise HaError(f"{self.id} answered HTTP {status} for {path}" + _reason(raw))
         return raw
+
+
+def _reason(raw):
+    """Home Assistant's own explanation of a refused request, e.g. why a template could not be rendered."""
+    try:
+        message = json.loads(raw).get("message")
+    except (ValueError, AttributeError):
+        return ""
+    return f": {_text(message)}" if isinstance(message, str) and message.strip() else ""
 
 
 def protocol_of(item):

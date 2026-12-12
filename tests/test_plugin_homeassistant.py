@@ -76,3 +76,18 @@ def test_input_is_checked_and_an_unreachable_server_is_explained():
         closed = sock.getsockname()[1]
     with pytest.raises(plugin.HaError, match="cannot reach"):
         plugin.fetch(config(f"http://127.0.0.1:{closed}"))
+
+
+def test_devices_without_connections_do_not_break_the_template():
+    # Home Assistant 2026.12 gives None (not an empty list) for devices without connections; "None | list" fails the whole template
+    assert "(device_attr(d, 'connections') or []) | list" in plugin.TEMPLATE
+    assert "(device_attr(d, 'identifiers') or []) | list" in plugin.TEMPLATE
+
+
+def test_a_refused_request_shows_home_assistants_own_reason():
+    assert plugin._reason('{"message": "Error rendering template: TypeError: boom"}') == ": Error rendering template: TypeError: boom"
+    assert plugin._reason("not json") == "" and plugin._reason('["x"]') == "" and plugin._reason('{"message": " "}') == ""
+    with Canned({**ROUTES, ("POST", "/api/template"): 400}, auth=AUTH) as s:
+        with pytest.raises(plugin.HaError) as exc:
+            plugin.read(plugin.Server(config(s.url)), {})
+    assert "administrator" not in str(exc.value)

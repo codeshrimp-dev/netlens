@@ -14,7 +14,7 @@ Devices with a MAC address (Wi-Fi and Ethernet devices that Home Assistant knows
 
 ## Set-up
 
-1. In Home Assistant create a **long-lived access token** (profile → Security → Long-lived access tokens). Use a dedicated user; the plugin only reads. The registry is read through the template API, which needs an **administrator** user.
+1. In Home Assistant create a **long-lived access token** (profile → Security → Long-lived access tokens). Use a dedicated user; the plugin only reads. The registry is read through the template API, which needs an **administrator** user (Home Assistant answers HTTP 401 otherwise).
 2. In Netlens install **Home Assistant**, fill in the address (`https://ha.example.com` or `http://192.168.0.20:8123`) and the token. **Test**, enable.
 
 Without a token the plugin can sign in with a user name and password (the normal sign-in flow; the password is kept encrypted in Netlens). A user with two-factor sign-in needs a token.
