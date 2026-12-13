@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. Please check the **Troubleshooting** part of the README first, and leave passwords, tokens and other people's data out of everything you paste.
+        Thanks for reporting. Please check **TROUBLESHOOTING.md** first, and leave passwords, tokens and other people's data out of everything you paste.
   - type: input
     id: version
     attributes:

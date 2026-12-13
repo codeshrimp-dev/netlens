@@ -396,7 +396,7 @@ class ScanManager:
                     "scan %s failed: nmap cannot do raw network scans in this container. It needs the capabilities NET_RAW and NET_ADMIN and the host network "
                     "(cap_add: [NET_RAW, NET_ADMIN] and network_mode: host in the compose file; in Portainer: Network = host and the Capabilities tab), with "
                     "no-new-privileges off, and the container must be re-created after a change. Netlens looked inside the container: %s. Most likely cause: %s Original error: %r",
-                    scan_id, "; ".join(found["findings"]), found["cause"] or "none of the usual settings is wrong; see Troubleshooting in the README.", exc)
+                    scan_id, "; ".join(found["findings"]), found["cause"] or "none of the usual settings is wrong; see TROUBLESHOOTING.md in the Netlens repository.", exc)
             else:
                 logging.getLogger(__name__).warning("scan %s failed: %r", scan_id, exc)
             conn = _release(conn)                # the connection of the scan may still hold the write lock: without this the new one waits for it and the scan stays "running"

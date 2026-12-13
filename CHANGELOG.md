@@ -2,6 +2,11 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.5.2 — 2026-12-13
+
+### Changed
+- **A short README**: the README on GitHub now says what Netlens is and how to start it, in about two pages. Installing, HTTPS, updating and rolling back are in `INSTALL.md`, the environment variables in `CONFIGURATION.md`, known problems in `TROUBLESHOOTING.md` and the third-party components in `THIRD-PARTY.md`. Every feature is described in the manual on codeshrimp.com, which is up to date with this release. Messages in Netlens and the "how to update" link point to the new files.
+
 ## 0.5.1 — 2026-12-13
 
 ### Fixed

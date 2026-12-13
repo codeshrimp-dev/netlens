@@ -45,7 +45,7 @@ def test_every_vendored_browser_library_is_in_the_bill_with_the_hash_of_its_file
     vendor = ROOT / "app" / "static" / "vendor"
     listed = {v["file"] for v in inv["vendored"]}
     on_disk = {p.name for p in vendor.iterdir() if p.is_file()}
-    assert on_disk == listed, f"add the new file to VENDORED in app/sbom.py (and the README list): {sorted(on_disk ^ listed)}"
+    assert on_disk == listed, f"add the new file to VENDORED in app/sbom.py (and THIRD-PARTY.md): {sorted(on_disk ^ listed)}"
     for v in inv["vendored"]:
         assert v["sha256"] == hashlib.sha256((vendor / v["file"]).read_bytes()).hexdigest() and v["version"] and v["license"]
     assert {"qrcode-generator", "xterm", "vis-network", "guacamole-common-js"} <= {v["name"] for v in inv["vendored"]}
@@ -54,10 +54,10 @@ def test_every_vendored_browser_library_is_in_the_bill_with_the_hash_of_its_file
     assert comp["hashes"][0]["alg"] == "SHA-256" and comp["purl"] == "pkg:npm/qrcode-generator@1.4.4"
 
 
-def test_the_readme_names_every_vendored_library_and_the_licence_text_is_kept():
-    readme = (ROOT / "README.md").read_text()
+def test_third_party_names_every_vendored_library_and_the_licence_text_is_kept():
+    listed = (ROOT / "THIRD-PARTY.md").read_text()
     for name in ("vis-network", "xterm", "guacamole-common-js", "qrcode-generator"):
-        assert name in readme[readme.index("## Third-party"):], name
+        assert name in listed, name
     assert (ROOT / "licenses" / "MIT-qrcode-generator.txt").read_text().startswith("MIT License")
 
 

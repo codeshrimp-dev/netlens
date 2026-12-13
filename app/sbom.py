@@ -33,7 +33,7 @@ from app.stamps import STAMP
 APP_NAME = "netlens"
 LICENSE_ID = "PolyForm-Noncommercial-1.0.0"
 VENDOR = Path(__file__).resolve().parent / "static" / "vendor"
-# The browser libraries kept under app/static/vendor: what they are, their version and licence (the README lists the same).
+# The browser libraries kept under app/static/vendor: what they are, their version and licence (THIRD-PARTY.md lists the same).
 VENDORED = [
     {
         "file": "vis-network.min.js",

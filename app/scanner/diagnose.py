@@ -96,15 +96,15 @@ def diagnose(error_text: str = "") -> dict[str, Any]:
     elif not root and file_cap is False and fs == "aufs":
         cause = (
             "The container has NET_RAW and NET_ADMIN, but Docker here uses the aufs storage driver (on a Synology that is a volume formatted as ext4), and aufs does not "
-            'keep the file capability that the image puts on nmap, which runs as a normal user. A btrfs volume does not have this problem (best fix: install Container Manager on a btrfs volume; the README section "Synology: scans fail on an ext4 volume (aufs)" explains both fixes). Work-around, weaker than the default: '
+            'keep the file capability that the image puts on nmap, which runs as a normal user. A btrfs volume does not have this problem (best fix: install Container Manager on a btrfs volume; the section "Synology: scans fail on an ext4 volume (aufs)" in INSTALL.md explains both fixes). Work-around, weaker than the default: '
             'add user: "0:0" to the netlens service AND DAC_OVERRIDE to its cap_add list, then re-create it (tested on aufs). Without DAC_OVERRIDE a root container cannot write '
-            "its data folder. Read the README (Troubleshooting) for what this costs."
+            "its data folder. Read TROUBLESHOOTING.md for what this costs."
         )
     elif not root and file_cap is False:
         cause = (
             "The container has NET_RAW and NET_ADMIN, but the file system under it dropped the capability that the image puts on nmap, and nmap runs as a normal "
             'user. (Some storage set-ups do this; it does not happen on a current Synology DSM 7.2 with Container Manager 24, where the standard file works.) Work-around, weaker than the default: add user: "0:0" to the netlens service AND DAC_OVERRIDE '
-            "to its cap_add list, then re-create it. Without DAC_OVERRIDE a root container cannot write its data folder. Read the README (Troubleshooting) for what this costs."
+            "to its cap_add list, then re-create it. Without DAC_OVERRIDE a root container cannot write its data folder. Read TROUBLESHOOTING.md for what this costs."
         )
     elif not root and eff_raw is False and file_cap is None:
         cause = 'The container has the capabilities, but nmap, running as a normal user, did not get them. Try running the container as root: add user: "0:0" to the netlens service and re-create it.'

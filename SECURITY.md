@@ -6,7 +6,7 @@ seriously. Thank you for taking the time to report one responsibly.
 ## Supported versions
 
 Only the **newest published release** (`ghcr.io/codeshrimp-dev/netlens:latest`) receives security fixes. Netlens does not update itself:
-pull the newest image to get a fix (see [Updating](README.md#updating-to-a-new-version)). Plugins are separate: a fix for a plugin
+pull the newest image to get a fix (see [Updating](INSTALL.md#updating-to-a-new-version)). Plugins are separate: a fix for a plugin
 is a new plugin release under **Settings → Plugin store**.
 
 ## Reporting a vulnerability
@@ -35,7 +35,7 @@ volunteer-run project, so these are intentions and not guarantees. We will keep 
   (Backups contain saved credentials and plugin code by design; treat them like passwords.)
 * Plugins written by third parties: report those to their author. A malicious plugin in the index can be reported here.
 * Missing hardening that depends on how you deploy it: Netlens speaks plain HTTP and expects a reverse proxy for HTTPS;
-  see [HTTPS](README.md#https) and the `NETLENS_TRUSTED_PROXIES` setting.
+  see [HTTPS](INSTALL.md#https) and the `NETLENS_TRUSTED_PROXIES` setting.
 * Denial of service by a user who is already logged in, and results of automated scanners without a demonstrated impact.
 
 ## Good practice for operators

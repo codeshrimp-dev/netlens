@@ -2,7 +2,7 @@
 
 When switched on (Settings -> Sign-in security), every web-terminal session (SSH and Telnet) is recorded: what the host sent to the screen, with its timing. What the person **types
 is not recorded**: it would capture the passwords typed at prompts. (What a shell echoes of a command is part of the screen, so the commands are there.) Remote desktop
-sessions are not recorded by Netlens (the remote desktop helper, guacd, can record them; see README).
+sessions are not recorded by Netlens (the remote desktop helper, guacd, can record them; see the remote access page of the manual).
 
 How a recording is kept:
   * each piece of output is one **encrypted** record (AES-256-GCM, a key derived from the master key); the authenticated data names the recording and the position, so

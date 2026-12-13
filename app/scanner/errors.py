@@ -7,7 +7,7 @@ _RULES: list[tuple[tuple[str, ...], str]] = [
         ("operation not permitted", "permission denied", "requires root", "dnet:", "errno 1", "errno 13"),
         "A container setting is missing: nmap could not run because the container lacks the NET_RAW and NET_ADMIN capabilities "
         "(or the host network). Add cap_add: [NET_RAW, NET_ADMIN] and network_mode: host to the netlens service (Portainer: Network = host, "
-        "Capabilities = NET_RAW + NET_ADMIN), without no-new-privileges, and re-create the container. See Troubleshooting in the README.",
+        "Capabilities = NET_RAW + NET_ADMIN), without no-new-privileges, and re-create the container. See TROUBLESHOOTING.md in the Netlens repository.",
     ),
     (
         ("nmap not found", "no such file or directory: 'nmap'", "errno 2"),

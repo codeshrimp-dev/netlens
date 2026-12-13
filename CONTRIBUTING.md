@@ -15,7 +15,7 @@ wrote it or may share it.
 * **Write a plugin** for a router, switch, hypervisor, DNS server or reverse proxy: the contract is in
   [`app/plugins/PLUGINS.md`](app/plugins/PLUGINS.md) and the submission steps are in [`plugin-index/README.md`](plugin-index/README.md).
   A plugin lives in its own repository or release; you add one small JSON file to the index.
-* **Improve the documentation**: the README is the manual. Fixes to wording, steps that did not work for you, and missing
+* **Improve the documentation**: INSTALL.md, CONFIGURATION.md and TROUBLESHOOTING.md are in this repository, the manual with every feature is on [codeshrimp.com/docs/netlens](https://codeshrimp.com/docs/netlens/). Fixes to wording, steps that did not work for you, and missing
   explanations are very welcome.
 
 ## Before you start a larger change
@@ -56,7 +56,7 @@ To run the image you built from your changes, use the build override:
 4. **Add a line to [`CHANGELOG.md`](CHANGELOG.md)** for anything a user can see. Follow the existing format: a bullet
    `- **Title**: what changed` under `### Added`, `### Changed` or `### Fixed` of the newest release heading; put a `★` before
    `**Title**` only for notable changes (those fill the "What's new" popup).
-5. Update the README when behaviour, settings or setup steps change.
+5. Update INSTALL.md, CONFIGURATION.md or TROUBLESHOOTING.md when setup steps, settings or known problems change, and add a CHANGELOG entry for anything a user notices (the website manual is updated from it).
 6. Never commit secrets, real tokens, passwords or network details of your own. Test data should use documentation addresses
    (`192.0.2.0/24`, `198.51.100.0/24`) or the private ranges used in the existing tests.
 7. Open the pull request and fill in the template. Every push runs the tests on GitHub; they must pass.
