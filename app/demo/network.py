@@ -33,7 +33,7 @@ class Spec:
     link: str | None = None            # "asus" / "snmp" (uplink), "proxmox" / "hyperv" (host-of), None = only the gateway relation
     medium: str = "wired"              # for clients of the mesh: wired or wifi
     ports: tuple = ()                  # (port, service, product)
-    profile: str = "normal"            # reliability: solid, normal, flaky, nightly, evening, off
+    profile: str = "normal"            # reliability: solid, normal, flaky, nightly, evening, sleepy (power-saving naps, see behaviour.py), off
     group: str = ""
     windows: bool = False
     known: bool = True
@@ -596,7 +596,7 @@ DEVICES: list[Spec] = [
         "asus",
         "wifi",
         (),
-        "evening",
+        "sleepy",
         "Family",
         custom="Kitchen tablet",
         band="2.4 GHz",
@@ -612,7 +612,7 @@ DEVICES: list[Spec] = [
         "asus",
         "wifi",
         ((62078, "iphone-sync", ""),),
-        "evening",
+        "sleepy",
         "Family",
         custom="Kids' tablet",
     ),
@@ -627,7 +627,7 @@ DEVICES: list[Spec] = [
         "asus",
         "wifi",
         ((62078, "iphone-sync", ""),),
-        "evening",
+        "sleepy",
         "Family",
         custom="Anna's phone",
     ),
@@ -642,7 +642,7 @@ DEVICES: list[Spec] = [
         "asus",
         "wifi",
         (),
-        "evening",
+        "sleepy",
         "Family",
         known=True,
         custom="Ben's phone",
@@ -754,7 +754,7 @@ DEVICES: list[Spec] = [
         "snmp",
         "wired",
         ((80, "http", "Brother"), (631, "ipp", "CUPS"), (9100, "jetdirect", "")),
-        "normal",
+        "sleepy",
         "Family",
         custom="Office printer",
     ),

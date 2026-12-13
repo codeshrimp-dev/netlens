@@ -218,12 +218,13 @@ COUNTER_WRAP = 2 ** 32
 
 
 def _counter_delta(new, old):
-    """Growth of a packet counter between two syncs. A counter that went back either wrapped around its 32 bits (it was near the top) or was reset (a restart): the latter gives None."""
+    """Growth of a counter between two syncs. A counter that went back either wrapped around its 32 bits (it was near the top of them) or was reset
+    (a restart): the latter gives None. A counter that was already past 32 bits is a 64-bit one and cannot have wrapped, so it was reset."""
     if new is None or old is None:
         return None
     if new >= old:
         return new - old
-    return new + COUNTER_WRAP - old if old > COUNTER_WRAP - 2 ** 26 else None
+    return new + COUNTER_WRAP - old if COUNTER_WRAP - 2 ** 26 < old < COUNTER_WRAP else None
 
 
 def _record_port_series(conn, device_id, node_name, ports, before, now):

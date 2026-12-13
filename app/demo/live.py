@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.db import add_event, get_setting, opened, set_setting
+from app.demo import behaviour
 from app.demo import network as net
 from app.demo.network import BY_KEY, DEVICES, chain, ip
 from app.demo.seed import SERVICE_CHECKS, STAMP, fmt, seed
@@ -39,6 +40,8 @@ def _scheduled_up(spec: net.Spec, now: datetime) -> bool:
         return False
     if spec.profile == "nightly":
         return not (now.hour == 2 and now.minute >= 30 or now.hour == 3 and now.minute < 30)
+    if spec.profile == "sleepy":
+        return not behaviour.away(spec, now)
     if spec.profile == "evening":
         start = 9.5 if now.weekday() >= 5 else 17.5
         hour = now.hour + now.minute / 60
@@ -67,6 +70,11 @@ def tick(conn, sim: Sim, now: datetime) -> None:
         sim.down.setdefault(key, now + timedelta(minutes=rng.choice((10, 15, 20))))
     if rng.random() < 0.025:
         sim.down.setdefault(rng.choice(INFRA), now + timedelta(minutes=rng.choice((15, 20))))
+    for s in DEVICES:                    # phones, tablets and the printer doze off now and then
+        if s.profile == "sleepy" and s.key not in sim.down:
+            nap = behaviour.starts_nap(s, rng, TICK_SECONDS // 60)
+            if nap:
+                sim.down[s.key] = now + timedelta(minutes=nap)
     ids = {r["hostname"]: r["id"] for r in conn.execute("SELECT id, hostname FROM devices")}
     stamp = fmt(now)
     state = {s.key: _scheduled_up(s, now) and not any(k in sim.down for k in chain(s.key)) for s in DEVICES}
@@ -76,8 +84,7 @@ def tick(conn, sim: Sim, now: datetime) -> None:
         if device_id is None:
             continue
         up = state[s.key]
-        base = {"router": 0.6, "switch": 0.8, "camera": 3.0, "server": 0.4, "nas": 0.4, "vm": 0.5}.get(s.type, 4.0 if s.medium == "wifi" else 1.0)
-        conn.execute("INSERT INTO checks (device_id, ts, up, rtt_ms) VALUES (?, ?, ?, ?)", (device_id, stamp, 1 if up else 0, round(base * rng.uniform(0.7, 1.9), 2) if up else None))
+        conn.execute("INSERT INTO checks (device_id, ts, up, rtt_ms) VALUES (?, ?, ?, ?)", (device_id, stamp, 1 if up else 0, behaviour.rtt(s, rng) if up else None))
         if up:
             conn.execute("UPDATE devices SET online = 1, last_seen = ? WHERE id = ?", (stamp, device_id))
             conn.execute("UPDATE device_ips SET last_seen = ? WHERE device_id = ?", (stamp, device_id))
@@ -101,6 +108,9 @@ def tick(conn, sim: Sim, now: datetime) -> None:
                 add_event(conn, "device_online", None, device_id=device_id, now=stamp)
             else:
                 add_event(conn, "device_offline", ip(s), device_id=device_id, now=stamp)
+    by_key = {s.key: ids[s.name] for s in DEVICES if s.name in ids}
+    for ts, device_id, kind, detail in behaviour.background(rng, now - timedelta(seconds=TICK_SECONDS), TICK_SECONDS // 60, state, by_key, fmt):
+        add_event(conn, kind, detail, device_id=device_id, now=ts)
     from app.demo import health
 
     health.tick(conn, {s.key: ids[s.name] for s in DEVICES if s.name in ids}, now)

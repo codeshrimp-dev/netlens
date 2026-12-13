@@ -220,4 +220,6 @@ def test_counter_wrap_and_reset():
     assert _counter_delta(150, 100) == 50
     assert _counter_delta(10, 2 ** 32 - 90) == 100             # wrapped around 32 bits
     assert _counter_delta(10, 5000) is None                    # a restart
+    assert _counter_delta(10, 2 ** 32 + 5000) is None          # a 64-bit counter after a restart: never a negative growth
+    assert _counter_delta(10, 9 * 2 ** 32) is None
     assert _counter_delta(None, 5) is None

@@ -38,6 +38,7 @@ H1_SECONDS = 730 * 86400
 STEP_5M, STEP_1H = 300, 3600
 RANGES = {"1h": 3600, "6h": 6 * 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "90d": 90 * 86400, "1y": 365 * 86400}
 MAX_POINTS = 600
+RATE_UNITS = ("bps", "pps", "/s")      # a rate can not be below zero: a negative one is a counter that was reset, read as if it wrapped
 ENTITIES = ("device", "service", "plugin", "probe", "remote", "remote_service")
 
 _stores: dict[str, Store] = {}
@@ -108,9 +109,23 @@ class Store:
                         CREATE INDEX IF NOT EXISTS h1_ts ON h1(ts);
                         """
                     )
+                    self._drop_negative_rates(conn)
                     conn.commit()
                     self._ready = True
         return conn
+
+    @staticmethod
+    def _drop_negative_rates(conn: sqlite3.Connection) -> None:
+        """Once: remove the negative traffic samples that versions before 0.5.4 stored after a router restart (they made dips below zero in the graphs)."""
+        if conn.execute("SELECT 1 FROM meta WHERE k = 'negative_rates_dropped'").fetchone():
+            return
+        rates = f"SELECT id FROM series WHERE unit IN ({','.join('?' * len(RATE_UNITS))})"
+        gone = conn.execute(f"DELETE FROM raw WHERE v < 0 AND series IN ({rates})", RATE_UNITS).rowcount
+        for table in ("m5", "h1"):
+            gone += conn.execute(f"DELETE FROM {table} WHERE lo < 0 AND series IN ({rates})", RATE_UNITS).rowcount
+        conn.execute("INSERT INTO meta (k, v) VALUES ('negative_rates_dropped', ?)", (gone,))
+        if gone:
+            log.info("removed %d negative traffic samples", gone)
 
     def _series_id(self, conn: sqlite3.Connection, entity: str, entity_id: int, metric: str, label: str, unit: str) -> int:
         key = (entity, entity_id, metric, label)
@@ -145,7 +160,7 @@ class Store:
                         value = float(value)
                     except (TypeError, ValueError):
                         continue
-                    if value != value or value in (float("inf"), float("-inf")):
+                    if value != value or value in (float("inf"), float("-inf")) or value < 0 and unit in RATE_UNITS:
                         continue
                     sid = self._series_id(conn, entity, int(entity_id), str(metric), str(label), str(unit))
                     conn.execute("INSERT INTO raw (series, ts, v) VALUES (?,?,?) ON CONFLICT (series, ts) DO UPDATE SET v = excluded.v", (sid, ts, value))
@@ -166,7 +181,7 @@ class Store:
             conn = self._connect()
             try:
                 for ts, entity, entity_id, metric, value, label, unit in rows:
-                    if value is None or entity not in ENTITIES:
+                    if value is None or entity not in ENTITIES or float(value) < 0 and unit in RATE_UNITS:
                         continue
                     sid = self._series_id(conn, entity, int(entity_id), str(metric), str(label or ""), str(unit or ""))
                     conn.execute("INSERT INTO raw (series, ts, v) VALUES (?,?,?) ON CONFLICT (series, ts) DO UPDATE SET v = excluded.v", (sid, int(ts), float(value)))

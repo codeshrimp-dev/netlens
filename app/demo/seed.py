@@ -16,6 +16,7 @@ from pathlib import Path
 
 from app import dbengine
 from app.db import get_setting, insert_id, set_setting
+from app.demo import behaviour
 from app.demo import network as net
 from app.demo.network import (
     ALWAYS_ON,
@@ -61,6 +62,8 @@ def _outages(rng: random.Random, spec: net.Spec, start: datetime, end: datetime)
         while day < end:
             out.append((day, day + timedelta(minutes=60)))
             day += timedelta(days=1)
+    elif p == "sleepy":
+        out += behaviour.nap_spans(rng, spec, start, end)
     elif p == "evening":
         day = start.replace(hour=0, minute=0, second=0, microsecond=0)
         while day < end:
@@ -138,7 +141,7 @@ def _devices(conn, now: datetime, up_now: dict[str, bool], rng: random.Random) -
                                     notify_offline, parent_mode, trusted, hints, os_type, group_id, dns_mode, always_on)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto', ?, '[]', ?, ?, 'auto', ?)""",
             (mac(s), ip(s), s.name, s.vendor, s.os, rng.choice((92, 95, 98, 100)), s.type, s.custom or None, s.notes or None, 1 if up_now[s.key] else 0,
-             first_seen, last_seen, 0 if s.profile in ("evening", "off") else 1, 1 if s.known else 0,
+             first_seen, last_seen, 0 if s.profile in ("evening", "sleepy", "off") else 1, 1 if s.known else 0,
              "general purpose" if s.type in ("server", "pc", "nas") else "specialized", group_ids.get(s.group),
              1 if s.key in ALWAYS_ON else 0),
         )
@@ -171,10 +174,9 @@ def _history(conn, ids, times, up, rng, now) -> list[tuple[str, int, str, str | 
     events: list[tuple[str, int, str, str | None]] = []
     rows = []
     for s in DEVICES:
-        base = {"router": 0.6, "switch": 0.8, "camera": 3.0, "server": 0.4, "nas": 0.4, "vm": 0.5}.get(s.type, 4.0 if s.medium == "wifi" else 1.0)
         series = up[s.key]
         for i, t in enumerate(times):
-            rtt = round(base * rng.uniform(0.7, 1.9) + (rng.random() < 0.03) * rng.uniform(5, 30), 2) if series[i] else None
+            rtt = behaviour.rtt(s, rng) if series[i] else None
             rows.append((ids[s.key], fmt(t), 1 if series[i] else 0, rtt))
             if i and series[i] != series[i - 1]:
                 events.append((fmt(t), ids[s.key], "device_online" if series[i] else "device_offline", None if series[i] else ip(s)))
@@ -675,6 +677,8 @@ def seed(conn, data_dir: Path, now: datetime | None = None) -> dict:
     _relations(conn, ids)
     events = _history(conn, ids, times, up, rng, now)
     extra = _other_events(ids, now, rng)
+    for i, t in enumerate(times):        # the steady trickle of roaming, log lines and the like
+        extra += behaviour.background(rng, t, int(STEP.total_seconds() // 60), {k: v[i] for k, v in up.items()}, ids, fmt)
     all_events = sorted([(ts, did, kind, detail) for ts, did, kind, detail in events] + extra, key=lambda e: e[0])
     conn.executemany("INSERT INTO events (ts, device_id, kind, detail) VALUES (?, ?, ?, ?)", all_events)
     _stats(conn, ids, times, up, all_events, now)

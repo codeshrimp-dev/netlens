@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from datetime import datetime, timedelta
 
 from app import tsdb, vault
@@ -40,24 +41,49 @@ def _day(t: float) -> float:
     return 0.5 + 0.5 * math.sin((hour - 9) / 24 * 2 * math.pi)
 
 
+def _hour(t: float) -> float:
+    """The local hour of day (the container's time zone), as the graphs show it."""
+    lt = time.localtime(t)
+    return lt.tm_hour + lt.tm_min / 60.0
+
+
+def _home(t: float) -> float:
+    """0..1: how busy a household network is: quiet at night, some use in the day, the peak in the evening (streaming, games)."""
+    hour = _hour(t)
+    if hour < 7:
+        return 0.08
+    if hour < 17:
+        return 0.35 + 0.1 * math.sin((hour - 7) / 10 * math.pi)
+    return 0.35 + 0.65 * math.sin(min(1.0, (hour - 17) / 7) * math.pi * 0.92)
+
+
+def _jobs(t: float) -> float:
+    """0..1: the scheduled work of a server: the nightly maintenance at four and the evening jobs after nine."""
+    hour = _hour(t)
+    return 1.0 if 4.0 <= hour < 4.75 else 0.7 if 21.0 <= hour < 22.5 else 0.0
+
+
 def readings(key: str, t: float, now: float) -> list[tuple]:
     """(metric, label, value, unit) of one demo device at time t."""
     kind = MONITORS[key][2]
     salt = BY_KEY[key].octet
-    day = _day(t)
+    day = _home(t)
     age_days = (now - t) / 86400.0
     out: list[tuple] = []
-    base_cpu = {"router": 9, "switch": 4, "hypervisor": 22, "nas": 11, "backup": 6, "pi": 14, "windows": 18, "printer": 0}[kind]
+    # levels as a real small network shows them: routers and switches idle along, servers are busy when their jobs run
+    base_cpu = {"router": 4, "switch": 3, "hypervisor": 11, "nas": 6, "backup": 4, "pi": 5, "windows": 7, "printer": 0}[kind]
     if kind != "printer":
-        cpu = base_cpu + day * base_cpu * 0.9 + _noise(t, salt) * base_cpu * 0.25
+        cpu = base_cpu * (1 + 0.12 * day) + _noise(t, salt) * base_cpu * 0.15
+        if kind in ("hypervisor", "pi", "windows", "nas"):
+            cpu += _jobs(t) * base_cpu * 0.7
         if kind == "backup" and 1.0 <= (t % 86400) / 3600.0 <= 3.0:       # the nightly backup
             cpu += 55
         out.append(("cpu_pct", "", max(1.0, min(100.0, cpu)), "%"))
-        mem_base = {"router": 41, "switch": 28, "hypervisor": 71, "nas": 63, "backup": 38, "pi": 47, "windows": 66}[kind]
-        out.append(("mem_pct", "", min(97.0, mem_base + _noise(t // 600, salt + 3) * 2.5 + day * 3), "%"))
+        mem_base = {"router": 70, "switch": 32, "hypervisor": 73, "nas": 63, "backup": 40, "pi": 50, "windows": 62}[kind]
+        out.append(("mem_pct", "", min(97.0, mem_base + _noise(t // 600, salt + 3) * 1.2 + day * 1.5), "%"))
         out.append(("uptime_s", "", 0.0, "s"))              # set by _uptime_fix
-        rate = {"router": 40e6, "switch": 25e6, "hypervisor": 18e6, "nas": 30e6, "backup": 3e6, "pi": 1.2e6, "windows": 6e6}[kind]
-        down = rate * (0.15 + day) * (1 + _noise(t, salt + 5) * 0.3)
+        rate = {"router": 2.6e6, "switch": 2e6, "hypervisor": 2.2e6, "nas": 3e6, "backup": 0.5e6, "pi": 0.15e6, "windows": 0.4e6}[kind]
+        down = rate * (0.3 + day) * (1 + _noise(t, salt + 5) * 0.3)
         up = down * {"router": 0.25, "nas": 0.5, "backup": 6.0}.get(kind, 0.35)
         if kind == "backup" and 1.0 <= (t % 86400) / 3600.0 <= 3.0:
             down *= 40
@@ -65,18 +91,18 @@ def readings(key: str, t: float, now: float) -> list[tuple]:
             out.append(("net_rx_bps", "eth0" if kind != "router" else "WAN", max(1e3, down), "bps"))
             out.append(("net_tx_bps", "eth0" if kind != "router" else "WAN", max(1e3, up), "bps"))
     if kind in ("router", "switch", "hypervisor", "nas", "pi"):
-        temp = {"router": 52, "switch": 41, "hypervisor": 58, "nas": 44, "pi": 51}[kind] + day * 5 + _noise(t, salt + 7) * 1.2
+        temp = {"router": 62, "switch": 45, "hypervisor": 56, "nas": 44, "pi": 51}[kind] + day * 1.5 + _jobs(t) * 3 + _noise(t, salt + 7) * 0.8
         out.append(("temp_c", "CPU" if kind != "nas" else "Disk 1", temp, "\u00b0C"))
     if kind == "switch":
         # a few ports: some in use, one with a flaky cable (errors), the uplink the busiest, two without a link
-        ports = [("Gi1/0/1", 0.62, 0.0), ("Gi1/0/2", 0.18, 0.0), ("Gi1/0/3", 0.07, 2.4), ("Gi1/0/4", 0.03, 0.0), ("Gi1/0/5", 0.0, 0.0), ("Gi1/0/6", 0.0, 0.0),
-                 ("Gi1/0/10", 0.11, 0.0), ("Gi1/0/11", 0.0, 0.0)]
+        ports = [("Gi1/0/1", 0.05, 0.0), ("Gi1/0/2", 0.015, 0.0), ("Gi1/0/3", 0.006, 2.4), ("Gi1/0/4", 0.003, 0.0), ("Gi1/0/5", 0.0, 0.0), ("Gi1/0/6", 0.0, 0.0),
+                 ("Gi1/0/10", 0.01, 0.0), ("Gi1/0/11", 0.0, 0.0)]
         for i, (name, load, errors) in enumerate(ports):
             if load == 0.0 and name != "Gi1/0/11":
                 out.append(("if_up", name, 0.0, "state"))
                 continue
             out.append(("if_up", name, 1.0, "state"))
-            frac = min(0.97, max(0.001, load * (0.35 + day) + _noise(t // 120, salt + 20 + i) * 0.02)) if load else 0.002
+            frac = min(0.97, max(0.0005, load * (0.35 + day) * (1 + _noise(t // 120, salt + 20 + i) * 0.4))) if load else 0.0005
             out.append(("net_rx_bps", name, frac * 1e9 * 0.8, "bps"))
             out.append(("net_tx_bps", name, frac * 1e9 * 0.4, "bps"))
             out.append(("if_util_pct", name, frac * 80, "%"))

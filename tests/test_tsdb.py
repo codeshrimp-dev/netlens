@@ -39,6 +39,26 @@ def test_bad_values_are_ignored(store):
     assert n == 1
 
 
+def test_negative_rates_are_ignored_and_old_ones_removed_once(tmp_path, store):
+    # a negative traffic rate is a reset counter read as a wrap: never stored, by either way of writing
+    assert store.record([("device", 1, "net_rx_bps", -5e8, "Port 1", "bps"), ("device", 1, "temp_c", -3.0, "", "\u00b0C")], ts=T0) == 1
+    assert store.record_bulk([(T0, "device", 1, "net_tx_bps", -1.0, "Port 1", "bps"), (T0, "device", 1, "net_tx_bps", 2.0, "Port 2", "bps")]) == 1
+    # samples stored by an older version are removed the first time a store opens the file
+    conn = sqlite3.connect(store.path)
+    sid = conn.execute("INSERT INTO series (entity, entity_id, metric, label, unit) VALUES ('device', 2, 'net_rx_bps', 'WAN', 'bps')").lastrowid
+    conn.executemany("INSERT INTO raw (series, ts, v) VALUES (?, ?, ?)", [(sid, T0, -7.0), (sid, T0 + 60, 9.0)])
+    conn.execute("INSERT INTO h1 (series, ts, n, s, lo, hi) VALUES (?, ?, 2, 2.0, -7.0, 9.0)", (sid, T0))
+    conn.execute("DELETE FROM meta WHERE k = 'negative_rates_dropped'")
+    conn.commit()
+    tsdb.forget_all()
+    again = tsdb.for_path(tmp_path / "netlens.db")
+    again.record([("device", 3, "up", 1)], ts=T0)
+    assert [r[0] for r in conn.execute("SELECT v FROM raw WHERE series = ?", (sid,))] == [9.0]
+    assert conn.execute("SELECT COUNT(*) FROM h1 WHERE series = ?", (sid,)).fetchone()[0] == 0
+    assert conn.execute("SELECT v FROM raw WHERE v < 0").fetchall() == [(-3.0,)]        # a temperature below zero is fine
+    conn.close()
+
+
 def test_labels_are_separate_series(store):
     store.record([("device", 1, "disk_pct", 40, "/", "%"), ("device", 1, "disk_pct", 90, "/data", "%")], ts=T0)
     metrics = store.metrics_of("device", 1)

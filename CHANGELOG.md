@@ -2,6 +2,14 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.5.4 — 2026-12-13
+
+### Fixed
+- ★ **Traffic graphs no longer dip below zero**: when a router or mesh node whose plugin reports 64-bit byte counters (ASUS, for example) restarted, the next reading was taken for a counter that wrapped around and stored as a huge negative rate. A restart is now recognised, negative rates are never stored, and the ones already stored are removed once when Netlens starts.
+
+### Changed
+- **A more lifelike demo**: the made-up network in demo mode now behaves the way a real home network does over a month. Phones, tablets and the printer drop off for a while several times a day (power saving), routers and switches idle along while servers get busy with their nightly jobs, traffic peaks in the evening, ping times differ per kind of device, and the event log has the usual stream of Wi-Fi roaming, router log lines and the odd unusual reading.
+
 ## 0.5.3 — 2026-12-13
 
 ### Changed
