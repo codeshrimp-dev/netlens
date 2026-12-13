@@ -23,7 +23,7 @@ export function leaveSite() {
 }
 
 // What always comes from this Netlens: who is signed in, the list of sites, the licence, this version.
-const LOCAL = /^\/api\/(session|login|logout|me|licence|probes|probes-search|probe|site-view|update|changelog|health|plugin-index)(\/|\?|$)/;
+const LOCAL = /^\/api\/(session|login|logout|me|licence|probes|probes-search|probe|site-view|update|moved|changelog|health|plugin-index)(\/|\?|$)/;
 
 // The address a request really goes to: inside a remote site the pages ask the site's own API through the central one.
 export function routed(path) {
