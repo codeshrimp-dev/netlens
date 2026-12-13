@@ -6,9 +6,6 @@ Self-hosted network scanner, map and monitor. One Docker container, no cloud: ev
 
 <p align="center"><a href="https://buymeacoffee.com/codeshrimp"><img src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=%E2%98%95&slug=codeshrimp&button_colour=FFDD00&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff" alt="Buy me a coffee" height="44"></a></p>
 
-> [!WARNING]
-> **Netlens is in active development.** Features, configuration and the data format may still change, and it has had limited testing on real networks. It includes a web terminal that can reach your devices, so run it on a trusted private network and do not expose it to the internet without protection.
-
 **Documentation:** the full manual is at **[codeshrimp.com/docs/netlens](https://codeshrimp.com/docs/netlens/)**. This page only covers what Netlens is and how to start it.
 
 ## What it does
