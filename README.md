@@ -84,4 +84,4 @@ Versions **0.3.142 and earlier** were published under the MIT License and stay a
 
 ## Support
 
-Netlens is made in spare time. If it saved you some work, you can [buy me a coffee](https://buymeacoffee.com/codeshrimp).
+If Netlens saved you some work, you can [buy me a coffee](https://buymeacoffee.com/codeshrimp).
