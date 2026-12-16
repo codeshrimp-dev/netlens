@@ -264,8 +264,9 @@ PAID_FEATURES = (
     "mfa_policy",
     "privileged",
     "customer_views",
+    "log_sources",
 )  # beyond the free Community edition (trial and every licence include them); the digital engineer and Insights are free in every edition since the move to codeshrimp-dev
-BUSINESS_ONLY = ("sso", "siem", "teams", "schedules", "sharing", "mfa_policy")      # of those, the ones the Supporter edition does not have: they mostly help organisations (the trial has them)
+BUSINESS_ONLY = ("sso", "siem", "teams", "schedules", "sharing", "mfa_policy", "log_sources")      # of those, the ones the Supporter edition does not have: they mostly help organisations (the trial has them)
 ENTERPRISE_ONLY = (
     "agents",
     "privileged",

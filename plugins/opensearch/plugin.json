@@ -1,0 +1,138 @@
+{
+  "id": "opensearch",
+  "name": "Elasticsearch / OpenSearch (device logs)",
+  "version": "1.0.0",
+  "api_version": 1,
+  "diagnose": true,
+  "kind": "logs",
+  "author": "Netlens",
+  "description": "Reads device log lines that an Elasticsearch or OpenSearch already holds (Elastic Agent or Filebeat syslog, Logstash, Fluent Bit, Vector), so they can be searched in Netlens next to the syslog it receives, on the device pages and by Ask. Read-only: it only searches. Every minute it reads the lines since the last call; a new source starts with the last hour.",
+  "timeout": 120,
+  "info": {
+    "title": "What it reads",
+    "text": "Only the documents in the index pattern that match the query. The time, message, host, program and severity are found under the usual field names (Elastic Common Schema first); each list can be replaced below. Lines are matched to devices by IP address, then name. Use a user or API key that may only read these indices. The lines are kept under Settings → Device logs, with the same limits as received syslog."
+  },
+  "config": [
+    {
+      "key": "url",
+      "type": "text",
+      "label": "Address",
+      "placeholder": "https://opensearch.example.com:9200",
+      "required": true,
+      "help": "The address of the cluster (HTTPS is assumed when you leave the scheme out)."
+    },
+    {
+      "key": "login",
+      "type": "select",
+      "label": "Login",
+      "default": "basic",
+      "options": [
+        {"value": "basic", "label": "User name and password"},
+        {"value": "apikey", "label": "Elasticsearch API key"},
+        {"value": "bearer", "label": "Bearer token"}
+      ]
+    },
+    {
+      "key": "username",
+      "type": "text",
+      "label": "User name"
+    },
+    {
+      "key": "password",
+      "type": "password",
+      "label": "Password"
+    },
+    {
+      "key": "token",
+      "type": "password",
+      "label": "API key or token",
+      "help": "For an Elasticsearch API key: the encoded value (base64 of id:key)."
+    },
+    {
+      "key": "index",
+      "type": "text",
+      "label": "Index pattern",
+      "placeholder": "logs-*",
+      "required": true,
+      "section": "What to read",
+      "help": "One or more indices or patterns, separated by commas: logs-system.syslog-*, filebeat-*, syslog-*."
+    },
+    {
+      "key": "query",
+      "type": "text",
+      "label": "Query",
+      "placeholder": "event.dataset:system.syslog",
+      "section": "What to read",
+      "help": "Optional, in query string syntax. Leave empty for every document in the index pattern."
+    },
+    {
+      "key": "time_field",
+      "type": "text",
+      "label": "Time field",
+      "placeholder": "@timestamp",
+      "section": "Field names"
+    },
+    {
+      "key": "message_fields",
+      "type": "text",
+      "label": "Message",
+      "placeholder": "message, event.original, log.original",
+      "section": "Field names",
+      "help": "Comma separated, the first one present is used. Leave empty for the usual names."
+    },
+    {
+      "key": "host_fields",
+      "type": "text",
+      "label": "Host name",
+      "placeholder": "log.syslog.hostname, host.hostname, host.name",
+      "section": "Field names"
+    },
+    {
+      "key": "address_fields",
+      "type": "text",
+      "label": "IP address",
+      "placeholder": "host.ip, source.ip, log.source.address",
+      "section": "Field names"
+    },
+    {
+      "key": "app_fields",
+      "type": "text",
+      "label": "Program",
+      "placeholder": "log.syslog.appname, process.name",
+      "section": "Field names"
+    },
+    {
+      "key": "severity_fields",
+      "type": "text",
+      "label": "Severity",
+      "placeholder": "log.syslog.severity.code, log.level",
+      "section": "Field names"
+    },
+    {
+      "key": "fingerprint",
+      "type": "text",
+      "label": "Certificate fingerprint",
+      "placeholder": "B7:5B:65:5B:...",
+      "section": "Security",
+      "help": "SHA-256 fingerprint of the server's certificate. When filled in, exactly that certificate is trusted (also a self-signed one)."
+    },
+    {
+      "key": "verify_tls",
+      "type": "bool",
+      "label": "Verify TLS certificate",
+      "default": true,
+      "section": "Security",
+      "help": "Turn off for a self-signed certificate. Better: fill in the certificate fingerprint."
+    },
+    {
+      "key": "allow_http",
+      "type": "bool",
+      "label": "Allow plain http",
+      "default": false,
+      "section": "Security",
+      "help": "Off: an address that starts with http:// is refused, because the login and the log lines would cross the network unencrypted. Turn on only for a lab."
+    }
+  ],
+  "dashboard": [],
+  "homepage": "https://opensearch.org/"
+}

@@ -152,7 +152,8 @@ function fillPluginCard(card, plugin, onChange) {
   const banner = h("div", { class: `plugin-state ${plugin.enabled ? "on" : "off"}`, id: "plugin-state" });
   banner.appendChild(h("strong", {}, plugin.enabled ? "This plugin is ON" : "This plugin is OFF"));
   banner.appendChild(h("span", {}, plugin.enabled
-    ? " It syncs now and after every scan. Turning it off removes its links from the map and keeps these settings."
+    ? (manifest.kind === "logs" ? " It reads new lines every minute. Turning it off stops reading; the lines already read stay in the device logs."
+      : " It syncs now and after every scan. Turning it off removes its links from the map and keeps these settings.")
     : plugin.configured ? " It does nothing until you turn it on." : " Fill in the settings below, save, then turn it on."));
   const stateBtn = h("button", { type: "button", class: "btn", id: "plugin-state-toggle" }, plugin.enabled ? "Turn off" : "Turn on");
   stateBtn.addEventListener("click", async () => {

@@ -109,8 +109,19 @@ def tick(conn, sim: Sim, now: datetime) -> None:
             else:
                 add_event(conn, "device_offline", ip(s), device_id=device_id, now=stamp)
     by_key = {s.key: ids[s.name] for s in DEVICES if s.name in ids}
+    logs = behaviour.log_lines(rng, now - timedelta(seconds=TICK_SECONDS), TICK_SECONDS // 60, state, by_key)
+    key_of = {v: k for k, v in by_key.items()}
     for ts, device_id, kind, detail in behaviour.background(rng, now - timedelta(seconds=TICK_SECONDS), TICK_SECONDS // 60, state, by_key, fmt):
         add_event(conn, kind, detail, device_id=device_id, now=ts)
+        if kind == "device_log" and device_id in key_of:             # the line the event came from is in the device logs too
+            line = behaviour.as_log_line(key_of[device_id], detail, int(datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp() * 1000), by_key)
+            if line:
+                logs.append(line)
+    from app import logstore
+
+    store = logstore.for_conn(conn)
+    if store is not None and logs:
+        store.write(sorted(logs, key=lambda x: x["ts"]))
     from app.demo import health
 
     health.tick(conn, {s.key: ids[s.name] for s in DEVICES if s.name in ids}, now)

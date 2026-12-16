@@ -23,6 +23,14 @@ export async function buildInboundCard() {
     const sysOn = h("input", { type: "checkbox" });
     sysOn.checked = p.syslog.enabled;
     const sysPort = h("input", { type: "number", min: "1", max: "65535", value: String(p.syslog.port), class: "w-s" });
+    const tcpOn = h("input", { type: "checkbox" });
+    tcpOn.checked = p.syslog.tcp_enabled;
+    const tcpPort = h("input", { type: "number", min: "1", max: "65535", value: String(p.syslog.tcp_port), class: "w-s" });
+    const tlsOn = h("input", { type: "checkbox" });
+    tlsOn.checked = p.syslog.tls_enabled;
+    const tlsPort = h("input", { type: "number", min: "1", max: "65535", value: String(p.syslog.tls_port), class: "w-s" });
+    const allowed = h("textarea", { rows: "3", placeholder: "192.168.1.0/24\n10.0.0.5", spellcheck: "false" });
+    allowed.value = (p.syslog.allowed || []).join("\n");
     const sev = h("select", {}, ...info.severities.map((s) => h("option", { value: s, selected: s === p.syslog.min_severity }, s)));
     const skip = h("textarea", { rows: "4", placeholder: "not mesh client\nHTTPD: [LOGIN]*successed", spellcheck: "false" });
     skip.value = (p.syslog.skip || []).join("\n");
@@ -37,7 +45,8 @@ export async function buildInboundCard() {
 
     const body = () => ({
       traps: { enabled: trapOn.checked, port: Number(trapPort.value), communities: comm.value.split(",").map((c) => c.trim()).filter(Boolean) },
-      syslog: { enabled: sysOn.checked, port: Number(sysPort.value), min_severity: sev.value, skip: skip.value.split("\n").map((x) => x.trim()).filter(Boolean) },
+      syslog: { enabled: sysOn.checked, port: Number(sysPort.value), tcp_enabled: tcpOn.checked, tcp_port: Number(tcpPort.value), tls_enabled: tlsOn.checked, tls_port: Number(tlsPort.value),
+        allowed: allowed.value.split(/[\n,]/).map((x) => x.trim()).filter(Boolean), min_severity: sev.value, skip: skip.value.split("\n").map((x) => x.trim()).filter(Boolean) },
     });
     const save = h("button", { class: "btn primary", type: "button" }, "Save");
     save.addEventListener("click", async () => {
@@ -53,16 +62,24 @@ export async function buildInboundCard() {
       h("div", { class: "field" }, h("label", {}, "Community names (separated by commas)"), comm),
       listening(info.traps, "Off."),
       h("h3", {}, "Syslog"),
-      h("p", { class: "hint" }, "RFC 3164 and RFC 5424 over UDP. Only messages from devices Netlens knows, at or above the severity you choose, become events; the rest are counted and dropped."),
-      h("label", { class: "check" }, sysOn, " Receive syslog"),
-      h("div", { class: "field" }, h("label", {}, "UDP port"), sysPort),
+      h("p", { class: "hint" }, "RFC 3164 and RFC 5424 over UDP, TCP or TLS. Every line is kept in the device logs (Scans & events → Device logs, limits under Settings → Device logs). Only lines from devices Netlens knows, at or above the severity you choose, also become events."),
+      h("div", { class: "field" }, h("label", { class: "check" }, sysOn, " Receive over UDP"), h("label", {}, "UDP port"), sysPort),
+      h("div", { class: "field" }, h("label", { class: "check" }, tcpOn, " Receive over TCP"), h("label", {}, "TCP port"), tcpPort,
+        info.tcp && info.tcp.error ? h("p", { class: "error" }, info.tcp.error) : null),
+      h("div", { class: "field" }, h("label", { class: "check" }, tlsOn, " Receive over TLS (encrypted)"), h("label", {}, "TLS port"), tlsPort,
+        h("p", { class: "hint" }, "Uses the certificate of Settings → HTTPS (RFC 5425; devices usually expect port 6514)."),
+        info.tls && info.tls.error ? h("p", { class: "error" }, info.tls.error) : null),
+      h("div", { class: "field" }, h("label", {}, "Only accept syslog from (addresses or networks, one per line)"), allowed,
+        h("p", { class: "hint" }, "Empty: every sender. UDP is easy to fake, so on a network with guests list your devices' networks here.")),
       h("div", { class: "field" }, h("label", {}, "Lowest severity that becomes an event"), sev),
       h("div", { class: "field" }, h("label", {}, "Leave out messages that contain (one per line)"), skip,
         h("p", { class: "hint" }, "Case is ignored and * stands for any text. A message that matches is dropped before it becomes an event, so it sends no alert either. The text is matched as the event shows it, for example “[warning] kernel: … not mesh client”.")),
       listening(info.syslog, "Off."),
       info.syslog.skipped ? h("p", { class: "hint" }, `${info.syslog.skipped} message${info.syslog.skipped === 1 ? "" : "s"} left out since Netlens started.`) : null,
-      info.dropped || info.ignored ? h("p", { class: "hint" }, `${info.ignored} message${info.ignored === 1 ? "" : "s"} ignored (wrong community or not understood), ${info.dropped} dropped because a sender was too chatty (more than 60 a minute).`) : null,
-      h("p", { class: "hint" }, `Point your devices at ${location.hostname}: traps to port ${p.traps.port}, syslog to port ${p.syslog.port}. With Docker bridge networking, publish those UDP ports.`),
+      info.dropped || info.ignored ? h("p", { class: "hint" }, `${info.ignored} message${info.ignored === 1 ? "" : "s"} ignored (wrong community or not understood), ${info.dropped} not made into events because a sender was too chatty (more than 60 a minute).`) : null,
+      info.refused ? h("p", { class: "hint" }, `${info.refused} message${info.refused === 1 ? "" : "s"} or connection${info.refused === 1 ? "" : "s"} refused: the sender is not in the list above, or sent too many connections.`) : null,
+      info.syslog.stored || info.syslog.not_stored ? h("p", { class: "hint" }, `${info.syslog.stored} line${info.syslog.stored === 1 ? "" : "s"} kept in the device logs since Netlens started` + (info.syslog.not_stored ? `, ${info.syslog.not_stored} not kept (Settings → Device logs: lowest severity, unknown senders or lines per minute).` : ".")) : null,
+      h("p", { class: "hint" }, `Point your devices at ${location.hostname}: traps to UDP port ${p.traps.port}, syslog to UDP ${p.syslog.port}` + (p.syslog.tcp_enabled ? `, TCP ${p.syslog.tcp_port}` : "") + (p.syslog.tls_enabled ? `, TLS ${p.syslog.tls_port}` : "") + ". With Docker bridge networking, publish those ports."),
       h("div", { class: "form-actions" }, save, purge)].filter(Boolean));
   }
   draw(await get("/api/inbound"));

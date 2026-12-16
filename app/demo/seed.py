@@ -666,6 +666,30 @@ def _speedtests(conn, now: datetime, rng: random.Random) -> None:
     conn.executemany("INSERT INTO speedtests (ts, kind, target, down_mbps, up_mbps, latency_ms, jitter_ms, ok, error, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", sorted(rows))
 
 
+def _device_logs(conn, ids, times, up, events, now: datetime) -> None:
+    """Two weeks of made-up syslog lines for Scans & events -> Device logs: everyday chatter, and the line behind every device-log event."""
+    from app import logstore
+
+    store = logstore.for_conn(conn)
+    if store is None:
+        return
+    store.clear()
+    rng = random.Random(20261216)
+    start = now - timedelta(days=logstore.DEFAULTS["days"])
+    key_of = {v: k for k, v in ids.items()}
+    lines = []
+    for i, t in enumerate(times):
+        if t >= start:
+            lines += behaviour.log_lines(rng, t, int(STEP.total_seconds() // 60), {k: v[i] for k, v in up.items()}, ids)
+    for ts, did, kind, detail in events:
+        if kind == "device_log" and did in key_of and ts >= fmt(start):
+            line = behaviour.as_log_line(key_of[did], detail or "", int(datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp() * 1000), ids)
+            if line:
+                lines.append(line)
+    end = int(now.timestamp() * 1000)
+    store.write(sorted((x for x in lines if x["ts"] <= end), key=lambda x: x["ts"]))          # nothing from the future
+
+
 def seed(conn, data_dir: Path, now: datetime | None = None) -> dict:
     now = (now or datetime.now(UTC)).replace(microsecond=0)
     rng = random.Random(20261012)
@@ -681,6 +705,7 @@ def seed(conn, data_dir: Path, now: datetime | None = None) -> dict:
         extra += behaviour.background(rng, t, int(STEP.total_seconds() // 60), {k: v[i] for k, v in up.items()}, ids, fmt)
     all_events = sorted([(ts, did, kind, detail) for ts, did, kind, detail in events] + extra, key=lambda e: e[0])
     conn.executemany("INSERT INTO events (ts, device_id, kind, detail) VALUES (?, ?, ?, ?)", all_events)
+    _device_logs(conn, ids, times, up, all_events, now)
     _stats(conn, ids, times, up, all_events, now)
     _services(conn, ids, times, up, rng, now)
     _install_plugins(conn, data_dir, ids, now)

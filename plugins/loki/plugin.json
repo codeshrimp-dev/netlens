@@ -1,0 +1,98 @@
+{
+  "id": "loki",
+  "name": "Grafana Loki (device logs)",
+  "version": "1.0.0",
+  "api_version": 1,
+  "diagnose": true,
+  "kind": "logs",
+  "author": "Netlens",
+  "description": "Reads device log lines that a Grafana Loki already holds (from Promtail, Grafana Alloy, Vector or a syslog receiver), so they can be searched in Netlens next to the syslog it receives, on the device pages and by Ask. Read-only: only GET requests to /loki/api/v1. Every minute it reads the lines since the last call; a new source starts with the last hour.",
+  "timeout": 120,
+  "info": {
+    "title": "What it reads",
+    "text": "Only the lines that match the query. Lines are matched to devices by the IP address or name in their host label (or in the line itself, when Loki stores the syslog line as it came). Use a read-only token or user. The lines are kept under Settings → Device logs, with the same limits as received syslog."
+  },
+  "config": [
+    {
+      "key": "url",
+      "type": "text",
+      "label": "Address",
+      "placeholder": "https://loki.example.com:3100",
+      "required": true,
+      "help": "The address of Loki or of the gateway in front of it (HTTPS is assumed when you leave the scheme out). A path prefix is allowed."
+    },
+    {
+      "key": "token",
+      "type": "password",
+      "label": "Bearer token",
+      "help": "Leave empty when Loki needs no login or uses a user name and password."
+    },
+    {
+      "key": "username",
+      "type": "text",
+      "label": "User name (basic login)",
+      "help": "For Grafana Cloud: the user number of the Loki instance."
+    },
+    {
+      "key": "password",
+      "type": "password",
+      "label": "Password"
+    },
+    {
+      "key": "tenant",
+      "type": "text",
+      "label": "Tenant (X-Scope-OrgID)",
+      "help": "Only for a Loki with several tenants."
+    },
+    {
+      "key": "query",
+      "type": "text",
+      "label": "Query",
+      "default": "{job=~\".+\"}",
+      "placeholder": "{job=\"syslog\"}",
+      "section": "What to read",
+      "help": "A LogQL stream selector, optionally with line filters: {job=\"syslog\"} or {app=\"rsyslog\"} != \"healthcheck\". The default reads every stream."
+    },
+    {
+      "key": "host_label",
+      "type": "text",
+      "label": "Labels with the device's name or address",
+      "placeholder": "host, hostname, source, instance",
+      "section": "What to read",
+      "help": "Comma separated, the first one present is used. Leave empty for the usual names."
+    },
+    {
+      "key": "app_label",
+      "type": "text",
+      "label": "Labels with the program",
+      "placeholder": "app, appname, service_name, job",
+      "section": "What to read"
+    },
+    {
+      "key": "fingerprint",
+      "type": "text",
+      "label": "Certificate fingerprint",
+      "placeholder": "B7:5B:65:5B:...",
+      "section": "Security",
+      "help": "SHA-256 fingerprint of the server's certificate. When filled in, exactly that certificate is trusted (also a self-signed one)."
+    },
+    {
+      "key": "verify_tls",
+      "type": "bool",
+      "label": "Verify TLS certificate",
+      "default": true,
+      "section": "Security",
+      "help": "Turn off for a self-signed certificate. Better: fill in the certificate fingerprint."
+    },
+    {
+      "key": "allow_http",
+      "type": "bool",
+      "label": "Allow plain http",
+      "default": false,
+      "section": "Security",
+      "help": "Off: an address that starts with http:// is refused, because the login and the log lines would cross the network unencrypted. Turn on only for a lab or a Loki on the same machine."
+    }
+  ],
+  "dashboard": [],
+  "homepage": "https://grafana.com/oss/loki/"
+}

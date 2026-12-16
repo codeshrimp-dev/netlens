@@ -57,6 +57,7 @@ KIND_ORDER = {
     "vulnerability": 6,
     "storage": 7,
     "metrics": 8,
+    "logs": 9,
 }  # a backup plugin is matched against the guests, so it runs after the hypervisors  # hypervisor links first: they rank higher in the hierarchy anyway
 
 
@@ -161,7 +162,7 @@ def set_status(conn: sqlite3.Connection, plugin_id: str, **fields) -> None:
 
 def forget_plugin(conn: sqlite3.Connection, plugin_id: str) -> None:
     """Remove everything stored for a plugin (used when an uploaded plugin is removed)."""
-    for part in ("", "status", "data", "install"):
+    for part in ("", "status", "data", "install", "cursor"):        # cursor: where a `logs` plugin stopped reading (app/logsource.py)
         delete_setting(conn, _key(plugin_id, part))
     clear_plugin_data(conn, plugin_id)
     runs.forget(conn, plugin_id)
@@ -390,6 +391,11 @@ class PluginService:
                 from app import airspace
 
                 return {**config, "collect_usage": usagecfg.enabled(conn), "wifi_scan_due": airspace.scan_due(conn, plugin.id)}
+        if kind == "logs":
+            from app import logsource
+
+            with opened(self.db_path) as conn:
+                return {**config, **logsource.plugin_extras(conn, plugin.id)}
         if kind != "dns":
             return config
         from app.dns.service import plugin_config_extra
@@ -434,6 +440,13 @@ class PluginService:
             missing = missing_required(plugin.manifest, state["config"])
             if missing:
                 return {"error": "not configured yet: " + ", ".join(missing), "auth_failed": False}
+            if plugin.manifest["kind"] == "logs":
+                from app import licence, logsource
+
+                if plugin.id in logsource.LICENSED and not licence.allows(conn, "log_sources"):
+                    message = "reading device logs from a log server is part of the Small business and Enterprise editions (or the free trial): Settings → Licence"
+                    set_status(conn, plugin.id, ok=False, error=message, auth_failed=False, reason=reach.FAILED)
+                    return {"error": message, "auth_failed": False, "licence": True}
             started = time.monotonic()
             try:
                 raw = await self._call(plugin, "fetch", state["config"])
@@ -455,6 +468,13 @@ class PluginService:
                 set_status(conn, plugin.id, ok=False, error=message, auth_failed=False, reason=reach.FAILED)
                 runs.record(conn, plugin.id, False, None, message)
                 return {"error": message, "auth_failed": False}
+            if plugin.manifest["kind"] == "logs":     # the lines go to the log store, not into a stored snapshot
+                from app import logsource
+
+                summary = logsource.apply_logs(conn, plugin.id, data)
+                set_status(conn, plugin.id, ok=True, **summary)
+                runs.record(conn, plugin.id, True, (time.monotonic() - started) * 1000)
+                return summary
             set_setting(conn, _key(plugin.id, "data"), json.dumps(data))
             if plugin.manifest["kind"] == "hypervisor" and state["config"].get("check_image_updates"):
                 await asyncio.to_thread(self._ask_registries, data)
@@ -523,7 +543,7 @@ class PluginService:
         with opened(self.db_path) as conn:
             enabled = []
             for plugin in sorted(self.plugins().values(), key=lambda p: KIND_ORDER.get((p.manifest or {}).get("kind"), 9)):
-                if plugin.manifest is None:
+                if plugin.manifest is None or plugin.manifest.get("kind") == "logs":     # log sources have their own, faster loop (logs_loop)
                     continue
                 if get_state(conn, plugin)["enabled"]:
                     status = get_status(conn, plugin.id) or {}
@@ -545,3 +565,24 @@ class PluginService:
                 self.reapply(plugin)
 
 
+
+
+async def logs_loop(service: PluginService, seconds: float | None = None) -> None:
+    """Every minute: ask each enabled `logs` plugin for the lines since its cursor; at once again (up to five times) when it says more lines wait.
+    A refused login pauses a source until its settings are saved, as for every plugin."""
+    from app import logsource
+
+    seconds = seconds or logsource.LOOP_SECONDS
+    while True:
+        await asyncio.sleep(seconds)
+        try:
+            with opened(service.db_path) as conn:
+                due = [p for p in service.plugins().values() if p.manifest and p.manifest.get("kind") == "logs" and get_state(conn, p)["enabled"]
+                       and not (get_status(conn, p.id) or {}).get("auth_failed")]
+            for plugin in due:
+                for _ in range(5):
+                    result = await service.sync(plugin.id)
+                    if "error" in result or not result.get("more"):
+                        break
+        except Exception:  # noqa: BLE001 - keep fetching next time
+            log.exception("fetching device logs from the log servers failed")

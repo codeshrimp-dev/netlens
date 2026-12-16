@@ -40,4 +40,5 @@ async def put_inbound(body: dict, request: Request, conn=Depends(get_conn)) -> d
 def remove_matching(request: Request, conn=Depends(get_conn)) -> dict:
     """Delete the device log events already recorded that match the saved texts to leave out."""
     require_admin(request)
-    return {"removed": inbound.remove_matching(conn, inbound.get_policy(conn)["syslog"]["skip"])}
+    skip = inbound.get_policy(conn)["syslog"]["skip"]
+    return {"removed": inbound.remove_matching(conn, skip), "lines": inbound.remove_matching_lines(conn, skip)}

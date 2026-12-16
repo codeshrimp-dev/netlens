@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1] / "app"
-SQLITE_BY_NATURE = {"db.py", "dbengine.py", "tsdb.py", "backup.py", "dbmaint.py"}
+SQLITE_BY_NATURE = {"db.py", "dbengine.py", "tsdb.py", "backup.py", "dbmaint.py", "logstore.py"}      # logstore: the device logs' own SQLite file with FTS5, like tsdb
 
 RULES = [
     (r"\bINSERT\s+OR\s+(REPLACE|IGNORE)\b|\bREPLACE\s+INTO\b", "use INSERT ... ON CONFLICT (...) DO UPDATE / DO NOTHING"),

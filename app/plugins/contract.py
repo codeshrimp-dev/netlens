@@ -12,7 +12,7 @@ import re
 from typing import Any
 
 API_VERSION = 1
-KINDS = ("hypervisor", "topology", "dns", "proxy", "backup", "inventory", "vulnerability", "storage", "metrics")
+KINDS = ("hypervisor", "topology", "dns", "proxy", "backup", "inventory", "vulnerability", "storage", "metrics", "logs")
 DNS_CAPABILITIES = ("marker", "delete")   # what a DNS plugin can do besides adding and updating records
 DNS_TYPES = ("A", "AAAA", "PTR", "CNAME")
 MAX_DNS_RECORDS = 50000
@@ -479,7 +479,68 @@ def _validate_kind(kind: str, data: Any) -> dict:
         return _storage(data)
     if kind == "metrics":
         return _metrics(data)
+    if kind == "logs":
+        return _logs(data)
     raise ContractError(f"unknown plugin kind {kind!r}")
+
+
+MAX_LOG_LINES = 5000
+
+
+def _logs(data: Any) -> dict:
+    """The output of a `logs` plugin (a log server that already holds the devices' lines: Graylog, Elasticsearch/OpenSearch, Loki): the lines since the
+    last call, oldest first, and a `cursor` (any text) that Netlens hands back next time so no line is fetched twice. `more` says that more lines wait.
+
+    A line: `ts` (milliseconds since 1970, or an ISO 8601 time), `message` (required), and optionally `host` (the name the device logged under),
+    `address` (its IP address), `app`, `severity` (0-7 or a name such as "err", "warning"), `facility` (0-23 or a name) and `msgid`. Long texts are cut,
+    not refused: a log line is what it is."""
+    from app import logsource, logstore
+
+    data = _dict(data, "output")
+    raw_lines = data.get("lines")
+    if raw_lines is None:
+        raw_lines = []
+    if not isinstance(raw_lines, list):
+        _fail("lines", f"must be a list, got {type(raw_lines).__name__}")
+    if len(raw_lines) > MAX_LOG_LINES:
+        _fail("lines", f"has too many entries (max {MAX_LOG_LINES}; return the rest next time with more: true)")
+    lines = []
+    for i, raw in enumerate(raw_lines):
+        path = f"lines[{i}]"
+        raw = _dict(raw, path)
+        message = raw.get("message")
+        if not isinstance(message, str):
+            _fail(f"{path}.message", "is required text")
+        ts = raw.get("ts")
+        if ts is None:
+            ms = None
+        elif isinstance(ts, bool) or not isinstance(ts, (int, float, str)):
+            _fail(f"{path}.ts", f"must be milliseconds or an ISO 8601 time, got {ts!r}")
+        else:
+            ms = logsource.to_ms(ts)
+            if ms is None:
+                _fail(f"{path}.ts", f"must be milliseconds or an ISO 8601 time, got {ts!r}")
+
+        def short(key: str, limit: int = logstore.MAX_FIELD) -> str:
+            value = raw.get(key)
+            if value is None:
+                return ""
+            if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+                _fail(f"{path}.{key}", f"must be text, got {type(value).__name__}")
+            return str(value).strip()[:limit]
+
+        address = short("address", 45)
+        if address:
+            try:
+                address = str(ipaddress.ip_address(address))
+            except ValueError:
+                address = ""
+        lines.append({"ts": ms, "message": message[:logstore.MAX_LINE], "host": short("host"), "address": address, "app": short("app"), "msgid": short("msgid", 64),
+                      "severity": logsource.severity_of(raw.get("severity")), "facility": logsource.facility_of(raw.get("facility"))})
+    cursor = data.get("cursor")
+    if cursor is not None and (not isinstance(cursor, str) or len(cursor) > 2000):
+        _fail("cursor", "must be text of at most 2000 characters")
+    return {"lines": lines, "cursor": cursor or None, "more": bool(data.get("more"))}
 
 
 METRICS_KIND_METRICS = {"cpu_pct": "%", "load1": "", "mem_pct": "%", "swap_pct": "%", "disk_pct": "%", "disk_free_b": "B", "net_rx_bps": "bps", "net_tx_bps": "bps",

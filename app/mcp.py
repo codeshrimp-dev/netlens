@@ -36,7 +36,7 @@ INSTRUCTIONS = (
 # (id, title, what it holds, changes something)
 GROUPS: list[tuple[str, str, str, bool]] = [
     ("overview", "Overview and reports", "dashboard, summary, what changed, events, insights, forecast, uptime and availability reports", False),
-    ("devices", "Devices and history", "devices, one device, its uptime, flapping, metrics, groups, hierarchy and vulnerabilities", False),
+    ("devices", "Devices and history", "devices, one device, its uptime, flapping, metrics, groups, hierarchy, vulnerabilities and device logs (syslog)", False),
     ("services", "Service checks (read)", "service checks and their results", False),
     ("sites", "Remote sites (read)", "remote sites, their availability and what is managed there", False),
     ("system", "System (read)", "settings, scans, system log, audit log, database, plugins, alert channels, maintenance windows and snoozes", False),
@@ -539,6 +539,39 @@ tool(
     ("month", "scope", "services"),
 )
 tool("get_site_config", "sites", "The checks and monitors the central Netlens manages at a remote site.", "GET", "/api/probes/{site_id}/config", SITE, ("site_id",))
+
+# device logs (syslog lines devices send; passwords and keys are masked for an assistant)
+tool(
+    "search_device_logs",
+    "devices",
+    "Search the syslog lines devices sent (kept by Netlens), newest first. Words must all be in a line; \"a phrase\" keeps words together, -word leaves lines out, pref* matches the start of a word. Use before_id with the last id to page back.",
+    "GET",
+    "/api/device-logs",
+    {
+        "q": s("Words to find"),
+        "device_id": i("Only this device (id from list_devices)"),
+        "sender": s("Only lines from this IP address"),
+        "severity": s("This severity or worse", ["emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"]),
+        "since": s("From this time, e.g. 2026-12-16T08:00:00Z"),
+        "until": s("Up to this time"),
+        "limit": i("Maximum lines, default 50, at most 500"),
+        "before_id": i("Only lines older than this line id (paging)"),
+    },
+    query=("q", "device_id", "sender", "severity", "since", "until", "limit", "before_id"),
+)
+tool(
+    "count_device_logs",
+    "devices",
+    "How many syslog lines match per time slot (and how many of them are errors or worse): to see when something started or stopped.",
+    "GET",
+    "/api/device-logs/histogram",
+    {"q": s("Words to find"), "device_id": i("Only this device"), "severity": s("This severity or worse"), "since": s("From this time"), "until": s("Up to this time"),
+     "buckets": i("Number of time slots, 10-200")},
+    query=("q", "device_id", "severity", "since", "until", "buckets"),
+)
+tool("get_device_log_context", "devices", "The syslog lines just before and after one line, from the same sender.", "GET", "/api/device-logs/{line_id}/context",
+     {"line_id": i("The line's id, from search_device_logs"), "around": i("Lines on each side, default 10")}, ("line_id",), query=("around",))
+tool("get_device_log_status", "devices", "How many device log lines are kept, how long, the size limit, which senders send them, whether passing them on to other syslog servers works, and which log files and log servers lines are read from.", "GET", "/api/device-logs/status")
 
 # system
 tool("get_config", "system", "General settings: scan intervals, networks scanned, terminal on or off.", "GET", "/api/config")

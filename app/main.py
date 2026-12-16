@@ -56,6 +56,7 @@ from app.api import guest_backups as guest_backups_api
 from app.api import hierarchy as hierarchy_api
 from app.api import hostprobe as hostprobe_api
 from app.api import hosts as hosts_api
+from app.api import devicelogs as devicelogs_api
 from app.api import inbound as inbound_api
 from app.api import ingest as ingest_api
 from app.api import insights as insights_api
@@ -272,10 +273,17 @@ async def lifespan(app: FastAPI):
         from app import anomaly
 
         tasks.append(asyncio.create_task(anomaly.loop(app.state.db_path)))
-        from app import inbound
+        from app import inbound, logstore
 
-        app.state.inbound = inbound.Receiver(app.state.db_path)
+        app.state.inbound = inbound.Receiver(app.state.db_path, settings.data_dir)
         await app.state.inbound.apply()
+        tasks.append(asyncio.create_task(logstore.loop(app.state.db_path)))
+        from app import logsource
+        from app.plugins.service import PluginService, logs_loop
+
+        app.state.logfiles = logsource.FileReader(app.state.db_path)
+        tasks.append(asyncio.create_task(app.state.logfiles.loop()))
+        tasks.append(asyncio.create_task(logs_loop(PluginService(app.state.db_path, settings.data_dir, getattr(app.state, "plugin_runner", None)))))
         from app.ingest import server as ingest_server
 
         app.state.ingest = ingest_server.Control(app.state.db_path)
@@ -406,6 +414,7 @@ def create_app(
     app.include_router(vendor_db_api.router, dependencies=auth_deps)
     app.include_router(passive_api.router, dependencies=auth_deps)
     app.include_router(inbound_api.router, dependencies=auth_deps)
+    app.include_router(devicelogs_api.router, dependencies=auth_deps)
     app.include_router(oncall_api.router, dependencies=auth_deps)
     app.include_router(dns_api.router, dependencies=auth_deps)
     app.include_router(shares_api.router, dependencies=auth_deps)

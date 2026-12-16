@@ -16,6 +16,7 @@
 | `NETLENS_SLOW_QUERY_MS` | `0` (off) | Write every database statement that takes longer than this many milliseconds to the system log (with its duration, where in the code it ran, and the statement) |
 | `NETLENS_BIND` | `0.0.0.0:8080` | Bind address and port |
 | `NETLENS_DATA_DIR` | `/data` | Data directory |
+| `NETLENS_LOG_FILES` | `/logs` | The only folder Settings → Device logs may read log files from (written by another syslog server such as rsyslog or syslog-ng). Mount that server's log folder there, read-only: `- /var/log/remote:/logs:ro` |
 
 ### Networks and hosts behind a router
 

@@ -1,5 +1,6 @@
 import { get } from "../api.js";
-import { h, clear, fmtTime, timeAgo, isAdmin, patch, latest } from "../util.js";
+import { h, clear, fmtTime, timeAgo, isAdmin, can, sessionInfo, patch, latest } from "../util.js";
+import { buildDeviceLogsPanel } from "../cards/devicelogs.js";
 import { createTableViews } from "../tableview.js";
 import { CATALOG, BUILTIN_VIEWS, statusClass } from "../tables/scans.js";
 import { pageHead } from "../ui.js";
@@ -53,8 +54,12 @@ const KIND_ORDER = [
 export async function render(container, params) {
   clear(container);
 
+  // device logs: administrators, operators and custom roles with the "device logs" capability (the server checks it too)
+  const canLogs = can("device_logs") || (sessionInfo() && sessionInfo().role === "operator");
+  const hashParams = new URLSearchParams((location.hash.split("?")[1] || ""));
   let tab = "events";
-  try { const saved = localStorage.getItem("netlens.scans.tab"); if (saved === "scans" || (saved === "system" && isAdmin())) tab = saved; } catch (e) { /* default */ }
+  try { const saved = localStorage.getItem("netlens.scans.tab"); if (saved === "scans" || (saved === "system" && isAdmin()) || (saved === "logs" && canLogs)) tab = saved; } catch (e) { /* default */ }
+  if (hashParams.get("tab") === "logs" && canLogs) tab = "logs";          // "#/scans?tab=logs&device=5&q=fan": a link from an event or a device page
   const tabs = h("nav", { class: "dev-tabs", role: "tablist", "aria-label": "Events or scans" });
   const grid = h("div", { class: "scan-panels" });
 
@@ -125,17 +130,28 @@ export async function render(container, params) {
   let sysTimer = null;
   sysSearch.addEventListener("input", () => { clearTimeout(sysTimer); sysTimer = setTimeout(loadSystem, 300); });
 
+  // Fourth card: the syslog lines devices send, searchable (built when first shown)
+  const logsCard = h("div", { class: "card" });
+  let logsPanel = null;
+
   grid.appendChild(eventsCard);
   grid.appendChild(scansCard);
+  grid.appendChild(logsCard);
   grid.appendChild(sysCard);
   const showTab = () => {
     eventsCard.hidden = tab !== "events";
     scansCard.hidden = tab !== "scans";
     sysCard.hidden = tab !== "system";
+    logsCard.hidden = tab !== "logs";
     if (tab === "system") loadSystem();
+    if (tab === "logs" && !logsPanel) {
+      logsPanel = buildDeviceLogsPanel({ initial: { q: hashParams.get("q") || "", device: hashParams.get("device"), sender: hashParams.get("sender") || "", source: hashParams.get("source") || "", severity: hashParams.get("severity") || "",
+        since: hashParams.get("since"), until: hashParams.get("until") } });
+      logsCard.appendChild(logsPanel);
+    }
     for (const b of tabs.querySelectorAll("button")) { b.classList.toggle("active", b.dataset.tab === tab); b.setAttribute("aria-selected", String(b.dataset.tab === tab)); }
   };
-  for (const [key, label] of [["events", "Events"], ["scans", "Scans"], ...(isAdmin() ? [["system", "System log"]] : [])]) {
+  for (const [key, label] of [["events", "Events"], ["scans", "Scans"], ...(canLogs ? [["logs", "Device logs"]] : []), ...(isAdmin() ? [["system", "System log"]] : [])]) {
     tabs.appendChild(h("button", { type: "button", role: "tab", class: "dev-tab", "data-tab": key, onclick: () => { tab = key; try { localStorage.setItem("netlens.scans.tab", key); } catch (e) { /* not remembered */ } showTab(); } }, label));
   }
   showTab();
@@ -223,6 +239,11 @@ export async function render(container, params) {
           const link = h("a", { href: `#/device/${ev.device_id}`, class: "event-link" }, ev.device || `Device ${ev.device_id}`);
           li.appendChild(link);
         }
+        if (ev.kind === "device_log" && canLogs && ev.device_id != null) {          // the stored line, with what the device logged around it
+          const at = Date.parse(ev.ts);
+          const around = (ms) => new Date(at + ms).toISOString().replace(/\.\d+Z$/, "Z");
+          li.appendChild(h("a", { href: `#/scans?tab=logs&device=${ev.device_id}&since=${around(-300000)}&until=${around(300000)}`, class: "event-link", title: "The device's log lines five minutes before and after" }, "Show in logs"));
+        }
 
         list.appendChild(li);
       }
@@ -262,6 +283,7 @@ export async function render(container, params) {
       document.removeEventListener("netlens:scan-finished", onScanFinished);
       listenerAttached = false;
     }
+    if (logsPanel && logsPanel.dispose) logsPanel.dispose();
   };
 }
 

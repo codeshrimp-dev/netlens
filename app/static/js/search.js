@@ -56,7 +56,10 @@ const SETTINGS = [
   ["IPv6 discovery", "ipv6", "neighbours addresses scan ipv6 find", ""],
   ["Single sign-on", "sso", "sso oidc openid login azure entra google keycloak authentik", ""],
   ["Escalation", "escalation", "on call oncall escalate unacknowledged alerts rota", ""],
-  ["Device messages: SNMP traps and syslog", "inbound", "snmp trap syslog receive listen link down ups battery messages devices send port 162 514 1162 1514", ""],
+  ["Device messages: SNMP traps and syslog", "inbound", "snmp trap syslog receive listen link down ups battery messages devices send port 162 514 1162 1514 tcp tls 6514 allowed senders", ""],
+  ["Device logs: how long syslog lines are kept", "devicelogs", "syslog logs keep retention days size limit search store lines unknown senders", ""],
+  ["Device logs: pass syslog on to another syslog server", "devicelogs", "syslog forward relay pass on rsyslog syslog-ng graylog siem central log server udp tcp tls", ""],
+  ["Device logs: read log files", "devicelogs", "log files rsyslog syslog-ng folder mount read tail", ""],
   ["On-call schedule", "oncall", "on call oncall rota shifts who is notified override holiday swap fallback week rotation schedule", ""],
   ["Log forwarding", "siem", "syslog siem graylog splunk wazuh elastic rsyslog audit events forward logs", ""],
   ["AI", "engineer", "ai llm language model digital engineer assistant claude chatgpt token guide ollama openai openrouter free insights model anonymise", ""],
@@ -210,7 +213,7 @@ function search(query, devs, plugs = [], more = null) {
 
 function sectionName(key) {
   const names = { networks: "Networks", nmap: "Scan performance", schedule: "Scan schedule", map: "Map", groups: "Groups", netchecks: "Network checks", dns: "DNS registration",
-    ignored: "Ignored devices", interface: "Interface", ipv6: "IPv6", sso: "Single sign-on", escalation: "Escalation", oncall: "On-call schedule", siem: "Log forwarding", inbound: "Device messages", engineer: "AI", licence: "Licence", wizard: "Setup guide", central: "Central Netlens", users: "Users & tokens", terminal: "Web terminal", channels: "Alert channels & quiet hours", maintenance: "Maintenance windows",
+    ignored: "Ignored devices", interface: "Interface", ipv6: "IPv6", sso: "Single sign-on", escalation: "Escalation", oncall: "On-call schedule", siem: "Log forwarding", inbound: "Device messages", devicelogs: "Device logs", engineer: "AI", licence: "Licence", wizard: "Setup guide", central: "Central Netlens", users: "Users & tokens", terminal: "Web terminal", channels: "Alert channels & quiet hours", maintenance: "Maintenance windows",
     backup: "Backup & restore", export: "Export", shares: "Share links", audit: "Audit log", about: "About", session: "Account", plugins: "Plugin manager", "plugin-browse": "Plugin store", exposure: "Router exposure", mcp: "MCP server",
     dns: "DNS registration", reliability: "Reliability target", hosts: "Hosts", credentials: "Credentials", hostprobes: "Host probes", ingest: "Host agents", analysis: "Analysis reports",
     usage: "Traffic statistics", storagemap: "Storage map", agents: "AI assistant", security: "Sign-in security", tls: "HTTPS", certlogin: "Client certificates", scim: "Provisioning (SCIM)", roles: "Roles", approvals: "Approvals",

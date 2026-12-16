@@ -222,6 +222,27 @@ def _attention(s: dict, certs: list[dict], login_failed: int, down: list[str], c
     return sorted(items, key=lambda i: (order[i["level"]], not i.get("critical")))
 
 
+def _logforward_attention(conn: sqlite3.Connection, now_ms: int | None = None) -> list[dict]:
+    """A syslog server that should get a copy of the device logs but has not taken any for ten minutes: lines wait (and are lost when the queue is full)."""
+    import time as _time
+
+    from app import logforward, logstore
+
+    dests = [d for d in logforward.get(conn) if d["enabled"]]
+    store = logstore.for_conn(conn) if dests else None
+    if store is None:
+        return []
+    now_ms = now_ms or int(_time.time() * 1000)
+    out = []
+    for d in dests:
+        oldest = store.outbox_oldest(d["id"])
+        if oldest and now_ms - oldest > 600_000:
+            waiting = store.outbox_count(d["id"])
+            out.append({"level": "warn", "text": f"Device syslog is not reaching {d['name'] or d['host']}: {waiting:,} line{'s' if waiting != 1 else ''} waiting",
+                        "href": "#/settings/devicelogs", "snooze": f"logforward:{d['id']}"})
+    return out
+
+
 def _extra_attention(conn: sqlite3.Connection) -> list[dict]:
     """What the summary does not hold: a key that cannot be read, a host reading past its limit, a disk that fills up, a remote site in trouble."""
     from app import forecast, vault
@@ -250,6 +271,7 @@ def _extra_attention(conn: sqlite3.Connection) -> list[dict]:
         if days is not None and days <= 14 and (f.get("device_id"), f["label"]) not in full:
             out.append({"level": "bad" if days <= 3 else "warn", "text": f"{f['device']}: {f['label']} is {f['current']:g}% full and will be full in {days:g} day{'s' if days != 1 else ''}",
                         "href": f"#/device/{f['device_id']}/health/performance" if f.get("device_id") else "#/insights"})
+    out.extend(_logforward_attention(conn))
     from app import licence, secpolicy
     from app.ingest import core as ingest
 

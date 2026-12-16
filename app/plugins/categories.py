@@ -18,6 +18,7 @@ CATEGORIES = [   # (id, label, short label for the narrow Settings menu)
     ("hardware", "Server hardware", "Hardware"),
     ("documentation", "Documentation", "Documentation"),
     ("monitoring", "Monitoring & metrics", "Monitoring"),
+    ("logs", "Logs", "Logs"),
 ]
 IDS = tuple(c for c, _, _ in CATEGORIES)
 KIND_DEFAULT = {
@@ -30,6 +31,7 @@ KIND_DEFAULT = {
     "vulnerability": "security",
     "storage": "storage",
     "metrics": "monitoring",
+    "logs": "logs",
 }
 
 

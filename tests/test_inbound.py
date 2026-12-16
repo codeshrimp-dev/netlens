@@ -214,7 +214,7 @@ def test_api_roundtrip_and_admin_only(tmp_path):
         assert r.json()["traps"]["listening"] is False
         r = c.put("/api/inbound", json={"syslog": {"skip": ["not mesh client"]}}, headers=ADMIN)
         assert r.json()["policy"]["syslog"]["skip"] == ["not mesh client"] and r.json()["syslog"]["skipped"] == 0
-        assert c.post("/api/inbound/syslog/remove-matching", headers=ADMIN).json() == {"removed": 0}
+        assert c.post("/api/inbound/syslog/remove-matching", headers=ADMIN).json() == {"removed": 0, "lines": 0}
         assert c.post("/api/inbound/syslog/remove-matching").status_code == 401
         assert c.get("/api/inbound").status_code == 401
 

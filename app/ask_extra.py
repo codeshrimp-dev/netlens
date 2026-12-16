@@ -189,6 +189,49 @@ def r_system_log(r: dict) -> str:
     return "Recent " + r["level"] + "s and worse in Netlens' own log:\n" + "\n".join(r["lines"]) if r["lines"] else f"The log holds no {r['level']}s."
 
 
+def t_device_logs(conn, args, now=None) -> dict:
+    """What devices logged (syslog): the newest matching lines, how many there were and from whom. Passwords and keys are masked."""
+    from app import logstore
+
+    store = logstore.for_conn(conn)
+    if store is None or not store.exists():
+        return {"error": "No device logs are kept: switch on syslog under Settings → Device messages and point the devices at Netlens."}
+    hours = max(1, min(int(args.get("hours") or 24), 24 * 90))
+    until = int((now or datetime.now(UTC)).timestamp() * 1000)
+    filters: dict[str, Any] = {"q": str(args.get("text") or "")[:200], "since": until - hours * 3600_000, "until": until}
+    severity = str(args.get("severity") or "").lower()
+    if severity in logstore.SEVERITIES:
+        filters["severity"] = severity
+    name = str(args.get("device") or "").strip()
+    if name:
+        row = conn.execute("SELECT id, COALESCE(custom_name, hostname, primary_ip) AS n FROM devices WHERE lower(custom_name) = lower(?) OR lower(hostname) = lower(?) OR primary_ip = ? LIMIT 1",
+                           (name, name, name)).fetchone()
+        if row is None:
+            return {"error": f"There is no device called {name}."}
+        filters["device_id"], name = row["id"], row["n"]
+    try:
+        page = store.search(limit=15, **filters)
+        hist = store.histogram(buckets=10, **filters)
+    except logstore.LogStoreError as exc:
+        return {"error": str(exc)}
+    names = {r["id"]: r["n"] for r in conn.execute("SELECT id, COALESCE(custom_name, hostname, primary_ip) AS n FROM devices")}
+    lines = [f"{x['ts']} {names.get(x['device_id']) or x['host'] or x['sender']} {x['severity']} {x['app'] + ': ' if x['app'] else ''}{logstore.mask_secrets(x['message'])[:220]}"
+             for x in page["lines"]]
+    return {"hours": hours, "device": name, "text": filters["q"], "severity": filters.get("severity", ""), "total": sum(hist["counts"]), "serious": sum(hist["serious"]),
+            "lines": lines, "more": page["more"]}
+
+
+def r_device_logs(r: dict) -> str:
+    if r.get("error"):
+        return r["error"]
+    what = " ".join(x for x in (f'matching "{r["text"]}"' if r["text"] else "", f"from {r['device']}" if r["device"] else "",
+                                f"at {r['severity']} or worse" if r["severity"] else "") if x)
+    head = f"Device log lines {what} in the last {r['hours']} hours: {r['total']}" + (f", of which {r['serious']} errors or worse" if r["serious"] else "") + "."
+    if not r["lines"]:
+        return head
+    return head + (" The newest:" if r["more"] else "") + "\n" + "\n".join(r["lines"])
+
+
 def t_investigate(conn, args, now=None) -> dict:
     from app import incidents, investigate, licence
 
@@ -492,6 +535,10 @@ TOOLS = {
         t_system_log,
         "warnings and errors in Netlens' own log (why a sync, a monitor or a notification failed). args: level (warning or error)",
     ),
+    "device_logs": (
+        t_device_logs,
+        "WHAT DEVICES LOGGED (syslog lines kept by Netlens): search the lines of the last hours by words, device and severity, newest first, with how many matched. Use for 'what did the firewall log', 'any failed logins', 'search the logs for X', 'errors in the device logs'. args: text (words to find, \"a phrase\", -word to leave out; optional), device (name, optional), severity (error, warning ...; optional), hours (1-2160, default 24)",
+    ),
     "storage_use": (
         t_storage_use,
         "WHAT USES the disk space of a host (needs Storage inspection on that device): the biggest directories and files, Docker logs and layers, files deleted but still open, and what grew since the previous snapshot. args: device (name, optional)",
@@ -526,6 +573,7 @@ RENDERERS = {
     "oncall": r_oncall,
     "coverage": r_coverage,
     "system_log": r_system_log,
+    "device_logs": r_device_logs,
     "investigate": r_investigate,
 }
 PRESETS = [
@@ -580,6 +628,7 @@ RULES = [
         "traffic",
         r"\btraffic\b|throughput|top talkers?|how much (data|bandwidth)|bandwidth (use|usage|is being)|wan (load|usage)",
     ),
+    ("device_logs", r"device logs?|\bsyslog\b|(router|switch|firewall|nas|access point|printer|server|device)'?s? logs?\b|(search|grep) (the )?logs?|log (lines?|messages?|entries)|what did .{0,40} log\b|logged (by|on|from)|in the (device |syslog )?logs? (of|from|for) |failed (passwords?|ssh)"),
     ("system_log", r"system log|netlens log|error log|errors? in (the )?log|log (says|shows)|exceptions?"),
 ]
 
@@ -621,6 +670,14 @@ def route(q: str, names: list[str]) -> tuple[str, dict] | None:
                 args = {"device": name} if name else {}
             elif tool == "system_log":
                 args = {"level": "error" if re.search(r"error|exception", q) else "warning"}
+            elif tool == "device_logs":
+                name = next((n for n in sorted(names, key=len, reverse=True) if len(n) > 2 and n.lower() in q), "")
+                quoted = re.search(r'["“]([^"”]{2,80})["”]', q)
+                found = re.search(r"\b(?:for|about|containing|mentioning|with) ([\w.:/-]{2,60}(?: [\w.:/-]{2,40}){0,3})\s*\??$", q)
+                text = f'"{quoted.group(1)}"' if quoted else ("failed password" if re.search(r"failed (passwords?|ssh)", q) else (found.group(1) if found and not name else ""))
+                hours = next((h for h, p in ((1, r"last hour|past hour"), (168, r"week|7 ?d"), (720, r"month|30 ?d")) if re.search(p, q)), 24)
+                sev = "error" if re.search(r"\berrors?\b", q) else ""
+                args = {k: v for k, v in (("device", name), ("text", text), ("hours", hours), ("severity", sev)) if v}
             return tool, args
     return None
 

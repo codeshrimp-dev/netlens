@@ -128,3 +128,63 @@ def background(rng: random.Random, at: datetime, minutes: int, up: dict[str, boo
                     now_ms = round(normal * rng.uniform(6, 25), 1)
                     out.append((when, ids.get(s.key), kind, f"Response time of {s.name} is {now_ms:g} ms, unusual for this time of day (normally about {normal:g} ms)"))
     return out
+
+
+# ----------------------------------------------------------------------------- device logs (syslog lines kept to be searched)
+
+LOG_PER_DAY = 360            # the chatter of a home lab: DHCP, Wi-Fi, switches, the hypervisor, the NAS
+_SEV = {"emergency": 0, "alert": 1, "critical": 2, "error": 3, "warning": 4, "notice": 5, "info": 6, "debug": 7}
+_LINE = __import__("re").compile(r"^\[(\w+)\] ([^:]+): (.*)$")
+SWITCHES = ("sw_rack", "sw_office", "sw_garden")
+
+
+def _chatter(rng: random.Random) -> tuple[str, str]:
+    """One line of everyday chatter that does not become an event (info and notice from switches, hypervisor, NAS, backup server)."""
+    sw = rng.choice(SWITCHES)
+    port = rng.randint(1, 24)
+    client = rng.choice(ROAMERS)
+    lines = [
+        (sw, f"[info] lldpd: port {port}: new neighbour {client.name}"),
+        (sw, f"[notice] switch: Port {port} link up, 1000Mbps full duplex"),
+        (sw, f"[notice] switch: Port {port} link down"),
+        (sw, "[info] stp: port 24 state forwarding"),
+        ("pve", f"[info] pvestatd: status update time ({rng.uniform(0.2, 1.4):.3f} seconds)"),
+        ("pve", f"[info] pvedaemon: starting task UPID:pve-nuc:{rng.randint(100000, 999999):08X}:vzdump"),
+        ("pve", "[info] pveproxy: worker exit"),
+        ("nas", f"[info] smbd: connection from {ip(client)} ({client.name})"),
+        ("nas", "[info] zfs: snapshot tank/media@auto-hourly created"),
+        ("pbs", f"[info] proxmox-backup-proxy: Upload backup log to datastore 'main', vm/{rng.randint(100, 120)}"),
+        ("pbs", "[notice] proxmox-backup-proxy: garbage collection started"),
+        ("gw", f"[info] dropbear: Exit (admin) from <{ip(client)}:{rng.randint(40000, 60000)}>: Disconnect received"),
+        ("gw", f"[warning] kernel: DROP IN=eth0 OUT= SRC=185.{rng.randint(1, 250)}.{rng.randint(1, 250)}.{rng.randint(1, 250)} DST=203.0.113.7 PROTO=TCP DPT={rng.choice((22, 23, 445, 3389, 8080))}"),
+        ("rpi_dns", f"[info] pihole-FTL: query[A] {rng.choice(('api.weather.example', 'time.example.org', 'updates.example.net'))} from {ip(client)}"),
+        ("printer", "[notice] printer: Toner level black 18%"),
+        ("hv", "[error] smartd: Device: /dev/sdb [SAT], 8 Currently unreadable (pending) sectors"),
+    ]
+    weights = [4, 3, 2, 1, 4, 1, 2, 3, 2, 2, 1, 2, 3, 4, 1, 0.3]
+    return rng.choices(lines, weights)[0]
+
+
+def as_log_line(key: str, text: str, when_ms: int, ids: dict[str, int]) -> dict | None:
+    """A syslog line for the device logs from "[severity] app: message" of the device `key`."""
+    m = _LINE.match(text)
+    spec = BY_KEY.get(key)
+    if not m or spec is None:
+        return None
+    return {"ts": when_ms, "sender": ip(spec), "device_id": ids.get(key), "facility": 1, "severity": _SEV.get(m.group(1), 6), "host": spec.name,
+            "app": m.group(2), "message": m.group(3), "source": "udp"}
+
+
+def log_lines(rng: random.Random, at: datetime, minutes: int, up: dict[str, bool], ids: dict[str, int]) -> list[dict]:
+    """The everyday syslog chatter of one stretch of `minutes` starting at `at` (lines only: the ones that become events come from background())."""
+    expected = LOG_PER_DAY * minutes / 1440
+    count = int(expected) + (rng.random() < expected - int(expected))
+    out = []
+    for _ in range(count):
+        key, text = _chatter(rng) if rng.random() < 0.8 else _log_line(rng)
+        if up.get(key, True):
+            when = at + timedelta(seconds=rng.randint(0, minutes * 60 - 1))
+            line = as_log_line(key, text, int(when.timestamp() * 1000), ids)
+            if line:
+                out.append(line)
+    return out

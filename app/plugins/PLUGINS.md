@@ -12,6 +12,7 @@ Netlens can learn about your network from other systems through **plugins**. A p
 | `storage` | a storage system (array, NAS, Ceph): health, pools, volumes with the hosts that use them, disks and alerts | NetApp ONTAP, Ceph |
 | `backup` | a backup server: what is backed up (per guest), how old, whether it worked, and how full its stores are | Proxmox Backup Server, Xen Orchestra |
 | `metrics` | a store of host readings (processor, memory, disks, network, load, uptime) that Netlens records like any monitored host | Prometheus, VictoriaMetrics, Mimir |
+| `logs` | the device log lines a log server already holds, kept and searched with the syslog Netlens receives | Grafana Loki, Elasticsearch / OpenSearch, Graylog |
 
 Plugin API version: **1**.
 
@@ -57,7 +58,7 @@ my-router/            (the folder is optional)
 | `name` | yes | Shown in the menu and plugin list (max 60). |
 | `version` | yes | Like `1.0.0`. |
 | `api_version` | yes | Must be `1`. |
-| `kind` | yes | `hypervisor`, `topology`, `dns`, `proxy`, `backup`, `storage` or `metrics`. |
+| `kind` | yes | `hypervisor`, `topology`, `dns`, `proxy`, `backup`, `storage`, `metrics` or `logs`. |
 | `description` | no | A sentence or two (max 500). |
 | `author`, `homepage` | no | Shown in the plugin list. |
 | `info` | no | A collapsed box at the top of the plugin's settings page: `{"title": ..., "text": ..., "code": ...}`. `code` is shown in a block with a Copy button, for example the docker-compose lines the plugin needs on the other side. Needs Netlens 0.3.115; older versions ignore it. |
@@ -443,6 +444,41 @@ samples is left out. Percentages are 0 to 100, rates are per second in bits (`ne
      {"metric": "cpu_pct", "value": 12.5, "samples": [[1790000000, 11.0], [1790000060, 12.5]]},
      {"metric": "disk_pct", "label": "/", "value": 61.0},
      {"metric": "net_rx_bps", "label": "eth0", "value": 85000}]}]}
+```
+
+## Output for kind `logs`
+
+For a plugin that reads device log lines from a log server the customer already runs (Loki, Elasticsearch, OpenSearch, Graylog ...). Netlens calls `fetch(config)` every minute
+(not after each scan) and stores the lines in the device logs (Settings → Device logs sets how long, how much, the lowest severity and whether lines of unknown senders are kept),
+where they are searched together with received syslog, on the device pages, by Ask and over MCP. Needs Netlens 0.5.7.
+
+Besides its settings, `config` holds:
+
+| Key | Meaning |
+| :--- | :--- |
+| `cursor` | What the plugin returned as `cursor` last time, or `null` the first time. |
+| `start` | Milliseconds since 1970: where to start when there is no cursor (an hour ago, so a new source does not copy the server's whole history). |
+| `max_lines` | Return at most this many lines (5000). |
+
+Return `{"lines": [...], "cursor": "...", "more": false}`: the lines since the cursor, oldest first; a new `cursor` (any text up to 2000 characters, Netlens only stores it); and
+`more: true` when the server has more lines waiting (Netlens then calls again at once, up to five times). Lines that share a time stamp are the usual trap: keep the ids of the lines at
+the newest time in the cursor and skip them next time. `netlens_logs.Cursor` (in the plugin library, next to `netlens_http`) does exactly that.
+
+| Line field | Required | Meaning |
+| :--- | :--- | :--- |
+| `message` | yes | The text. Longer than 8192 characters is cut. |
+| `ts` | no | Milliseconds since 1970, or an ISO 8601 time (with or without a zone). Missing: the time Netlens stores it. |
+| `host` | no | The name the device logged under (used to find the device when there is no address). |
+| `address` | no | The device's IP address (the strongest way to find the device). |
+| `app` | no | The program. |
+| `severity` | no | 0-7 or a name (`err`, `warning`, `informational` ...). Default `info`. |
+| `facility` | no | 0-23 or a name (`auth`, `local7` ...). Default `user`. |
+| `msgid` | no | The RFC 5424 message id. |
+
+```json
+{"lines": [
+  {"ts": 1797415200000, "message": "Failed password for root from 10.0.0.9", "host": "fw1", "address": "10.0.0.1", "app": "sshd", "severity": "warning", "facility": "auth"}],
+ "cursor": "{\"ts\":1797415200000,\"seen\":[\"a1b2\"]}", "more": false}
 ```
 
 ## Output for kind `topology`

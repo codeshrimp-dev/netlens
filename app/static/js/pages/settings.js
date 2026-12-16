@@ -27,6 +27,7 @@ import { buildEscalationCard } from "../cards/escalation.js";
 import { buildSsoCard } from "../cards/sso.js";
 import { buildSiemCard } from "../cards/siem.js";
 import { buildInboundCard } from "../cards/inbound.js";
+import { buildDeviceLogsSettingsCard } from "../cards/devicelogs_settings.js";
 import { buildOncallCard } from "../cards/oncall.js";
 import { buildUsageCard } from "../cards/usage.js";
 import { buildUpdateCard } from "../update.js";
@@ -327,6 +328,7 @@ const STATIC_GROUPS = [
       { key: "usage", label: "Traffic statistics", build: buildUsageCard },
       { key: "storagemap", label: "Storage map", build: buildStorageMapSettingsCard },
       { key: "inbound", label: "Device messages (traps, syslog)", tab: "Device messages", build: buildInboundCard },
+      { key: "devicelogs", label: "Device logs", build: buildDeviceLogsSettingsCard },
     ],
   },
   {

@@ -1,0 +1,83 @@
+{
+  "id": "graylog",
+  "name": "Graylog (device logs)",
+  "version": "1.0.0",
+  "api_version": 1,
+  "diagnose": true,
+  "kind": "logs",
+  "author": "Netlens",
+  "description": "Reads device log lines that a Graylog (4.0 or newer) already holds, so they can be searched in Netlens next to the syslog it receives, on the device pages and by Ask. Read-only: it uses Graylog's message export. Every minute it reads the lines since the last call; a new source starts with the last hour.",
+  "timeout": 120,
+  "info": {
+    "title": "What it reads",
+    "text": "The lines that match the query, in the streams you name (or every stream the user may read). Lines are matched to devices by the address they came from (gl2_remote_ip), then the source name. Use an access token of a user that may only read these streams. The lines are kept under Settings → Device logs, with the same limits as received syslog."
+  },
+  "config": [
+    {
+      "key": "url",
+      "type": "text",
+      "label": "Address",
+      "placeholder": "https://graylog.example.com:9000",
+      "required": true,
+      "help": "The address of the Graylog web interface (HTTPS is assumed when you leave the scheme out)."
+    },
+    {
+      "key": "token",
+      "type": "password",
+      "label": "Access token",
+      "help": "Graylog: System → Users → Edit tokens. Or leave empty and fill in a user name and password."
+    },
+    {
+      "key": "username",
+      "type": "text",
+      "label": "User name"
+    },
+    {
+      "key": "password",
+      "type": "password",
+      "label": "Password"
+    },
+    {
+      "key": "query",
+      "type": "text",
+      "label": "Query",
+      "placeholder": "facility:local7 OR source:fw*",
+      "section": "What to read",
+      "help": "Optional, in Graylog's search syntax. Leave empty for every message."
+    },
+    {
+      "key": "streams",
+      "type": "text",
+      "label": "Streams",
+      "placeholder": "000000000000000000000001",
+      "section": "What to read",
+      "help": "Optional: the ids of the streams to read, separated by commas. Leave empty for every stream the user may read."
+    },
+    {
+      "key": "fingerprint",
+      "type": "text",
+      "label": "Certificate fingerprint",
+      "placeholder": "B7:5B:65:5B:...",
+      "section": "Security",
+      "help": "SHA-256 fingerprint of the server's certificate. When filled in, exactly that certificate is trusted (also a self-signed one)."
+    },
+    {
+      "key": "verify_tls",
+      "type": "bool",
+      "label": "Verify TLS certificate",
+      "default": true,
+      "section": "Security",
+      "help": "Turn off for a self-signed certificate. Better: fill in the certificate fingerprint."
+    },
+    {
+      "key": "allow_http",
+      "type": "bool",
+      "label": "Allow plain http",
+      "default": false,
+      "section": "Security",
+      "help": "Off: an address that starts with http:// is refused, because the login and the log lines would cross the network unencrypted. Turn on only for a lab."
+    }
+  ],
+  "dashboard": [],
+  "homepage": "https://graylog.org/"
+}

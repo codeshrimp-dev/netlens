@@ -2,7 +2,8 @@ import { get, patch, post, del, ApiError } from "../api.js";
 import { editing } from "../editguard.js";
 import { compactHelp, kvRow } from "../ui.js";
 import { applyLayout, loadLayout, startBoard } from "../layout_cards.js";
-import { h, clear, fmtTime, timeAgo, typeBadge, statusDot, toast, TYPE_LABELS, shortName, isAdmin, vendorText, vendorTitle } from "../util.js";
+import { h, clear, fmtTime, timeAgo, typeBadge, statusDot, toast, TYPE_LABELS, shortName, isAdmin, can, sessionInfo, vendorText, vendorTitle } from "../util.js";
+import { buildDeviceLogCard } from "../cards/devicelogs.js";
 import { eventLabel } from "../event_labels.js";
 import { mountTerminal, isTerminalActive } from "../terminal.js";
 import { buildDeviceUptimeCard } from "../cards/device_uptime.js";
@@ -904,6 +905,11 @@ export async function render(container, params) {
     ovRight.appendChild(vulnSlot);
     buildDeviceVulnCard(device).then((c) => { if (c && !disposed) vulnSlot.appendChild(c); }).catch(() => {});
     ovRight.appendChild(tag(buildEventsCard(device), "events", "Events", false, "list"));
+    if (can("device_logs") || (sessionInfo() && sessionInfo().role === "operator")) {          // its syslog lines, when it sends any
+      const logSlot = slot("logs", "Device logs", false, "list");
+      ovRight.appendChild(logSlot);
+      buildDeviceLogCard(device).then((c) => { if (c && !disposed) logSlot.appendChild(c); }).catch(() => {});          // its live view stops by itself once the card leaves the page
+    }
     panels.overview = flowOf(ovLeft, ovRight);
 
     // Health: the graphs first, then how it is read and the service checks

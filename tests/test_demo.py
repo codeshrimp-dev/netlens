@@ -181,3 +181,22 @@ def test_demo_extras_stay_recent_and_never_send_anything(seeded):
     assert conn.execute("SELECT MAX(last_backup) FROM backup_targets").fetchone()[0] >= "2026-10-13T17:00:00Z"
     assert all(c["enabled"] is False for c in channels.load_channels(conn))                    # a demo never sends mail
     assert all(r["mode"] in ("ask", "suggest") for r in conn.execute("SELECT mode FROM remediation_rules"))  # and never acts by itself
+
+
+def test_demo_has_device_logs_made_up_and_kept_going(seeded):
+    from app import logstore
+
+    conn, path, _dir = seeded
+    store = logstore.for_path(path)
+    st = store.stats()
+    assert 3000 < st["lines"] < 8000                                       # about two weeks of a home lab's chatter
+    assert st["oldest"] >= "2026-09-28" and st["newest"] <= "2026-10-12T20:00:00Z"
+    assert store.search(q="DHCPACK")["lines"] and store.search(severity="error")["lines"]
+    assert all(x["device_id"] is not None for x in store.search(limit=500)["lines"])          # every line belongs to a demo device
+    events = conn.execute("SELECT COUNT(*) FROM events WHERE kind = 'device_log' AND ts >= '2026-09-28T20:00:00Z'").fetchone()[0]
+    assert events and store.search(q="wlceventd")["lines"]                                 # the lines behind the device-log events are there too
+    before = st["lines"]
+    sim = live.Sim(7)
+    for i in range(1, 13):
+        live.tick(conn, sim, NOW + timedelta(minutes=5 * i))
+    assert store.stats()["lines"] > before                                   # the live rounds add lines
