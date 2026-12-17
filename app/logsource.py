@@ -73,6 +73,11 @@ def to_ms(value: Any) -> int | None:
     return int(secs * 1000 + (round(float(frac) * 1000) if frac else 0))
 
 
+# Graylog stores the facility as a name of its own
+_FAC_ALIASES = {"kernel": 0, "user-level": 1, "mail system": 2, "system daemon": 3, "security/authorization": 4, "syslogd": 5, "line printer": 6,
+                "network news": 7, "clock": 9, "log audit": 13, "log alert": 14}
+
+
 def facility_of(value: Any) -> int:
     if isinstance(value, bool):
         return 1
@@ -81,7 +86,7 @@ def facility_of(value: Any) -> int:
     text = str(value or "").strip().lower()
     if text.isdigit() and int(text) <= 23:
         return int(text)
-    return FACILITIES.index(text) if text in FACILITIES else 1
+    return FACILITIES.index(text) if text in FACILITIES else _FAC_ALIASES.get(text, 1)
 
 
 # ------------------------------------------------------------------------------------------------ storing fetched lines

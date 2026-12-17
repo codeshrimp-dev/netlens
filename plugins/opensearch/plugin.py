@@ -123,7 +123,13 @@ def read(client: nl.Client, config: dict, cursor: nl.Cursor, now: float | None =
 
 # ------------------------------------------------------------------------------------------------ the plugin interface
 def _version(client: nl.Client) -> str:
-    info = client.call("GET", "/")
+    """The product and version; a user that may only read log indices is refused this (HTTP 403) and that is fine: the search is what counts."""
+    try:
+        info = client.call("GET", "/")
+    except nl.LogSourceAuthError as exc:
+        if exc.status != 403:
+            raise
+        return "the cluster"
     version = (info or {}).get("version") or {}
     product = "OpenSearch" if version.get("distribution") == "opensearch" else "Elasticsearch"
     return f"{product} {version.get('number', '?')}"

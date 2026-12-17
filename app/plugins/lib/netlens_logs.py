@@ -26,6 +26,10 @@ class LogSourceError(Exception):
 class LogSourceAuthError(LogSourceError):
     auth_failed = True      # Netlens stops calling the plugin until the settings are saved again
 
+    def __init__(self, message: str, status: int = 401) -> None:
+        super().__init__(message)
+        self.status = status     # 401: the login is wrong; 403: the login works but may not do this
+
 
 # ------------------------------------------------------------------------------------------------ the cursor
 class Cursor:
@@ -129,7 +133,8 @@ class Client:
         except netlens_http.NetError as exc:
             raise LogSourceError(f"cannot reach {self.label}: {exc}") from exc
         if resp.status in (401, 403):
-            raise LogSourceAuthError(f"{self.label} refused the login (HTTP {resp.status}): check the token or user name and password, and that the account may read")
+            raise LogSourceAuthError(f"{self.label} refused the login (HTTP {resp.status}): check the token or user name and password, and that the account may read",
+                                    resp.status)
         if not resp.ok:
             detail = re.sub(r"\s+", " ", resp.text())[:300]
             raise LogSourceError(f"{self.label} answered HTTP {resp.status}: {detail}")

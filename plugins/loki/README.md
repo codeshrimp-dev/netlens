@@ -9,4 +9,4 @@ they are searched in Netlens next to the syslog it receives, on the device pages
 - **Login:** a bearer token, or a user name and password (Grafana Cloud: the instance's user number and an access policy token). `Tenant` sets `X-Scope-OrgID` for a Loki with several tenants.
 - **Security:** HTTPS, certificate checked (or pinned by its SHA-256 fingerprint); plain http only with *Allow plain http*.
 
-**Status:** tested against a local server that answers like Loki's API; not yet run against a real Loki.
+**Status:** tested against Grafana Loki 3.5 (labels, raw syslog lines, resuming from the cursor).

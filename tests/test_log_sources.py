@@ -1,6 +1,6 @@
 """Device logs that Netlens fetches: the `logs` plugin kind (contract, cursor, licence, the plugin service), the log file reader, and the Loki,
 Elasticsearch/OpenSearch and Graylog plugins against small local servers that answer like the real APIs (Loki /loki/api/v1/query_range,
-OpenSearch _search/_count, Graylog's message export as CSV). None of the three was run against the real product here."""
+OpenSearch _search/_count, Graylog's message export as CSV). The fakes follow what Loki 3.5, OpenSearch 2.19 and Graylog 7.2 answered in a lab run."""
 
 import csv
 import importlib.util
@@ -354,7 +354,7 @@ def test_loki_reads_in_order_with_labels_or_raw_syslog_and_resumes():
 
 
 # ------------------------------------------------------------------------------------------------ Elasticsearch / OpenSearch
-def os_server(docs, user="reader", password="pw"):
+def os_server(docs, user="reader", password="pw", info_refused=False):
     import base64
 
     good = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
@@ -368,6 +368,8 @@ def os_server(docs, user="reader", password="pw"):
         if headers.get("Authorization") != good:
             return js({"error": {"type": "security_exception"}}, 401)
         if path == "/":
+            if info_refused:        # a user with only index read rights, as found on a real OpenSearch 2.19
+                return js({"error": {"type": "security_exception", "reason": "no permissions for [cluster:monitor/main]"}}, 403)
             return js({"version": {"distribution": "opensearch", "number": "3.10.1"}})
         if path.endswith("/_count"):
             return js({"count": sum(1 for d in docs if matches(d, body))})
@@ -407,6 +409,32 @@ def test_opensearch_reads_ecs_documents_and_resumes():
         srv.close()
 
 
+def test_opensearch_user_that_may_only_read_the_log_indices():
+    now_ms = int(time.time() * 1000)
+    iso = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(now_ms / 1000 - 60))
+    srv = os_server([{"_index": "logs-1", "_id": "a", "_source": {"@timestamp": iso, "message": "hi", "host": {"name": "sw1"}}}], info_refused=True)
+    try:
+        cfg = {"url": srv.url, "allow_http": True, "username": "reader", "password": "pw", "index": "logs-*,syslog-*"}
+        assert opensearch.test(cfg)["message"].startswith("Connected to the cluster: 1 line in the last hour")
+        assert opensearch.diagnose(cfg)["steps"]["read"]["lines"] == 1
+        with pytest.raises(nl.LogSourceAuthError) as bad:
+            opensearch.test({**cfg, "password": "bad"})        # a wrong password still fails (401)
+        assert bad.value.status == 401
+    finally:
+        srv.close()
+
+
+def test_graylog_lines_as_graylog_7_stores_them():
+    row = {"source": "fw1", "message": "fw1 dnsmasq[812]: DHCPACK(br0) 10.0.0.9", "application_name": "", "level": "6", "facility": "system daemon",
+           "gl2_remote_ip": "10.0.0.1"}
+    line = graylog.to_line(row, 1)
+    assert (line["app"], line["message"], line["address"]) == ("dnsmasq", "DHCPACK(br0) 10.0.0.9", "10.0.0.1")
+    assert graylog.to_line({**row, "message": "other-host x: y"}, 1)["message"] == "other-host x: y"      # only the device's own name is taken off
+    assert graylog.to_line({**row, "application_name": "sshd"}, 1)["message"] == row["message"]
+    assert (logsource.severity_of("6"), logsource.facility_of("system daemon"), logsource.facility_of("security/authorization")) == (6, 3, 4)
+    assert graylog._request({}, 0, 1000, 50)["query_string"]["query_string"] == ""          # Graylog 7 refuses a lone "*"
+
+
 def test_opensearch_logins():
     assert opensearch._client({"url": "https://x", "login": "apikey", "token": "abc=="}).headers["Authorization"] == "ApiKey abc=="
     assert opensearch._client({"url": "https://x", "login": "bearer", "token": "t"}).headers["Authorization"] == "Bearer t"
@@ -423,12 +451,16 @@ def graylog_server(messages, token="gltoken"):
         if headers.get("Authorization") != good:
             return 401, "text/plain", b""
         if path == "/api/system":
-            return js({"version": "6.3.1+abc", "hostname": "graylog"})
+            return js({"version": "7.2.3+abc", "hostname": "graylog"})
         if path == "/api/views/search/messages" and method == "POST":
             assert headers.get("X-Requested-By") and headers.get("Accept") == "text/csv"
-            assert body["sort"] == [{"field_name": "timestamp", "order": "ASC"}] and body["query_string"]["type"] == "elasticsearch"
+            known = {"timerange", "streams", "query_string", "fields_in_order", "limit", "time_zone", "chunk_size"}     # as Graylog 7.2 answers
+            if set(body) - known:
+                return 400, "application/json", json.dumps({"type": "RequestError", "message": f"Unable to map property {sorted(set(body) - known)[0]}."}).encode()
+            assert body["query_string"]["type"] == "elasticsearch"
             since, until = nl.to_ms(body["timerange"]["from"]), nl.to_ms(body["timerange"]["to"])
-            rows = sorted([m for m in messages if since <= nl.to_ms(m["timestamp"]) <= until], key=lambda m: m["timestamp"])[: body["limit"]]
+            chunk = body.get("chunk_size", 1000)               # Graylog stops at the end of a chunk, so the limit is rounded up to whole chunks
+            rows = sorted([m for m in messages if since <= nl.to_ms(m["timestamp"]) <= until], key=lambda m: m["timestamp"])[: -(-body["limit"] // chunk) * chunk]
             out = io.StringIO()
             w = csv.DictWriter(out, fieldnames=body["fields_in_order"], extrasaction="ignore")
             w.writeheader()
@@ -451,7 +483,7 @@ def test_graylog_reads_the_export_and_resumes():
         assert (out["lines"][0]["address"], out["lines"][0]["severity"], out["lines"][0]["facility"], out["lines"][0]["app"]) == ("10.0.0.1", 3, 4, "sshd")
         again = validate_output("logs", graylog.fetch({**cfg, "cursor": out["cursor"]}))
         assert [x["message"] for x in again["lines"]] == ["gl line 2, with a comma"]
-        assert graylog.test(cfg)["message"].startswith("Connected to Graylog 6.3.1+abc. 3 lines")
+        assert graylog.test(cfg)["message"].startswith("Connected to Graylog 7.2.3+abc. 3 lines")
         with pytest.raises(nl.LogSourceAuthError):
             graylog.fetch({**cfg, "token": "bad"})
         with pytest.raises(nl.LogSourceError, match="24 hexadecimal"):

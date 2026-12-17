@@ -41,12 +41,13 @@ def _iso(ms: int) -> str:
 
 
 def _request(config: dict, since_ms: int, until_ms: int, limit: int) -> dict:
-    query = str(config.get("query") or "").strip() or "*"
+    query = str(config.get("query") or "").strip()       # empty means every message; Graylog 7 refuses a lone "*"
     if len(query) > 2000:
         raise nl.LogSourceError("the query is too long")
     body: dict[str, Any] = {"timerange": {"type": "absolute", "from": _iso(since_ms), "to": _iso(until_ms)},
                             "query_string": {"type": "elasticsearch", "query_string": query},
-                            "fields_in_order": COLUMNS, "sort": [{"field_name": "timestamp", "order": "ASC"}], "limit": limit}
+                            "fields_in_order": COLUMNS, "limit": limit, "chunk_size": limit}
+    # The export gives the oldest first and takes no sort (Graylog 7 refuses the field). It stops only at the end of a chunk, so the chunk is the limit.
     streams = _streams(config)
     if streams:
         body["streams"] = streams
@@ -60,12 +61,18 @@ def _ip(value: str) -> str:
         return ""
 
 
+_LEAD = re.compile(r"^(\S+) ([^\s:\[]{1,64})(?:\[\d+\])?: (.*)$", re.S)
+
+
 def to_line(row: dict, ts: int) -> dict:
     message = row.get("message") or ""
     source = row.get("source") or ""
     line = {"ts": ts, "message": message, "host": source, "address": _ip(row.get("gl2_remote_ip") or "") or _ip(source), "app": row.get("application_name") or "",
             "severity": row.get("level") or "info", "facility": row.get("facility") or 1}
     raw = nl.parse_raw(message)
+    lead = None if raw or line["app"] else _LEAD.match(message)
+    if lead and lead.group(1).lower() == source.lower():         # Graylog keeps "host program[pid]: " in front of an RFC 3164 message
+        line.update(app=lead.group(2), message=lead.group(3))
     if raw:
         line.update(message=raw["message"], severity=raw["severity"], facility=raw["facility"], host=raw["host"] or source, app=raw["app"] or line["app"], msgid=raw.get("msgid", ""))
     return line
@@ -81,7 +88,7 @@ def read(client: nl.Client, config: dict, cursor: nl.Cursor, now: float | None =
         ts = nl.to_ms(row.get("timestamp"))
         if ts is not None:
             entries.append((ts, row))
-    entries.sort(key=lambda e: e[0])          # asked oldest first; sorted again so a server that ignores the order cannot move the cursor past lines
+    entries.sort(key=lambda e: e[0])          # given oldest first; sorted again so the cursor cannot move past a line
     lines = []
     for ts, row in entries:
         lid = nl.line_id(ts, row.get("source"), row.get("message"), row.get("gl2_remote_ip"))
