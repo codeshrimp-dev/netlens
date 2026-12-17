@@ -2,7 +2,7 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
-## 0.5.7 — 2026-12-16
+## 0.5.10 — 2026-12-17
 
 ### Added
 - ★ **Device logs: search what your devices log**: every syslog line a device sends is now kept, not only the serious ones that become events. *Scans & events → Device logs* searches them in a moment (all words, "a phrase", -word to leave lines out, pref* for the start of a word), with filters for severity and time, bars that show how many lines came in over time (errors in red; click a bar to look at that moment), a live view of what arrives, the lines just before and after any line, and a download as CSV. A device's page shows its own lines, and a device-log event has a *Show in logs* link. The lines live in their own file next to the database and are left out of backups; *Settings → Device logs* sets how many days and how many MB are kept (14 days and 1 GB to start with), the lowest severity to keep, whether to keep lines from senders that are not a known device, and how many lines a sender may add per minute. Reading them is for administrators and operators (and a custom role with the new *Read the device logs* capability); a download is written to the audit log.
