@@ -1,0 +1,16 @@
+##version 9
+##os
+ubuntu|22.04|Ubuntu 22.04.5 LTS|debian
+6.1.0-28-amd64
+##updates
+apt|2|2
+lists|1797538407
+last|1797262889
+auto|unattended-upgrades|0|
+##pkgs
+Inst dpkg [1.21.1ubuntu2.6] (1.21.1ubuntu2.7 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+Inst perl-base [5.34.0-3ubuntu1.11] (5.34.0-3ubuntu1.12 Ubuntu:22.04/jammy-updates, Ubuntu:22.04/jammy-security [amd64])
+##reboot
+kernel|6.1.0-28-amd64|
+boot|1797530103
+##end

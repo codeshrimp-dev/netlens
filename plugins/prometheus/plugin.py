@@ -159,6 +159,17 @@ QUERIES: list[tuple[str, str, str]] = [
     ("uptime_s", "", "time() - (windows_system_boot_time_timestamp_seconds{@K@} or windows_system_boot_time_timestamp{@K@})"),
 ]
 NAME_QUERIES = [("nodename", 'node_uname_info{@K@}'), ("hostname", 'windows_cs_hostname{@K@}')]
+# What the exporters say about waiting updates (all optional: node_exporter's text-file collectors apt_info.py, yum.sh, pacman.sh; windows_exporter's
+# `update` collector, which is off by default). (manager, field, query): one number per instance.
+UPDATE_QUERIES: list[tuple[str, str, str]] = [
+    ("apt", "pending", "sum by (instance) (apt_upgrades_pending{@K@})"),
+    ("apt", "security", 'sum by (instance) (apt_upgrades_pending{origin=~"(?i).*securi.*"@J@})'),
+    ("yum", "pending", "sum by (instance) (yum_upgrades_pending{@K@})"),
+    ("pacman", "pending", "max by (instance) (pacman_updates_pending{@K@})"),
+    ("windows-update", "pending", 'count by (instance) (windows_update_pending_info{deployment_action!="optional_installation"@J@})'),
+    ("windows-update", "security", 'count by (instance) (windows_update_pending_info{deployment_action!="optional_installation",category=~"(?i).*(security|critical).*"@J@})'),
+    ("", "reboot", "max by (instance) (node_reboot_required{@K@})"),
+]
 LIMITS = {"disk_pct": MAX_DISKS, "disk_free_b": MAX_DISKS, "net_rx_bps": MAX_NICS, "net_tx_bps": MAX_NICS}
 
 
@@ -336,7 +347,40 @@ def collect(client: Prom, config: dict, now: float | None = None, prefix: str = 
             if window:
                 reading["samples"] = [[int(ts), v] for ts, v in values][-240:]
             hosts[inst]["readings"].append(reading)
-    return [h for h in hosts.values() if h["readings"]]
+    updates = collect_updates(client, job)
+    for inst, u in updates.items():
+        if inst in hosts:
+            hosts[inst]["updates"] = u
+        elif len(hosts) < max_hosts:              # a host whose readings come from elsewhere but whose exporter reports updates
+            hosts[inst] = {"id": (prefix + inst)[:120], "name": names.get(inst) or inst.rsplit(":", 1)[0], "ip": _ip_of(inst), "readings": [], "updates": u}
+    return [h for h in hosts.values() if h["readings"] or h.get("updates")]
+
+
+def collect_updates(client: Prom, job: str) -> dict[str, dict]:
+    """instance -> {pending, security, reboot, manager} from the exporters' update metrics; hosts without any are left out."""
+    out: dict[str, dict] = {}
+    for manager, field, template in UPDATE_QUERIES:
+        try:
+            series_list = client.query(build_query(template, job))
+        except Exception:  # noqa: BLE001 - a store that does not know a metric answers empty; anything else must not cost the readings
+            continue
+        for series in series_list:
+            inst = series["labels"].get("instance")
+            if not inst or not series["values"]:
+                continue
+            value = series["values"][-1][1]
+            u = out.setdefault(inst, {"pending": None, "security": None, "reboot": None, "manager": ""})
+            if field == "reboot":
+                u["reboot"] = bool(value)
+                continue
+            if manager and not u["manager"]:
+                u["manager"] = manager
+            if u["manager"] == manager:
+                u[field] = int(value)
+    for u in out.values():
+        if u["pending"] is not None and u["security"] is None and u["manager"] in ("apt", "windows-update"):
+            u["security"] = 0                     # the exporter would have reported security updates: none are waiting
+    return out
 
 
 # ----------------------------------------------------------------------------- the plugin interface
@@ -399,6 +443,7 @@ def diagnose(config: dict) -> dict:
             for r in h["readings"]:
                 per[r["metric"]] = per.get(r["metric"], 0) + 1
         report["result"] = {"hosts": len(found), "hosts_with_ip": sum(1 for h in found if h["ip"]), "readings": sum(per.values()), "readings_per_metric": per,
+                            "hosts_with_updates": sum(1 for h in found if h.get("updates")),
                             "readings_with_history": sum(1 for h in found for r in h["readings"] if r.get("samples"))}
     except Exception as exc:  # noqa: BLE001
         report["error"] = _problem(exc, hosts)

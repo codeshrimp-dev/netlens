@@ -28,6 +28,7 @@ export const NAV = [
     { route: "stats", href: "#/stats", label: "Statistics" },
     { route: "network_health", href: "#/network-health", label: "Network health", admin: true },
     { route: "vulnerabilities", href: "#/vulnerabilities", label: "Vulnerabilities", feature: "vulnerabilities", admin: true },
+    { route: "updates", href: "#/updates", label: "Updates", feature: "updates", admin: true },
     { route: "reports", href: "#/reports", label: "Reports" },
     { route: "insights", href: "#/insights", label: "Insights", admin: true },
     { route: "changes", href: "#/changes", label: "What changed" },

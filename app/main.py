@@ -110,6 +110,7 @@ from app.api import users as users_api
 from app.api import vault as vault_api
 from app.api import vendor_db as vendor_db_api
 from app.api import vulns as vulns_api
+from app.api import updates as updates_api
 from app.api import webauthn as webauthn_api
 from app.api import wizard as wizard_api
 from app.api.auth import router as auth_router
@@ -455,6 +456,7 @@ def create_app(
     app.include_router(licence_api.router, dependencies=auth_deps)
     app.include_router(ipv6_api.router, dependencies=auth_deps)
     app.include_router(vulns_api.router, dependencies=auth_deps)
+    app.include_router(updates_api.router, dependencies=auth_deps)
     app.include_router(documentation_api.router, dependencies=auth_deps)
     app.include_router(inventory_api.router, dependencies=auth_deps)
     app.include_router(remediation_api.router, dependencies=auth_deps)

@@ -60,6 +60,11 @@ def apply_metrics(conn: sqlite3.Connection, plugin_id: str, data: dict, config: 
         if device_id in claimed:
             continue                                       # two entries of the store for one device: the first wins
         claimed.add(device_id)
+        if host.get("updates"):                            # what the exporter says about updates: kept whoever monitors the readings
+            from app import patches
+
+            patches.record_metrics(conn, device_id, plugin_id, host["updates"])
+            summary["updates"] = summary.get("updates", 0) + 1
         row = hm.get_monitor(conn, device_id)
         if row is not None and not (row["method"] == "plugin" and row["source"] == plugin_id):
             summary["skipped"] += 1                        # monitored another way: not mixed

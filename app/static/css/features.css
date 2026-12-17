@@ -1114,3 +1114,14 @@ details.exposure-item > :not(summary), .config-change > :not(summary) { margin-l
 .smap-worth { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .smap-worth li { overflow-wrap: anywhere; }
 .smap-exp { margin-left: 8px; vertical-align: middle; }
+
+/* Updates page */
+.updates-table td { vertical-align: top; }
+.updates-table .bad, .updates-table + * .bad, .detail-row .bad { color: var(--bad); }
+.updates-table .warn, .detail-row .warn { color: var(--warn, #b45309); }
+.updates-table tr.clickable { cursor: pointer; }
+.detail-row > td { background: var(--surface-2, transparent); }
+.detail-row .issue-list { margin: 0 0 6px; padding-left: 18px; }
+.detail-row table.data.compact td, .detail-row table.data.compact th { padding: 3px 8px; }
+.updates-table td:first-child { min-width: 8rem; overflow-wrap: normal; }
+@media (max-width: 1100px) { .updates-table .col-opt { display: none; } }

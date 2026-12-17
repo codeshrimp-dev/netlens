@@ -31,6 +31,13 @@ def _site_vuln_attention(conn: sqlite3.Connection) -> list[dict]:
     return out
 
 
+def _updates_attention(conn: sqlite3.Connection) -> list[dict]:
+    """Hosts whose security updates wait too long, that need a restart, or whose operating system gets no more updates (app/patches.py)."""
+    from app import patches
+
+    return patches.attention(conn)
+
+
 def _network_attention(conn: sqlite3.Connection) -> list[dict]:
     """The problems the network health checks announced (and that are still there)."""
     from app import nethealth
@@ -413,6 +420,7 @@ def build(conn: sqlite3.Connection, s: dict, now: str | None = None) -> dict:
             + _router_attention(conn)
             + _config_attention(conn)
             + _site_vuln_attention(conn)
+            + _updates_attention(conn)
             + _llm_attention(conn)
             + _extra_attention(conn),
             key=lambda i: {"bad": 0, "warn": 1}.get(i["level"], 2),

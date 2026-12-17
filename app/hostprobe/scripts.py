@@ -26,7 +26,7 @@ TITLES = {"storage": "Storage", "cpu": "Processor", "memory": "Memory", "network
           "schedule": "Scheduled jobs", "hardware": "Hardware health", "security": "Security"}
 READINGS = "readings"      # not a probe with snapshots: the numbers of the health monitor (processor, memory, disks, network ...), asked every minute or so through the same locked-down account
 INSTALLED = PROBES + (READINGS,)       # every name the host-side script and sudo rule accept
-SCRIPT_VERSION = 8          # raise it when a script changes: a host that has an older copy installed is told so
+SCRIPT_VERSION = 9          # raise it when a script changes: a host that has an older copy installed is told so
 WRAPPER_PATH = "/usr/local/sbin/netlens-probe"
 ENTRY_PATH = "/usr/local/sbin/netlens-probe-entry"
 WRAPPER_NAME = "netlens-probe"
@@ -204,10 +204,51 @@ echo "##exposed"; ss -Htln 2>/dev/null | awk '$4 ~ /^(0\.0\.0\.0|\[::\]|\*):/ {p
 echo "##dockerports"; if [ -n "$D" ]; then $D ps --format '{{.Names}}|{{.Ports}}' 2>/dev/null | grep -E '0\.0\.0\.0|:::' | cut -c1-200; fi
 echo "##users"; awk -F: '($3==0 || $3>=1000) && $7 !~ /(nologin|false)$/ {print $1"|"$3"|"$7}' /etc/passwd 2>/dev/null
 echo "##admins"; getent group sudo wheel admin docker 2>/dev/null | cut -c1-200
+echo "##os"; ( . /etc/os-release 2>/dev/null; echo "$ID|$VERSION_ID|$PRETTY_NAME|$ID_LIKE" ); uname -r
 echo "##updates"
-if command -v apt-get >/dev/null 2>&1; then echo "apt|$($T apt-get -s upgrade 2>/dev/null | grep -c '^Inst')|$($T apt-get -s upgrade 2>/dev/null | grep '^Inst' | grep -ci security)"; fi
-if command -v dnf >/dev/null 2>&1; then echo "dnf|$($T dnf -q check-update 2>/dev/null | grep -cE '^[A-Za-z0-9_.+-]+\.[a-z0-9_]+ ')|"; fi
-[ -e /var/run/reboot-required ] && echo "reboot-required|1|"
+NOW=$(date +%s)
+if command -v apt-get >/dev/null 2>&1; then
+  U=$($T apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep '^Inst ')
+  echo "apt|$(printf '%s\n' "$U" | grep -c '^Inst')|$(printf '%s\n' "$U" | grep -ci 'securi')"
+  L=$(find /var/lib/apt/lists -maxdepth 1 -name '*Release' -printf '%T@\n' 2>/dev/null | sort -n | tail -n 1 | cut -d. -f1); [ -n "$L" ] && echo "lists|$L"
+  [ -e /var/lib/dpkg/status ] && echo "last|$(stat -c %Y /var/lib/dpkg/status 2>/dev/null)"
+  UU=$(apt-config dump 2>/dev/null | sed -n 's/^APT::Periodic::Unattended-Upgrade "\(.*\)";/\1/p' | tail -n 1)
+  UI=$(dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null | grep -c 'ok installed')
+  echo "auto|unattended-upgrades|${UI:-0}|${UU:-}"
+  echo "##pkgs"; printf '%s\n' "$U" | head -n 300
+elif command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
+  P=dnf; command -v dnf >/dev/null 2>&1 || P=yum
+  U=$($T $P -q check-update 2>/dev/null | grep -E '^[A-Za-z0-9_.+-]+\.[A-Za-z0-9_]+ +[^ ]+ +[^ ]+' )
+  S=$($T $P -q updateinfo list --security --available 2>/dev/null | awk 'NF>=3 {print $NF}' | sort -u)
+  echo "$P|$(printf '%s\n' "$U" | grep -c .)|$(printf '%s\n' "$S" | grep -c .)"
+  echo "last|$(rpm -qa --qf '%{NAME} %{INSTALLTIME}\n' 2>/dev/null | grep -v '^gpg-pubkey ' | awk '{print $2}' | sort -n | tail -n 1)"
+  A=""; for TM in dnf-automatic.timer dnf-automatic-install.timer dnf5-automatic.timer yum-cron.service; do [ "$(systemctl is-enabled $TM 2>/dev/null)" = "enabled" ] && A="$A $TM"; done
+  AP=$(sed -n 's/^ *apply_updates *= *\([a-zA-Z]*\).*/\1/p' /etc/dnf/automatic.conf /etc/dnf/dnf5-plugins/automatic.conf /etc/yum/yum-cron.conf 2>/dev/null | tail -n 1)
+  echo "auto|dnf-automatic|$(echo $A | wc -w)|${AP:-}"
+  if command -v needs-restarting >/dev/null 2>&1; then needs-restarting -r >/dev/null 2>&1; [ $? -eq 1 ] && echo "reboot-required|1|"; fi
+  echo "##pkgs"; printf '%s\n' "$U" | head -n 300; echo "##secpkgs"; printf '%s\n' "$S" | head -n 300
+elif command -v zypper >/dev/null 2>&1; then
+  U=$($T zypper -q -n --no-refresh list-updates 2>/dev/null | grep -E '^v ')
+  S=$($T zypper -q -n --no-refresh list-patches --category security 2>/dev/null | grep -cE '\| *needed *\|')
+  echo "zypper|$(printf '%s\n' "$U" | grep -c .)|${S:-0}"
+  echo "last|$(rpm -qa --qf '%{NAME} %{INSTALLTIME}\n' 2>/dev/null | grep -v '^gpg-pubkey ' | awk '{print $2}' | sort -n | tail -n 1)"
+  [ "$(systemctl is-enabled transactional-update.timer 2>/dev/null)" = "enabled" ] && echo "auto|transactional-update|1|"
+  zypper -q -n needs-rebooting >/dev/null 2>&1; [ $? -eq 102 ] && echo "reboot-required|1|"
+  echo "##pkgs"; printf '%s\n' "$U" | head -n 300
+elif command -v apk >/dev/null 2>&1; then
+  U=$($T apk -u list 2>/dev/null | grep 'upgradable from')
+  echo "apk|$(printf '%s\n' "$U" | grep -c .)|"
+  [ -e /lib/apk/db/installed ] && echo "last|$(stat -c %Y /lib/apk/db/installed 2>/dev/null)"
+  echo "##pkgs"; printf '%s\n' "$U" | head -n 300
+elif command -v pacman >/dev/null 2>&1; then
+  if command -v checkupdates >/dev/null 2>&1; then U=$($T checkupdates 2>/dev/null); else U=$(pacman -Qu 2>/dev/null); fi
+  echo "pacman|$(printf '%s\n' "$U" | grep -c .)|"
+  echo "##pkgs"; printf '%s\n' "$U" | head -n 300
+fi
+echo "##reboot"
+[ -e /var/run/reboot-required ] && echo "reboot-required|1|$(stat -c %Y /var/run/reboot-required 2>/dev/null)"
+echo "kernel|$(uname -r)|$(ls /boot/vmlinuz-* 2>/dev/null | sed 's|^/boot/vmlinuz-||' | grep -v rescue | sort -V | tail -n 1)"
+echo "boot|$(( NOW - $(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0) ))"
 echo "##timesync"; timedatectl show -p NTPSynchronized -p NTP 2>/dev/null; chronyc tracking 2>/dev/null | grep -E 'System time|Last offset'
 echo "##firewall"; for F in ufw firewalld nftables iptables; do echo "$F|$(systemctl is-active $F 2>/dev/null | head -n 1)"; done
 echo "##end"
@@ -376,7 +417,17 @@ try{$r.admins=@(Get-LocalGroupMember -SID S-1-5-32-544 -ErrorAction Stop|ForEach
 try{$r.users=@(Get-LocalUser -ErrorAction Stop|Where-Object{$_.Enabled}|ForEach-Object{[string]$_.Name})}catch{}
 try{$fw=@();foreach($p in 'DomainProfile','StandardProfile','PublicProfile'){$v=(Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\$p" -ErrorAction Stop).EnableFirewall;$fw+=@{n=$p -replace 'Profile','';on=[bool]$v}};$r.firewall=$fw}catch{note ('firewall state: '+$_.Exception.Message)}
 try{$d=Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Real-Time Protection' -ErrorAction Stop;$r.defender=@{enabled=-not [bool]$d.DisableRealtimeMonitoring;sig_age=$null}}catch{}
-try{$r.reboot_pending=[bool](Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')}catch{}
+try{$r.reboot_pending=[bool]((Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'))}catch{}
+try{$cv=Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop;$os=Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+$r.os=@{name=[string]$cv.ProductName;build=[string]$cv.CurrentBuild;ubr=$cv.UBR;display=[string]$cv.DisplayVersion;edition=[string]$cv.EditionID;type=$os.ProductType;caption=[string]$os.Caption;boot=$(if($os){$os.LastBootUpTime.ToUniversalTime().ToString('o')})}}catch{note ('Windows version: '+$_.Exception.Message)}
+try{$m=Get-MpComputerStatus -ErrorAction Stop;$r.defender=@{enabled=[bool]$m.RealTimeProtectionEnabled;sig_age=$m.AntivirusSignatureAge}}catch{}
+try{$p=Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -ErrorAction SilentlyContinue;$a=Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -ErrorAction SilentlyContinue;$x=Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings' -ErrorAction SilentlyContinue
+$r.wupolicy=@{wsus=[string]$p.WUServer;usewsus=$a.UseWUServer;noauto=$a.NoAutoUpdate;auopt=$a.AUOptions;pause=[string]$x.PauseUpdatesExpiryTime;svc=[string](Get-Service wuauserv -ErrorAction SilentlyContinue).StartType}}catch{}
+try{$q=@(Get-HotFix -ErrorAction Stop|Where-Object{$_.InstalledOn}|Sort-Object InstalledOn -Descending|Select-Object -First 1);if($q.Count){$r.hotfix=@{kb=[string]$q[0].HotFixID;on=([datetime]$q[0].InstalledOn).ToUniversalTime().ToString('o')}}}catch{}
+try{$se=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher();$se.Online=$false
+$res=$se.Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
+$r.wu=@{pending=$res.Updates.Count;list=@($res.Updates|Select-Object -First 60|ForEach-Object{@{t=[string]$_.Title;kb=(@($_.KBArticleIDs) -join ',');sev=[string]$_.MsrcSeverity;sec=[bool](@($_.Categories|Where-Object{$_.Name -eq 'Security Updates' -or $_.Name -eq 'Critical Updates'}).Count);d=$_.LastDeploymentChangeTime.ToUniversalTime().ToString('o')}})}
+$n=$se.GetTotalHistoryCount();if($n -gt 0){$h=@($se.QueryHistory(0,[math]::Min($n,50))|Where-Object{$_.ResultCode -eq 2 -and $_.Operation -eq 1}|Sort-Object Date -Descending|Select-Object -First 1);if($h.Count){$r.wu.last=$h[0].Date.ToUniversalTime().ToString('o')}}}catch{note ('pending updates (Windows Update can only be asked by an administrator, or it is switched off): '+$_.Exception.Message)}
 try{$r.time_synced=[bool]((Get-Service w32time -ErrorAction Stop).Status -eq 'Running')}catch{}"""
     + _WIN_TAIL
 )

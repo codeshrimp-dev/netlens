@@ -226,7 +226,7 @@ def describe(growth: dict[str, Any], limit: int = 3) -> list[str]:
 
 
 # ----------------------------------------------------------------------------- running a probe
-_TIMEOUT = {"storage": 200.0, "network": 60.0}
+_TIMEOUT = {"storage": 200.0, "network": 60.0, "security": 180.0}     # security: the package manager may refresh its lists
 
 
 async def _linux(cred: credentials.Credential, address: str, port: int, known: str | None, probe: str) -> tuple[str, str, str | None]:
@@ -382,6 +382,14 @@ async def run(conn, device_id: int, probe: str = "storage", reason: str = "manua
     if data is not None:
         data["seconds"] = round(time.time() - started, 1)
     store(conn, device_id, error is None, mode, error, data, probe=probe, reason=reason)
+    if probe == "security" and data is not None:
+        from app import patches
+
+        try:
+            patches.record_probe(conn, device_id, data)
+            conn.commit()
+        except Exception as exc:  # noqa: BLE001 - the patch status must never cost the probe its snapshot
+            log.warning("patch status of device %s not recorded: %s", device_id, exc)
     return {"ok": error is None, "error": error, "mode": mode, "data": data, "probe": probe, "credential": cred_info or {"source": "static", "username": secret.get("username", "")}}
 
 

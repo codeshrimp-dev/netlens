@@ -12,6 +12,8 @@ const PAGES = [
   ["Hierarchy", "#/hierarchy", "tree parents switches uplinks"],
   ["DNS", "#/dns", "register names hostnames dns server records technitium zone"],
   ["Network health", "#/network-health", "ipv4 ipv6 gateway dns dhcp duplicate ip address subnet full range internet working check diagnose ipv6 addresses prefix subnet router advertisement slaac routable global link-local dhcpv6 working check"],
+  ["Updates", "#/updates", "updates patch patches patching unpatched security updates pending restart reboot required end of life eol apt dnf yum zypper windows update wsus outdated"],
+  ["Updates: limits", "#/settings/updates", "updates patch security days restart reboot end of life settings limits"],
   ["Vulnerabilities", "#/vulnerabilities", "cve security scan greenbone openvas tenable nessus rapid7 insightvm exposed exploited patch critical findings vulnerability scanner"],
   ["Insights", "#/insights", "ask question incidents anomalies unusual predictions llm", true],
   ["AI report", "#/reports", "ai report correlate events findings language model written", true],
@@ -215,7 +217,7 @@ function search(query, devs, plugs = [], more = null) {
 
 function sectionName(key) {
   const names = { networks: "Networks", nmap: "Scan performance", schedule: "Scan schedule", map: "Map", groups: "Groups", netchecks: "Network checks", dns: "DNS registration",
-    ignored: "Ignored devices", interface: "Interface", ipv6: "IPv6", sso: "Single sign-on", escalation: "Escalation", oncall: "On-call schedule", siem: "Log forwarding", syslog: "Syslog", traps: "SNMP traps", engineer: "AI", licence: "Licence", wizard: "Setup guide", central: "Central Netlens", users: "Users & tokens", terminal: "Web terminal", channels: "Alert channels & quiet hours", maintenance: "Maintenance windows",
+    ignored: "Ignored devices", interface: "Interface", ipv6: "IPv6", sso: "Single sign-on", escalation: "Escalation", oncall: "On-call schedule", siem: "Log forwarding", syslog: "Syslog", traps: "SNMP traps", updates: "Updates", engineer: "AI", licence: "Licence", wizard: "Setup guide", central: "Central Netlens", users: "Users & tokens", terminal: "Web terminal", channels: "Alert channels & quiet hours", maintenance: "Maintenance windows",
     backup: "Backup & restore", export: "Export", shares: "Share links", audit: "Audit log", about: "About", session: "Account", plugins: "Plugin manager", "plugin-browse": "Plugin store", exposure: "Router exposure", mcp: "MCP server",
     dns: "DNS registration", reliability: "Reliability target", hosts: "Hosts", credentials: "Credentials", hostprobes: "Host probes", ingest: "Host agents", analysis: "Analysis reports",
     usage: "Traffic statistics", storagemap: "Storage map", agents: "AI assistant", security: "Sign-in security", tls: "HTTPS", certlogin: "Client certificates", scim: "Provisioning (SCIM)", roles: "Roles", approvals: "Approvals",

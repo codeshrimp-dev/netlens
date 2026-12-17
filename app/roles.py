@@ -34,6 +34,7 @@ CATALOG: dict[str, dict[str, Any]] = {
     "storage": {"label": "See storage systems", "text": "Pools, volumes, disks and their health.", "get": r"^/api/storage$"},
     "dns": {"label": "See DNS", "text": "The DNS records and conflicts Netlens knows.", "get": r"^/api/dns$"},
     "inventory": {"label": "See the inventory", "text": "Servers and their hardware from the inventory plugin.", "get": r"^/api/inventory$"},
+    "updates": {"label": "See update status", "text": "Which hosts have updates waiting, need a restart or run an operating system that gets no more updates.", "get": r"^/api/updates(/\d+)?$"},
     "device_logs": {"label": "Read the device logs", "text": "Search and download the syslog lines devices send.", "get": r"^/api/device-logs(/(histogram|status|export|\d+/context))?$"},
 }
 _COMPILED = {cap: re.compile(spec["get"]) for cap, spec in CATALOG.items()}

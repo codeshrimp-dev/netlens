@@ -50,6 +50,9 @@ def get_features(request: Request, conn=Depends(get_conn)) -> dict:
             out[name] = bool(conn.execute(f"SELECT COUNT(*) FROM {table}{where}", args).fetchone()[0])          # noqa: S608 - fixed table names, bound values
         else:
             out[name] = False
+    from app import patches
+
+    out["updates"] = patches.has_data(conn)
     # the storage map is off until an administrator turns it on; then it has something to show as soon as one source of sizes is there: a storage or backup plugin, a health monitor or a host probe
     from app import storagemap
     out["storagemap"] = storagemap.enabled(conn) and bool(out.get("storage") or out.get("backups")

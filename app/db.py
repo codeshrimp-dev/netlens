@@ -16,7 +16,7 @@ from typing import Any
 
 from app.stamps import STAMP
 
-SCHEMA_VERSION = 36
+SCHEMA_VERSION = 37
 
 
 def utcnow() -> str:
@@ -1351,6 +1351,22 @@ def init_db(conn: sqlite3.Connection) -> None:
     )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts)")
     _add_column_if_missing(conn, "audit_log", "chain", "TEXT")          # the tamper-evident link (app/auditchain.py); NULL on rows from before it existed
+    # --- schema v37: patch status per host and source (app/patches.py) ---------------------------------------------------
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS patch_status (
+            device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+            source TEXT NOT NULL,
+            checked TEXT NOT NULL,
+            os_id TEXT NOT NULL DEFAULT '', os_version TEXT NOT NULL DEFAULT '', os_name TEXT NOT NULL DEFAULT '', os_build INTEGER, eol TEXT,
+            manager TEXT NOT NULL DEFAULT '', pending INTEGER, security INTEGER, security_since TEXT, reboot INTEGER, reboot_since TEXT,
+            last_change TEXT, lists_refreshed TEXT, auto_on INTEGER, auto_tool TEXT NOT NULL DEFAULT '', auto_detail TEXT NOT NULL DEFAULT '',
+            kernel_running TEXT NOT NULL DEFAULT '', kernel_newest TEXT NOT NULL DEFAULT '', defender_sig_age INTEGER, paused INTEGER NOT NULL DEFAULT 0,
+            packages TEXT NOT NULL DEFAULT '[]',
+            PRIMARY KEY (device_id, source)
+        )
+        """
+    )
 
     # Indexes
     cur.execute("CREATE INDEX IF NOT EXISTS idx_device_ips_ip ON device_ips(ip)")

@@ -578,8 +578,20 @@ def _metrics(data: Any) -> dict:
             if value is None and not samples:
                 continue                                           # the source had no figure for it
             readings.append({"metric": metric, "label": _text(r.get("label"), f"{rp}.label", max_len=40), "unit": METRICS_KIND_METRICS[metric], "value": value, "samples": samples})
+        updates = None
+        if raw.get("updates") is not None:                 # optional: what the host's exporter says about waiting updates (node_exporter apt/yum, windows_exporter update)
+            u = _dict(raw.get("updates"), f"{path}.updates")
+            reboot = u.get("reboot")
+            if reboot is not None and not isinstance(reboot, bool):
+                _fail(f"{path}.updates.reboot", "must be true, false or left out")
+            pending = _optional_number(u.get("pending"), f"{path}.updates.pending", 0, 100000, integer=True)
+            security = _optional_number(u.get("security"), f"{path}.updates.security", 0, 100000, integer=True)
+            if pending is not None or security is not None or reboot is not None:
+                updates = {"pending": None if pending is None else int(pending), "security": None if security is None else int(security), "reboot": reboot,
+                           "manager": _text(u.get("manager"), f"{path}.updates.manager", max_len=20)}
         hosts.append({"id": host_id, "name": _text(raw.get("name"), f"{path}.name", default=host_id, max_len=120), "ip": _ipv4(raw.get("ip"), f"{path}.ip"),
-                      "macs": [_mac(m, f"{path}.macs[{n}]", required=True) for n, m in enumerate(_list(raw.get("macs"), f"{path}.macs"))], "readings": readings})
+                      "macs": [_mac(m, f"{path}.macs[{n}]", required=True) for n, m in enumerate(_list(raw.get("macs"), f"{path}.macs"))], "readings": readings,
+                      "updates": updates})
     return {"hosts": hosts}
 
 

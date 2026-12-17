@@ -31,6 +31,7 @@ const ROUTES = {
   "#/ipv6": "network_health",
   "#/network-health": "network_health",
   "#/vulnerabilities": "vulnerabilities",
+  "#/updates": "updates",
   "#/speedtest": "speedtest",
   "#/uptime": "uptime",
   "#/stats": "stats",

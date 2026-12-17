@@ -388,14 +388,7 @@ def parse_security_linux(text: str) -> dict[str, Any]:
         m = re.match(r"^\s*(\d+)\s+([^|]+)\|([^|]+)\|(\S+)$", line)
         if m:
             accepted.append({"count": int(m.group(1)), "method": m.group(2), "user": m.group(3), "ip": m.group(4)})
-    updates = {"pending": 0, "security": 0, "reboot": False}
-    for line in sec.get("updates", []):
-        p = line.split("|")
-        if p[0] in ("apt", "dnf") and len(p) >= 2:
-            updates["pending"] = _int(p[1])
-            updates["security"] = _int(p[2]) if len(p) > 2 else 0
-        elif p[0] == "reboot-required":
-            updates["reboot"] = True
+    updates = updates_linux(sec)
     ts = None
     for line in sec.get("timesync", []):
         if line.startswith("NTPSynchronized="):
@@ -403,7 +396,162 @@ def parse_security_linux(text: str) -> dict[str, Any]:
     firewall = {l.split("|")[0]: l.split("|")[1].strip() for l in sec.get("firewall", []) if "|" in l}
     return {"platform": "linux", "script_version": _version(sec), "failed": failed, "failed_total": sum(f["count"] for f in failed), "accepted": accepted, "sudo": _int((sec.get("sudo") or ["0"])[0]),
             "exposed": sec.get("exposed", []), "docker_ports": sec.get("dockerports", []), "users": [l.split("|")[0] for l in sec.get("users", [])], "admins": sec.get("admins", []),
-            "updates": updates, "time_synced": ts, "firewall": firewall}
+            "updates": updates, "os": os_linux(sec), "time_synced": ts, "firewall": firewall}
+
+
+# ----------------------------------------------------------------------------- updates (part of the security probe)
+MAX_PACKAGES = 300
+_APT = re.compile(r"^Inst (\S+)(?: \[([^\]]+)\])? \((\S+) (.*?)\)")
+_NEVRA = re.compile(r"^(.+)-[^-]+-[^-]+\.[^.]+$")          # name-[epoch:]version-release.arch
+_APK = re.compile(r"^(\S+?)-(\d[^ ]*-r\d+) .*?\[upgradable from: (\S+?)\]")
+
+
+def _stamp_of(epoch: Any) -> str | None:
+    try:
+        v = int(float(str(epoch).strip()))
+    except ValueError:
+        return None
+    return datetime.fromtimestamp(v, UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if v > 315532800 else None      # after 1980: 0 or garbage means unknown
+
+
+def os_linux(sec: dict[str, list[str]]) -> dict[str, Any]:
+    lines = sec.get("os", [])
+    p = (lines[0].split("|") + ["", "", "", ""])[:4] if lines else ["", "", "", ""]
+    return {"id": p[0].strip().strip('"').lower(), "version": p[1].strip().strip('"'), "name": p[2].strip().strip('"')[:80], "like": p[3].strip().strip('"').lower(),
+            "kernel": lines[1].strip() if len(lines) > 1 else ""}
+
+
+def _packages(manager: str, lines: list[str], secure: set[str]) -> list[dict[str, Any]]:
+    out = []
+    for line in lines[:MAX_PACKAGES]:
+        item = None
+        if manager == "apt":
+            m = _APT.match(line)
+            if m:
+                item = {"name": m.group(1), "from": m.group(2) or "", "to": m.group(3), "security": "securi" in m.group(4).lower()}
+        elif manager in ("dnf", "yum"):
+            p = line.split()
+            if len(p) >= 3:
+                name = p[0].rsplit(".", 1)[0]
+                item = {"name": name, "from": "", "to": p[1], "security": name in secure}
+        elif manager == "zypper":
+            p = [x.strip() for x in line.split("|")]
+            if len(p) >= 5:
+                item = {"name": p[2], "from": p[3], "to": p[4], "security": False}
+        elif manager == "apk":
+            m = _APK.match(line)
+            if m:
+                item = {"name": m.group(1), "from": m.group(3)[len(m.group(1)) + 1:] if m.group(3).startswith(m.group(1) + "-") else m.group(3), "to": m.group(2), "security": False}
+        elif manager == "pacman":
+            p = line.split()
+            if len(p) >= 4 and p[2] == "->":
+                item = {"name": p[0], "from": p[1], "to": p[3], "security": False}
+        if item:
+            item = {k: (v[:120] if isinstance(v, str) else v) for k, v in item.items()}
+            out.append(item)
+    return out
+
+
+def updates_linux(sec: dict[str, list[str]]) -> dict[str, Any]:
+    """What the package manager has waiting: how many updates and how many fix security problems, the packages, when the lists were last refreshed, when
+    a package was last installed, whether updates install themselves, and whether a restart is needed (a newer kernel than the one running)."""
+    u: dict[str, Any] = {"manager": None, "pending": 0, "security": 0, "reboot": False, "reboot_since": None, "packages": [], "lists_refreshed": None,
+                         "last_change": None, "auto": None, "kernel": None, "booted": None}
+    for line in sec.get("updates", []) + sec.get("reboot", []):
+        p = line.split("|")
+        key = p[0]
+        if key in ("apt", "dnf", "yum", "zypper", "apk", "pacman") and len(p) >= 2:
+            u["manager"], u["pending"] = key, _int(p[1])
+            u["security"] = _int(p[2]) if len(p) > 2 and p[2].strip() else 0
+        elif key == "reboot-required":
+            u["reboot"] = True
+            if len(p) > 2 and p[2].strip():
+                u["reboot_since"] = _stamp_of(p[2])
+        elif key == "lists" and len(p) > 1:
+            u["lists_refreshed"] = _stamp_of(p[1])
+        elif key == "last" and len(p) > 1:
+            u["last_change"] = _stamp_of(p[1])
+        elif key == "auto" and len(p) >= 3:
+            tool, installed, value = p[1], p[2].strip(), (p[3].strip().lower() if len(p) > 3 else "")
+            if tool == "unattended-upgrades":
+                on = installed not in ("", "0") and value not in ("0", "", "false")
+            elif tool == "dnf-automatic":
+                on = installed not in ("", "0") and value in ("yes", "true", "1", "")
+            else:
+                on = installed not in ("", "0")
+            u["auto"] = {"on": on, "tool": tool}
+        elif key == "kernel" and len(p) >= 3:
+            u["kernel"] = {"running": p[1].strip()[:80], "newest": p[2].strip()[:80]}
+        elif key == "boot" and len(p) > 1:
+            u["booted"] = _stamp_of(p[1])
+    if u["manager"] in ("dnf", "yum") and not u["auto"]:
+        u["auto"] = {"on": False, "tool": "dnf-automatic"}
+    secure = set()
+    for line in sec.get("secpkgs", []):
+        m = _NEVRA.match(line.strip())
+        if m:
+            secure.add(m.group(1))
+    if u["manager"]:
+        u["packages"] = _packages(u["manager"], sec.get("pkgs", []), secure)
+    k = u["kernel"]
+    if k and k["running"] and k["newest"] and k["running"] != k["newest"] and _kernel_newer(k["newest"], k["running"]):
+        u["reboot"] = True
+    return u
+
+
+def _kernel_newer(a: str, b: str) -> bool:
+    """Is kernel version a newer than b (6.1.0-28-amd64 > 6.1.0-27-amd64; 5.14.0-427.el9.x86_64 > 5.14.0-362.el9.x86_64)."""
+    def key(v: str) -> list:
+        return [int(x) if x.isdigit() else x for x in re.split(r"[.\-+_~]", v)]
+    try:
+        return key(a) > key(b)
+    except TypeError:
+        return False
+
+
+def updates_windows(d: dict[str, Any]) -> dict[str, Any]:
+    wu = d.get("wu") if isinstance(d.get("wu"), dict) else None
+    pol = d.get("wupolicy") if isinstance(d.get("wupolicy"), dict) else {}
+    hot = d.get("hotfix") if isinstance(d.get("hotfix"), dict) else {}
+    packages = []
+    for x in _many((wu or {}).get("list"))[:MAX_PACKAGES]:
+        if isinstance(x, dict):
+            packages.append({"name": str(x.get("t") or "")[:160], "from": "", "to": ("KB" + str(x.get("kb"))) if x.get("kb") else "", "security": bool(x.get("sec")),
+                             "severity": str(x.get("sev") or "")[:20], "released": _stamp_of(_iso(x.get("d")) or "")})
+    last = None
+    for cand in ((wu or {}).get("last"), hot.get("on")):
+        t = _iso(cand) if cand else None
+        if t and (last is None or t > last):
+            last = t
+    svc = str(pol.get("svc") or "")
+    noauto = _int(pol.get("noauto")) == 1 if pol.get("noauto") is not None else False
+    auopt = _int(pol.get("auopt")) if pol.get("auopt") is not None else None
+    paused = _iso(pol.get("pause")) if pol.get("pause") else None
+    auto_on = not (svc.lower() == "disabled" or noauto or auopt in (1, 2))
+    source = "WSUS" if pol.get("wsus") and _int(pol.get("usewsus")) == 1 else "Windows Update"
+    detail = []
+    if paused and paused > datetime.now(UTC).timestamp():
+        detail.append("paused until " + datetime.fromtimestamp(paused, UTC).strftime("%Y-%m-%d"))
+    if auopt == 2:
+        detail.append("only notifies")
+    os_ = d.get("os") if isinstance(d.get("os"), dict) else {}
+    return {
+        "manager": "windows-update", "pending": _int(wu.get("pending")) if wu else 0, "security": sum(1 for x in packages if x["security"]), "known": wu is not None,
+        "reboot": bool(d.get("reboot_pending")), "reboot_since": None, "packages": packages, "lists_refreshed": None,
+        "last_change": _stamp_of(last) if last else None, "auto": {"on": auto_on, "tool": source, "detail": ", ".join(detail)}, "kernel": None,
+        "booted": _stamp_of(_iso(os_.get("boot")) or "") if os_.get("boot") else None, "paused": bool(paused and paused > datetime.now(UTC).timestamp()), "source": source,
+    }
+
+
+def os_windows(d: dict[str, Any]) -> dict[str, Any]:
+    o = d.get("os") if isinstance(d.get("os"), dict) else {}
+    build = _int(o.get("build"))
+    server = _int(o.get("type")) in (2, 3) or "server" in str(o.get("caption") or o.get("name") or "").lower()
+    name = str(o.get("caption") or o.get("name") or "").replace("Microsoft ", "").strip()
+    if not server and build >= 22000 and name.startswith("Windows 10"):
+        name = "Windows 11" + name[len("Windows 10"):]                  # the registry still says Windows 10 on Windows 11
+    return {"id": "windows-server" if server else "windows", "version": str(o.get("display") or ""), "name": name[:80], "build": build, "ubr": _int(o.get("ubr")),
+            "edition": str(o.get("edition") or "")[:40], "server": server}
 
 
 # ----------------------------------------------------------------------------- Windows
@@ -617,7 +765,8 @@ def parse_security_windows(text: str) -> dict[str, Any]:
         "docker_ports": [],
         "users": [str(u) for u in _many(d.get("users"))],
         "admins": [str(a) for a in _many(d.get("admins"))],
-        "updates": {"pending": 0, "security": 0, "reboot": bool(d.get("reboot_pending"))},
+        "updates": updates_windows(d),
+        "os": os_windows(d),
         "time_synced": d.get("time_synced") if isinstance(d.get("time_synced"), bool) else None,
         "firewall": {str(f.get("n")): ("active" if f.get("on") else "inactive") for f in _many(d.get("firewall"))},
         "defender": d.get("defender") if isinstance(d.get("defender"), dict) else None,

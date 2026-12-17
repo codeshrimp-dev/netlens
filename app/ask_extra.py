@@ -232,6 +232,38 @@ def r_device_logs(r: dict) -> str:
     return head + (" The newest:" if r["more"] else "") + "\n" + "\n".join(r["lines"])
 
 
+def t_updates(conn, args, now=None) -> dict:
+    """Patch status: which hosts have (security) updates waiting and for how long, need a restart, or run an operating system past its end of life."""
+    from app import patches
+
+    if not patches.has_data(conn):
+        return {"error": "Netlens has no update status yet: switch on the read-only probes of a host (its Health monitoring set-up), or read node_exporter / windows_exporter through the Prometheus plugin."}
+    name = str(args.get("device") or "").strip()
+    if name:
+        row = conn.execute("SELECT id FROM devices WHERE lower(custom_name) = lower(?) OR lower(hostname) = lower(?) OR primary_ip = ? LIMIT 1", (name, name, name)).fetchone()
+        found = patches.host(conn, row["id"]) if row else None
+        if found is None:
+            return {"error": f"There is no update status for {name}."}
+        return {"host": found}
+    return patches.text_summary(conn, now)
+
+
+def r_updates(r: dict) -> str:
+    if r.get("error"):
+        return r["error"]
+    if r.get("host"):
+        h = r["host"]
+        os_ = h["os"]["name"] or h["os"]["id"] or "unknown system"
+        head = f"{h['device']} ({os_}): {h['pending'] if h['pending'] is not None else 'unknown'} updates waiting, {h['security'] or 0} for security."
+        issues = [i["text"] for i in h["issues"]]
+        pk = [f"{p['name']} {p.get('to', '')}".strip() + (" (security)" if p.get("security") else "") for p in h.get("packages", [])[:15]]
+        return head + (" " + "; ".join(issues) + "." if issues else " Nothing needs attention.") + ("\nWaiting: " + ", ".join(pk) if pk else "")
+    s = r["summary"]
+    head = (f"{s['hosts']} hosts report their updates: {s['security_hosts']} have security updates waiting ({s['overdue']} longer than {r['settings']['security_days']} days), "
+            f"{s['reboot']} need a restart, {s['eol']} run an operating system that gets no more updates, {s['up_to_date']} are up to date.")
+    return head + ("\n" + "\n".join(r["lines"]) if r["lines"] else "") + (f"\n... and {r['more']} more." if r["more"] else "")
+
+
 def t_investigate(conn, args, now=None) -> dict:
     from app import incidents, investigate, licence
 
@@ -539,6 +571,10 @@ TOOLS = {
         t_device_logs,
         "WHAT DEVICES LOGGED (syslog lines kept by Netlens): search the lines of the last hours by words, device and severity, newest first, with how many matched. Use for 'what did the firewall log', 'any failed logins', 'search the logs for X', 'errors in the device logs'. args: text (words to find, \"a phrase\", -word to leave out; optional), device (name, optional), severity (error, warning ...; optional), hours (1-2160, default 24)",
     ),
+    "updates": (
+        t_updates,
+        "PATCH STATUS of the hosts: which have updates or SECURITY updates waiting and for how long, which need a restart to finish installing, whether updates install themselves, and which run an operating system past its end of life (Linux packages, Windows Update). Use for 'which servers need updates', 'are my hosts patched', 'what is unpatched', 'which machines need a reboot', 'end of life'. args: device (name, optional: then the waiting packages of that host)",
+    ),
     "storage_use": (
         t_storage_use,
         "WHAT USES the disk space of a host (needs Storage inspection on that device): the biggest directories and files, Docker logs and layers, files deleted but still open, and what grew since the previous snapshot. args: device (name, optional)",
@@ -574,6 +610,7 @@ RENDERERS = {
     "coverage": r_coverage,
     "system_log": r_system_log,
     "device_logs": r_device_logs,
+    "updates": r_updates,
     "investigate": r_investigate,
 }
 PRESETS = [
@@ -610,7 +647,8 @@ RULES = [
         "investigate",
         r"root cause|investigat|what caused|cause of|post-?mortem|what went wrong|why did .{0,40}(stop|fail|crash|go down|go offline|jump|spike|slow)|why was .{0,40}(slow|full|overloaded|busy)",
     ),
-    ("vulnerabilities", r"vulnerab|\bcves?\b|exploit|greenbone|openvas|nessus|unpatched|security (hole|weakness)"),
+    ("updates", r"unpatched|\bpatch(es|ed|ing)?\b|(security |pending |waiting |windows |os |system |package )updates?|updates? (waiting|pending|available|to install|installed)|need(s|ing)? (a |to )?(restart|reboot)|reboot (required|needed|pending)|end[- ]of[- ](life|support)|\beol\b|out of date (hosts?|servers?|systems?)|up to date|(apt|dnf|yum|windows update)\b"),
+    ("vulnerabilities", r"vulnerab|\bcves?\b|exploit|greenbone|openvas|nessus|security (hole|weakness)"),
     (
         "muted",
         r"\bmuted\b|alert rules?|why (didn.?t|did not|wasn.?t|was not) i (get|receive|hear|told|alerted|warned|notified)|(didn.?t|did not) (get|receive) (an? )?(alert|notification|e-?mail|message|warning)|held back|suppressed alerts?",
@@ -665,6 +703,9 @@ def route(q: str, names: list[str]) -> tuple[str, dict] | None:
                 m = re.search(r"\b(eth\d+|ens\d+\w*|enp\w+|wlan\d|eno\d+|bond\d+)\b", q)
                 name = next((n for n in sorted(names, key=len, reverse=True) if len(n) > 2 and n.lower() in q), "")
                 args = {k: v for k, v in (("interface", m.group(1) if m else ""), ("device", name)) if v}
+            elif tool == "updates":
+                name = next((n for n in sorted(names, key=len, reverse=True) if len(n) > 2 and n.lower() in q), "")
+                args = {"device": name} if name else {}
             elif tool == "storage_use":
                 name = next((n for n in sorted(names, key=len, reverse=True) if len(n) > 2 and n.lower() in q), "")
                 args = {"device": name} if name else {}

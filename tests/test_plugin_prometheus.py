@@ -64,7 +64,7 @@ def test_the_queries_are_fixed_and_only_get_requests_to_the_api_are_made(fake):
     f = fake()
     plugin.fetch(cfg())
     plugin.test(cfg())
-    allowed = {plugin.build_query(t, "") for _m, _l, t in plugin.QUERIES} | {plugin.build_query(t, "") for _n, t in plugin.NAME_QUERIES} | {
+    allowed = {plugin.build_query(t, "") for _m, _l, t in plugin.QUERIES} | {plugin.build_query(t, "") for _n, t in plugin.NAME_QUERIES} | {plugin.build_query(t, "") for _m, _f, t in plugin.UPDATE_QUERIES} | {
         "vector(1)", "count(node_uname_info{})", "count(windows_cs_hostname{})"}
     assert f.requests and all(method == "GET" and path.startswith("/api/v1/") for method, path, _q in f.requests)
     assert {q for _m, _p, q in f.requests if q} <= allowed

@@ -38,6 +38,20 @@ then MAC, then name**; a name shared by two devices is never guessed. A device t
 when Netlens syncs every few minutes; samples that are already stored are overwritten, so a window that repeats does no harm. Set it to 0 to read only the newest value. Keep it longer than
 the time between syncs, or there will be gaps.
 
+## Updates waiting (version 1.1.0)
+
+When the exporters report them, the plugin also reads the updates waiting on each host and shows them on Netlens' **Updates** page (a host whose readings come from
+somewhere else still gets its update status):
+
+| What | Linux (node_exporter text-file collector scripts) | Windows (windows_exporter) |
+|---|---|---|
+| updates waiting | `apt_upgrades_pending` (`apt_info.py`), `yum_upgrades_pending` (`yum.sh`), `pacman_updates_pending` (`pacman.sh`) | `windows_update_pending_info` (the `update` collector, off by default: `--collectors.enabled ...,update`), optional updates left out |
+| of which security | apt lines whose origin is a security archive | updates in the categories Security Updates and Critical Updates |
+| restart needed | `node_reboot_required` | |
+
+The scripts are in the `prometheus-node-exporter-collectors` package on Debian and Ubuntu, or at github.com/prometheus-community/node-exporter-textfile-collector-scripts.
+Without them the plugin works as before.
+
 ## Security
 
 - **Read-only**: only `GET` requests to `/api/v1/...`. Nothing is sent to the hosts.
@@ -56,5 +70,6 @@ the time between syncs, or there will be gaps.
   (anonymised) are the test fixtures.
 - The TLS transport (certificate pinning, verification, refusal) against a local HTTPS server; the bearer and basic login; the refusal paths; the job filter (including hostile
   input); the contract and the way Netlens records the readings (matching, history, repeated windows, devices monitored another way, limits and alerts).
+- **Updates (1.1.0):** written from the scripts' and the collector's own documentation and tested with simulated answers only.
 - **Not tested on a real system:** windows_exporter (the Windows answers in the tests are written from its documentation; metric names changed between versions: the uptime query
   tries both names), VictoriaMetrics, Mimir, Thanos, a store behind a reverse proxy with a path prefix, and an authenticated store.

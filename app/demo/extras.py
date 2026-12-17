@@ -605,6 +605,49 @@ def _trial(conn, data_dir, now: datetime) -> None:
         pass
 
 
+def _updates(conn, ids, now: datetime) -> None:
+    """Patch status of the demo's servers, as the security probe would report it: one up to date, one with security updates waiting a few days, a Pi on
+    a Debian that gets no more updates, and a Windows server that has waited too long for its restart."""
+    from app import patches
+
+    def ago(**kw) -> str:
+        return (now - timedelta(**kw)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def pk(name, old, new, sec=False):
+        return {"name": name, "from": old, "to": new, "security": sec}
+
+    hosts = {
+        "pve": ({"id": "debian", "version": "12", "name": "Debian GNU/Linux 12 (bookworm)"}, {
+            "manager": "apt", "pending": 6, "security": 2, "reboot": False, "auto": {"on": False, "tool": "unattended-upgrades"},
+            "lists_refreshed": ago(hours=5), "last_change": ago(days=12), "kernel": {"running": "6.8.12-4-pve", "newest": "6.8.12-4-pve"},
+            "packages": [pk("libssl3", "3.0.15-1~deb12u1", "3.0.17-1~deb12u2", True), pk("openssl", "3.0.15-1~deb12u1", "3.0.17-1~deb12u2", True),
+                         pk("pve-manager", "8.3.2", "8.3.5"), pk("proxmox-ve", "8.3.0", "8.3.1"), pk("qemu-server", "8.3.3", "8.3.8"), pk("tzdata", "2024b-0+deb12u1", "2025b-0+deb12u1")]}, 3),
+        "pbs": ({"id": "debian", "version": "12", "name": "Debian GNU/Linux 12 (bookworm)"}, {
+            "manager": "apt", "pending": 0, "security": 0, "reboot": False, "auto": {"on": True, "tool": "unattended-upgrades"},
+            "lists_refreshed": ago(hours=2), "last_change": ago(days=1), "packages": []}, 0),
+        "rpi_docker": ({"id": "debian", "version": "11", "name": "Raspbian GNU/Linux 11 (bullseye)"}, {
+            "manager": "apt", "pending": 14, "security": 9, "reboot": True, "reboot_since": ago(days=2), "auto": {"on": False, "tool": "unattended-upgrades"},
+            "lists_refreshed": ago(days=1), "last_change": ago(days=64),
+            "packages": [pk("openssh-server", "1:8.4p1-5+deb11u3", "1:8.4p1-5+deb11u5", True), pk("libc6", "2.31-13+deb11u10", "2.31-13+deb11u13", True),
+                         pk("sudo", "1.9.5p2-3+deb11u1", "1.9.5p2-3+deb11u2", True), pk("curl", "7.74.0-1.3+deb11u13", "7.74.0-1.3+deb11u15", True),
+                         pk("docker-ce", "5:27.3.1-1~raspbian.11~bullseye", "5:27.5.1-1~raspbian.11~bullseye")]}, 16),
+        "hv": ({"id": "windows-server", "version": "21H2", "name": "Windows Server 2022 Standard", "build": 20348}, {
+            "manager": "windows-update", "pending": 1, "security": 1, "reboot": True, "auto": {"on": True, "tool": "Windows Update", "detail": ""}, "last_change": ago(days=9),
+            "packages": [{"name": "2026-12 Cumulative Update for Microsoft server operating system version 21H2 for x64-based Systems", "from": "", "to": "KB5073457",
+                          "security": True, "severity": "Critical", "released": ago(days=8)}]}, 0),
+    }
+    for key, (os_, upd, sec_days) in hosts.items():
+        device_id = ids.get(key)
+        if device_id is None:
+            continue
+        data = {"os": os_, "updates": upd, "defender": {"enabled": True, "sig_age": 0} if key == "hv" else None}
+        if sec_days:
+            patches.record_probe(conn, device_id, data, now=now - timedelta(days=sec_days))
+        if key == "hv":                                              # the restart has been needed since the update was installed, nine days ago
+            patches.record_probe(conn, device_id, data, now=now - timedelta(days=9))
+        patches.record_probe(conn, device_id, data, now=now)
+
+
 def seed(conn, data_dir, ids, now: datetime) -> None:
     _trial(conn, data_dir, now)
     _apply(conn, now)
@@ -612,6 +655,7 @@ def seed(conn, data_dir, ids, now: datetime) -> None:
     _probes(conn, ids, now)
     _maintenance(conn, now)
     _operations(conn, ids, now)
+    _updates(conn, ids, now)
     from app.demo import newcards
 
     newcards.seed(conn, ids, now)

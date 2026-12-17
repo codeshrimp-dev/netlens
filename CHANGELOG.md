@@ -2,6 +2,13 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.5.15 — 2026-12-17
+
+### Added
+- ★ **Updates: which hosts are not patched**: a new page, *Analysis → Updates*, shows per host how many updates are waiting and how many of them fix security problems, since when the security updates have waited, whether a restart is needed to finish installing, whether updates install themselves, when something was last installed, and whether the operating system still gets security updates at all (end of life of Debian, Ubuntu, Red Hat and its rebuilds, Fedora, openSUSE, Alpine, Windows and Windows Server). Click a host for the waiting packages or Windows updates. Netlens only reads this; it installs nothing. Security updates that wait longer than a week (*Settings → Updates* sets the limits), a restart that waits too long, an operating system past its end of life, package lists that are no longer refreshed, a paused Windows Update and old Defender signatures show under *Needs attention*. Ask ("which servers need security updates", "is anything unpatched") and the MCP server (`get_update_status`, `get_host_updates`) know it too.
+- **Where the figures come from**: the read-only security probe of a host now reads its package manager (apt, dnf/yum, zypper, apk, pacman), whether unattended-upgrades or dnf-automatic is on, the running and the newest installed kernel, and on Windows the waiting updates from Windows Update, the last installed update, WSUS or a pause, and the age of Defender's signatures (asking Windows Update needs an administrator account; without one the count shows as unknown). The probe script is version 9: a host with the locked-down script installed is told to update it. The Prometheus plugin (1.1.0) also reads what node_exporter's apt, yum and pacman scripts and windows_exporter's update collector report.
+- The demo shows the Updates page: a server with security updates waiting, a Raspberry Pi on a Debian that gets no more updates, and a Windows server waiting for its restart.
+
 ## 0.5.12 — 2026-12-17
 
 ### Added
