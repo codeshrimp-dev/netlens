@@ -168,7 +168,7 @@ export async function render(container) {
   clear(container);
   container.append(pageHead("Health", "Processor, memory, disks, temperature and network traffic of the devices Netlens reads over SNMP or SSH. Set a device up on its own page; click a name for the graphs."),
   tiles, problems, list, limitsSlot);
-  list.append(h("p", { class: "hint" }, "Loading…"));
+  list.append(h("p", { class: "hint" }));
   await load();
   timer = livePoll(() => load(), REFRESH_MS);   // a tab nobody looks at does not poll, and nothing is redrawn while somebody is choosing something
   return () => { disposed = true; if (timer) timer.stop(); document.removeEventListener("netlens:snoozed", onSnoozed); };

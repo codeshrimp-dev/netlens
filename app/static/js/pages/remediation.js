@@ -44,7 +44,7 @@ function lookBack(run) {
 
 export async function render(container) {
   let destroyed = false, editing = null, formOpen = false;
-  const body = h("div", {}, h("p", { class: "hint" }, "Loading..."));
+  const body = h("div", {}, h("p", { class: "hint" }));
   container.append(pageHead("Remediation", "Let Netlens fix known problems itself, or propose the fix and wait for you."), body);
   let data;
 

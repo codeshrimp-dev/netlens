@@ -190,7 +190,7 @@ export async function render(container) {
     pageHead("Uptime", "Every scan, and a quick check every minute for the always-on devices, records whether a device answered and how fast. A bar is green when every check in it passed, red when none did, and in between (yellow, orange) when some were missed. Point at a bar for the time, the number of missed checks and the response time; the newest is on the right.",
       h("div", { class: "up-pickers" },
         scopeTabs(),
-        rangeTabs(range, (key) => { range = key; data = null; clear(list); list.append(h("p", { class: "hint" }, "Loading…")); load(); }))),
+        rangeTabs(range, (key) => { range = key; data = null; clear(list); list.append(h("p", { class: "hint" })); load(); }))),
     chooser,
     tiles,
     h("div", { class: "up-tools", "data-nosave": "1" },
@@ -200,7 +200,7 @@ export async function render(container) {
       h("label", {}, h("input", { type: "checkbox", checked: graphs, onchange: (e) => { graphs = e.target.checked; list.classList.toggle("up-compact", !graphs); try { localStorage.setItem(DENSE_KEY, graphs ? "on" : "off"); } catch (err) { /* only this page remembers it */ } } }), "Response-time graphs"),
       h("button", { class: "btn admin-only", type: "button", onclick: openChooser }, "Choose always-on devices")),
     list);
-  list.append(h("p", { class: "hint" }, "Loading…"));
+  list.append(h("p", { class: "hint" }));
 
   load();
   timer = setInterval(() => { if (!document.hidden) load(); }, 30000);

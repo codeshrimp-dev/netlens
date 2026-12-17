@@ -99,7 +99,7 @@ export function buildDeviceLogsPanel(opts = {}) {
   async function toggleContext(el, x) {
     const next = el.nextElementSibling;
     if (next && next.classList.contains("dlog-context")) { next.remove(); return; }
-    const box = h("div", { class: "dlog-context" }, h("div", { class: "muted" }, "Loading…"));
+    const box = h("div", { class: "dlog-context" }, h("div", { class: "muted" }));
     el.after(box);
     try {
       const r = await get(`/api/device-logs/${x.id}/context?around=10`);

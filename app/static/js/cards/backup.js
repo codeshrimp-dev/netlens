@@ -207,7 +207,7 @@ export function buildBackupCard() {
 
   card.appendChild(h("a", { class: "btn", href: "/api/backup", download: "" }, "Download backup"));
 
-  const scheduleBox = h("div", { class: "schedule-box" }, h("p", { class: "hint" }, "Loading..."));
+  const scheduleBox = h("div", { class: "schedule-box" }, h("p", { class: "hint" }));
   card.appendChild(scheduleBox);
   api("/api/backups").then((data) => fillSchedule(scheduleBox, data), (err) => {
     clear(scheduleBox);

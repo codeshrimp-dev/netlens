@@ -147,7 +147,7 @@ export async function renderOrbit(container, { layouts, current, onLayout }) {
   const zoomOut = h("button", { class: "btn", type: "button", title: "Zoom out" }, "−");
   const fit = h("button", { class: "btn", type: "button", title: "Show everything" }, "Fit");
   const readout = h("div", { class: "orbit-readout", "aria-live": "polite" });
-  const stage = h("div", { class: "orbit-stage" }, h("p", { class: "hint" }, "Loading..."));
+  const stage = h("div", { class: "orbit-stage" }, h("p", { class: "hint" }));
   container.append(h("div", { class: "toolbar" }, search, status, layoutSelect, names, zoomIn, zoomOut, fit), stage, readout);
 
   let data = { nodes: [], edges: [] };

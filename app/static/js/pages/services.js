@@ -31,7 +31,7 @@ export async function render(container) {
   const addBtn = h("button", { class: "btn primary admin-only", type: "button" }, "Add check");
   const top = pageHead("Services", "HTTP pages, TCP ports, DNS lookups, certificates and processes, checked at the interval you choose.", tv.controls, addBtn);
   const formSlot = h("div", {});
-  const body = h("div", {}, h("p", { class: "hint" }, "Loading..."));
+  const body = h("div", {}, h("p", { class: "hint" }));
   const tiles = h("div", { class: "up-tiles" });
   container.append(top, tiles, formSlot, body);
 

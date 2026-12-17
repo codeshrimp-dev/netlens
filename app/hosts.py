@@ -73,7 +73,7 @@ def overview(conn) -> list[dict[str, Any]]:
         method = _method_of(conn, d["id"], d["primary_ip"])
         row = hm.get_monitor(conn, d["id"])
         mon = None
-        if row is not None and row["method"] in ("ssh", "winrm"):
+        if row is not None and row["method"] in ("ssh", "winrm", "snmp"):
             pub = hm.public(conn, row)
             cred = credstore.peek_bound(conn, pub["credential_id"]) if pub.get("credential_id") else None
             mon = {
@@ -81,7 +81,8 @@ def overview(conn) -> list[dict[str, Any]]:
                 "enabled": bool(row["enabled"]),
                 "ok": pub["last_ok"],
                 "error": pub["last_error"],
-                "login": cred["name"] if cred else ("typed in" if pub.get("username") else None),
+                "login": cred["name"] if cred else ("typed in" if pub.get("username") or row["method"] == "snmp" else None),
+                "stored": bool(cred),
                 "managed": row["source"] == "central",
                 "via": (hm._STATES.get(row["id"]) or {}).get("via"),
             }
@@ -111,6 +112,11 @@ async def _admin_login(conn, user: str, opts: dict[str, Any], device: str = "") 
             "passphrase": None, "sudo_password": opts.get("admin_password") or None}
 
 
+def _typed_login(mon: dict[str, Any]) -> bool:
+    """A login typed in the set-up form (kept encrypted with this monitor) rather than one from Settings → Credentials."""
+    return any(mon.get(k) for k in ("username", "password", "private_key", "community", "auth_password"))
+
+
 async def _one(db_path, device_id: int, level: str, opts: dict[str, Any], who, ip: str = "") -> dict[str, Any]:
     conn = connect(db_path)
     steps: list[str] = []
@@ -125,17 +131,25 @@ async def _one(db_path, device_id: int, level: str, opts: dict[str, Any], who, i
         if level in ("basic", "probes"):
             if row is not None and row["source"] == "central":
                 return {"device_id": device_id, "name": name, "ok": False, "steps": steps, "error": "this monitor is managed by the central Netlens"}
+            if row is not None and row["method"] == "agent":
+                return {"device_id": device_id, "name": name, "ok": False, "steps": steps, "error": "this host reports through an agent (Settings → Agents)"}
+            mon = dict(opts.get("monitor") or {})              # the same choices as the set-up form: method, port, how often, warnings, a typed login
+            wanted = mon.pop("method", None) or opts.get("method")
             method = (
-                opts.get("method")
-                if opts.get("method") in ("ssh", "winrm")
+                "snmp"
+                if wanted == "snmp"
+                else wanted
+                if wanted in ("ssh", "winrm")
                 else (
                     row["method"]
-                    if row is not None and row["method"] in ("ssh", "winrm")
+                    if row is not None and row["method"] in ("ssh", "winrm", "snmp")
                     else _method_of(conn, device_id, d["primary_ip"])
                 )
             )
+            if method == "snmp" and level == "probes":
+                return {"device_id": device_id, "name": name, "ok": False, "steps": steps, "error": "the probes log in over SSH or WinRM, not SNMP"}
             live: set[int] = set()
-            if method is None or method == "winrm":
+            if method is None or (method == "winrm" and "port" not in mon):
                 live = await live_ports(d["primary_ip"])                    # the scan does not record 5986: ask the host
                 method = method or _method_of(conn, device_id, d["primary_ip"], live)
             if method is None:
@@ -151,33 +165,35 @@ async def _one(db_path, device_id: int, level: str, opts: dict[str, Any], who, i
             if opts.get("credential_id"):
                 if credstore.peek(conn, user, str(opts["credential_id"])) is None:
                     return {"device_id": device_id, "name": name, "ok": False, "steps": steps, "error": "no such stored login"}
-            elif row is None or not hm.raw_secret(conn, row):
+            elif not (method == "snmp" or _typed_login(mon)) and (row is None or not hm.raw_secret(conn, row) or row["method"] != method):
                 return {
                     "device_id": device_id,
                     "name": name,
                     "ok": False,
                     "steps": steps,
-                    "error": 'this host has no health monitor yet: choose "Login for the basic monitoring" (a login from Settings → Credentials; add one there first if the list is empty)',
+                    "error": "this host has no login for health monitoring yet: choose a stored login or type one",
                 }
-            if row is None or opts.get("credential_id") or row["method"] != method:
+            if row is None or opts.get("credential_id") or row["method"] != method or mon:
+                same = row is not None and row["method"] == method
                 data = {
                     "method": method,
-                    "address": d["primary_ip"],
+                    "address": str(mon.pop("address", "") or "").strip() or (row["address"] if same else d["primary_ip"]),       # a host's own management address stays
                     **(
                         {
                             "port": _winrm_port(conn, device_id, live),
                             **({"auth": "basic"} if _winrm_port(conn, device_id, live) == 5985 else {}),
                         }
-                        if method == "winrm"
+                        if method == "winrm" and not same
                         else {}
                     ),
-                    **({"credential_id": opts["credential_id"]} if opts.get("credential_id") else {}),
+                    **{k: v for k, v in mon.items() if v is not None and v != ""},
+                    **({"credential_id": opts["credential_id"]} if opts.get("credential_id") else {"credential_id": ""} if method != "snmp" and _typed_login(mon) else {}),
                 }
                 try:
                     hm.save_monitor(conn, device_id, data)
                 except hm.MonitorError as exc:
                     return {"device_id": device_id, "name": name, "ok": False, "steps": steps, "error": str(exc)}
-                steps.append(f"Health monitor over {method.upper()} set up" + (" with the stored login" if opts.get("credential_id") else ""))
+                steps.append(f"Health monitor over {method.upper()} " + ("changed" if row is not None else "set up") + (" with the stored login" if opts.get("credential_id") else ""))
             else:
                 steps.append(f"Health monitor over {row['method'].upper()} was already there")
             row = hm.get_monitor(conn, device_id)
@@ -258,7 +274,7 @@ async def apply(db_path, device_ids: list[int], level: str, opts: dict[str, Any]
                 elif opts.get("admin_username"):
                     admin_login = f", administrator login '{str(opts['admin_username'])[:40]}' (typed, used once, not stored)"
             words = {
-                "basic": "set up basic monitoring",
+                "basic": "set up health monitoring",
                 "probes": "installed the read-only probe",
                 "update": "updated the probe script",
                 "unprobe": "took the probe off",

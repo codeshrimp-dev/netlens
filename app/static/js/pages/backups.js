@@ -128,7 +128,7 @@ export async function render(container) {
   focused = false;
   let showProblems = () => {};
   let destroyed = false;
-  const body = h("div", {}, h("p", { class: "hint" }, "Loading..."));
+  const body = h("div", {}, h("p", { class: "hint" }));
   container.append(pageHead("Backups", "What your backup server holds for each guest. It comes from a backup plugin (Plugin store)."), body);
 
   let lastSig = "";

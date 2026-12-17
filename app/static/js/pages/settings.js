@@ -551,7 +551,7 @@ export async function render(container, params) {
   };
   document.addEventListener("netlens:plugins-changed", onPluginsChanged);
 
-  content.appendChild(h("div", { class: "card" }, h("p", { class: "hint" }, "Loading...")));
+  content.appendChild(h("div", { class: "card" }, h("p", { class: "hint" })));
   try {
     const card = await item.build();
     if (destroyed) return;

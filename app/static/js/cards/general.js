@@ -146,7 +146,7 @@ function fillTerminalCard(card, cfg) {
 async function build(title, fill) {
   const card = h("div", { class: "card" });
   card.appendChild(h("h2", {}, title));
-  card.appendChild(h("p", {}, "Loading..."));
+  card.appendChild(h("p", {}));
   try {
     fill(card, await get("/api/config"));
   } catch (err) {

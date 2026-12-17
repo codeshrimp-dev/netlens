@@ -19,7 +19,7 @@ export async function renderTiers(container, { layouts, current, onLayout }) {
   const search = h("input", { type: "search", placeholder: "Search name, IP, vendor" });
   const status = h("select", {}, h("option", { value: "all" }, "All"), h("option", { value: "online" }, "Online"), h("option", { value: "offline" }, "Offline"));
   const links = h("label", { class: "check", title: "Draw the links of the device you point at" }, h("input", { type: "checkbox", checked: true }), " Show what it is connected to");
-  const body = h("div", { class: "tiers" }, h("p", { class: "hint" }, "Loading..."));
+  const body = h("div", { class: "tiers" }, h("p", { class: "hint" }));
   container.append(h("div", { class: "toolbar" }, search, status, layoutSelect, links), body);
 
   let data = { nodes: [], edges: [] };

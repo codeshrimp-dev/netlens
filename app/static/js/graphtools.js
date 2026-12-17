@@ -91,7 +91,7 @@ function dialogShell(title, ...content) {
 export function chooseOverlay({ entity, id, metric, label, title, unit, overlays }) {
   return new Promise(async (resolve) => {
     const shell = dialogShell(`Compare ${title} with`);
-    const body = h("p", { class: "hint" }, "Loading…");
+    const body = h("p", { class: "hint" });
     shell.fill(body);
     shell.show();
     const allow = (u) => canOverlay(unit, overlays, u);
@@ -161,7 +161,7 @@ export function scatter(data, { xTitle, yTitle, width = 560, height = 340 } = {}
 // x: {entity, id, metric, label, title}; query: the period as the time series API wants it; windowText: the same in words
 export async function openCorrelate({ x, query, windowText }) {
   const shell = dialogShell("Do these two move together?");
-  shell.fill(h("p", { class: "hint" }, "Loading…"));
+  shell.fill(h("p", { class: "hint" }));
   shell.show();
   const area = h("div", { class: "gt-result" });
   let token = 0;

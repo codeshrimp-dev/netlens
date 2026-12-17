@@ -720,7 +720,7 @@ export async function render(container) {
     }
   }
 
-  grid.append(h("p", { class: "hint" }, "Loading…"));
+  grid.append(h("p", { class: "hint" }));
   const onSnoozed = () => { if (!disposed) refresh(); };
   document.addEventListener("netlens:snoozed", onSnoozed);
   await refresh();

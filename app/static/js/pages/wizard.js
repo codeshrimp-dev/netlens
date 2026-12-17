@@ -58,7 +58,7 @@ export async function render(container) {
     clear(body);
     clear(nav);
     error.textContent = "";
-    body.append(h("p", { class: "hint" }, "Loading\u2026"));
+    body.append(h("p", { class: "hint" }));
     try {
       const built = await s.build();
       if (disposed || step !== n) return;

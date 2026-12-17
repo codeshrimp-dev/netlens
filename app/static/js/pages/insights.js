@@ -21,7 +21,7 @@ export async function render(container) {
       box, " Include phones, tablets and other devices that come and go");
   }
   const board = boardPage("insights", "Insights", [["main", "Insights"]], "*", isAdmin);
-  const body = h("div", {}, h("p", { class: "hint" }, "Loading..."));
+  const body = h("div", {}, h("p", { class: "hint" }));
   container.append(pageHead("Insights", "Questions, incidents, unusual readings and predictions, worked out from your own data. The AI report is under Reports.", board.button()), body);
 
   async function load() {

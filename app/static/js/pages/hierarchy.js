@@ -73,7 +73,7 @@ export async function render(container, params) {
     "or you set it by hand on the device page."));
 
   const card = h("div", { class: "card" });
-  const summary = h("p", { class: "hint" }, "Loading...");
+  const summary = h("p", { class: "hint" });
   const filterInput = h("input", {
     type: "text",
     class: "uptime-filter",

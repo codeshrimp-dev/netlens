@@ -13,6 +13,8 @@ The version is `<major.minor from VERSION>.<commits since VERSION last changed>`
 - **The demo has device logs**: two weeks of made-up syslog lines from its router, switches, hypervisor and NAS, and new ones every few minutes.
 
 ### Changed
+- ★ **One way to set up health monitoring**: the device page (*Health → Set up health monitoring*) and *Settings → Hosts → Set-up* now use the same form, for one host or for all the ticked ones. Both offer SNMP, SSH and WinRM, a stored or a typed login, a test, and the choice of health monitoring alone or with the probes; the port, how often and the warnings sit under *More options*. With several hosts, *Automatic* picks SSH or WinRM per host from its open ports and takes one login for each, and a host keeps its own management address and anything else that was not changed. Putting the probe on a host, updating it or taking it off is part of the same form, so *Settings → Host probes* now only holds what applies to every host (the certificate authority, Vault or OpenBao, preparing a host by hand), and a host's own probe settings are on its device page under *Probe settings*.
+- **No more spinner between pages**: pages open fast enough now that the "Loading…" text and circle only made the page jump, so they are gone; only the first start of Netlens still shows one.
 - The texts to leave out (*Settings → Device messages*) also keep a line out of the device logs, and *Remove matching messages* removes the stored lines too.
 
 ## 0.5.4 — 2026-12-13

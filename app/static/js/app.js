@@ -119,18 +119,11 @@ async function renderPage() {
   fresh.className = "page";
 
   clear(view);
-  // a spinner until the page has its data (the script of the page may still have to load, and the page asks the server for its numbers)
-  const waiting = document.createElement("div");
-  waiting.className = "page-loading";
-  waiting.setAttribute("role", "status");
-  waiting.textContent = "Loading…";
-  view.appendChild(waiting);
-  view.appendChild(fresh);
+  view.appendChild(fresh);           // no spinner: pages load fast, and a spinner that flashes for a moment only makes the page jump
 
   try {
     const mod = await import(`./pages/${route.name}.js`);
     const cleanup = await mod.render(fresh, route.params);
-    waiting.remove();
 
     if (gen !== renderGen) {
       if (typeof cleanup === "function") cleanup();
@@ -141,7 +134,6 @@ async function renderPage() {
       currentCleanup = cleanup;
     }
   } catch (err) {
-    waiting.remove();
     if (gen !== renderGen) return;
 
     const card = document.createElement("div");

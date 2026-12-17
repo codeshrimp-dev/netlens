@@ -1,14 +1,11 @@
 import { get, put, post } from "../api.js";
 import { field, longHint, copyBox } from "../ui.js";
 import { h, clear, toast } from "../util.js";
-import { buildDeviceProbeCard } from "./device_probe.js";
 
 // Settings → Host probes: where a probe's login comes from (Netlens CA, Vault / OpenBao), and how to lock a host down so the probe is all it can run.
 export async function buildHostProbeCard() {
   const card = h("div", { class: "card" });
   let s = await get("/api/hostprobe/settings");
-  let monitored = [];
-  try { monitored = (await get("/api/monitors")).monitors.filter((m) => ["ssh", "winrm"].includes(m.method)); } catch (e) { /* the list is optional */ }
 
   function draw() {
     clear(card);
@@ -59,17 +56,6 @@ export async function buildHostProbeCard() {
       field("Address", f.url), field("Mount", f.mount), field("Role", f.role), field("Namespace (optional)", f.ns), field("User name on the hosts", f.user),
       field("Token", f.token, "A token that may sign with this role. Or use an AppRole:"), field("AppRole role id", f.roleId), field("AppRole secret id", f.secretId),
       h("div", { class: "form-actions" }, save));
-
-    // 3. the hosts: switch probing on, choose the probes and the login, install or update the script on the host
-    card.appendChild(h("h3", {}, "Fine-tune one host"));
-    const hostSlot = h("div", {});
-    const pick = h("select", {}, h("option", { value: "" }, "Choose a host…"), monitored.map((m) => h("option", { value: m.device_id }, `${m.name} (${m.method})`)));
-    pick.addEventListener("change", async () => {
-      clear(hostSlot);
-      if (!pick.value) return;
-      try { hostSlot.appendChild(await buildDeviceProbeCard({ id: Number(pick.value) }, "setup")); } catch (err) { toast(err.message || "Could not load", "error"); }
-    });
-    card.append(h("p", { class: "hint" }, "To set up or remove many hosts at once, use Settings → Hosts. Here you fine-tune one host (which probes, how often, how it logs in). What the probes find is on the device page, under Health."), field("Host", pick), hostSlot);
 
     // 4. prepare a host
     card.appendChild(h("h3", {}, "Prepare a host manually"));

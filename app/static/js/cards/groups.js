@@ -72,7 +72,7 @@ function bulkSection(card, groups) {
     h("option", { value: "" }, "(no group: take them out of their group)"));
   const search = h("input", { type: "search", placeholder: "Filter by name, address or group", "aria-label": "Filter the devices" });
   const onlyFree = h("input", { type: "checkbox", checked: true });
-  const list = h("div", { class: "bulk-list scroll-list" }, h("p", { class: "hint" }, "Loading devices…"));
+  const list = h("div", { class: "bulk-list scroll-list" }, h("p", { class: "hint" }));
   const count = h("span", { class: "hint" });
   const apply = h("button", { type: "button", class: "btn primary", disabled: true }, "Add to group");
   const selectShown = h("button", { type: "button", class: "btn" }, "Select all shown");

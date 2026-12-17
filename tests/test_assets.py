@@ -100,12 +100,13 @@ def test_the_page_shows_a_spinner_until_the_scripts_are_there(client):
     assert 'id="boot"' in html and "Loading Netlens" in html and html.index('id="boot"') < html.index("</body>")
     assert html.index("<style>") < html.index('src="v/9.9.9/js/app.js"')                           # its style is in the page itself, not in a file that must load first
     js = (assets.STATIC / "js" / "app.js").read_text()
-    assert 'getElementById("boot")' in js and "init().finally(hideBoot)" in js and "page-loading" in js
+    assert 'getElementById("boot")' in js and "init().finally(hideBoot)" in js
 
 
-def test_a_page_script_loading_state_is_removed_again():
+def test_changing_page_shows_no_spinner():
+    """Pages load fast: a spinner that flashes for a moment on every page change only makes the page jump. Only the first load has one."""
     js = (assets.STATIC / "js" / "app.js").read_text()
-    assert js.count("waiting.remove()") >= 2                                                       # after a successful render and after an error
+    assert "page-loading" not in js and "page-loading" not in (assets.STATIC / "css" / "features.css").read_text()
 
 
 def test_stylesheets_do_not_block_the_first_paint():

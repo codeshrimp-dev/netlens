@@ -13,7 +13,7 @@ export async function render(container) {
   clear(container);
   const board = boardPage("vulns", "Vulnerabilities", [["main", "Vulnerabilities"]], "*", isAdmin);
   container.append(pageHead("Vulnerabilities", "What your vulnerability scanner found on the devices of this network, the most serious first.", board.button()));
-  const body = h("div", {}, h("p", { class: "hint" }, "Loading…"));
+  const body = h("div", {}, h("p", { class: "hint" }));
   container.append(body);
   const hint = (name) => (new RegExp(`[?&]${name}=([a-z0-9]+)`).exec(location.hash) || [])[1] || "";          // "#/vulnerabilities?severity=critical" or "?exploited=1"
   let sev = ["critical", "high", "medium", "low"].includes(hint("severity")) ? hint("severity") : "", q = "", all = false;

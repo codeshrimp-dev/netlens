@@ -99,7 +99,7 @@ function systemRows(sys, data) {
 export async function render(container) {
   focused = false;
   let destroyed = false;
-  const body = h("div", {}, h("p", { class: "hint" }, "Loading..."));
+  const body = h("div", {}, h("p", { class: "hint" }));
   container.append(pageHead("Storage", "Your storage systems: pools, volumes, disks and who uses what. It comes from a storage plugin (Plugin store)."), body);
 
   let showProblems = () => {};

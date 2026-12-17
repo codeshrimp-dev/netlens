@@ -93,7 +93,7 @@ function fillMapCard(card, cfg) {
 export async function buildMapCard() {
   const card = h("div", { class: "card" });
   card.appendChild(h("h2", {}, "Map"));
-  card.appendChild(h("p", { class: "hint" }, "Loading..."));
+  card.appendChild(h("p", { class: "hint" }));
   try {
     fillMapCard(card, await get("/api/map/settings"));
   } catch (err) {

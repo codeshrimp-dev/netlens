@@ -282,7 +282,7 @@ export async function render(container) {
 
   function draw() { keepDrafts(page, () => { drawInternet(); drawIperf(); drawHistory(); if (!browserRunning && !sections.browser.firstChild) drawBrowser(); }); }      // a host or port being typed survives the redraw
 
-  sections.internet.append(h("p", { class: "hint" }, "Loading…"));
+  sections.internet.append(h("p", { class: "hint" }));
   await load();
   if (!browserRunning && !sections.browser.firstChild) drawBrowser();
   return () => { disposed = true; clearTimeout(pollTimer); };

@@ -48,10 +48,9 @@ export function isProbeBusy() {
   return [...document.querySelectorAll(".probe-card")].some((c) => c.dataset.dirty === "1" || c.dataset.working === "1" || (c.contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)));
 }
 
-// mode "health": what the probes found (device page, Health). mode "setup": the settings and the install of the probe on the host (Settings → Host probes).
-export async function buildDeviceProbeCard(device, mode = "health") {
-  const setup = mode === "setup";
-  if (!setup && !isHost(device)) {                       // a phone, a camera or a switch is not a host to log in to: the card only shows when probes already ran there
+// What the probes found on this host (device page, Health), and its probe settings. Putting the probe on the host is part of the health monitoring set-up.
+export async function buildDeviceProbeCard(device) {
+  if (!isHost(device)) {                       // a phone, a camera or a switch is not a host to log in to: the card only shows when probes already ran there
     try {
       const had = await get(`/api/devices/${device.id}/hostprobe`);
       if (!(had.installed_version || had.monitor_user || (had.snapshots || []).length)) return null;
@@ -59,7 +58,7 @@ export async function buildDeviceProbeCard(device, mode = "health") {
       return null;
     }
   }
-  const card = h("div", { class: setup ? "probe-card" : "card admin-only probe-card" });
+  const card = h("div", { class: "card admin-only probe-card" });
   for (const ev of ["input", "change"]) card.addEventListener(ev, () => { card.dataset.dirty = "1"; });
   let info = null;
   let open = "diagnosis";
@@ -121,7 +120,7 @@ export async function buildDeviceProbeCard(device, mode = "health") {
   }
 
   async function probeView(name) {
-    const box = h("div", {}, h("p", { class: "hint" }, "Loading…"));
+    const box = h("div", {}, h("p", { class: "hint" }));
     try {
       const r = await get(`/api/devices/${device.id}/hostprobe/${name}`);
       box.replaceChildren();
@@ -141,45 +140,12 @@ export async function buildDeviceProbeCard(device, mode = "health") {
     return box;
   }
 
-  // Put the probe on the host, or update or remove it, with an administrator login that is used once and not stored
-  function installBox() {
-    const label = info.installed_version ? (info.update_available ? `The script on the host is version ${info.installed_version}; this Netlens has ${info.script_version}. Update it.` : `The script on the host is up to date (version ${info.installed_version}).`) : "Install the probe on the host so that it can run nothing else (recommended), or let Netlens send the script each time.";
-    const box = h("details", { class: "limits-box" }, h("summary", {}, info.update_available ? "Install or update on the host ⚠" : "Install or update on the host"));
-    const user = h("input", { type: "text", placeholder: "administrator account", autocomplete: "off", value: info.monitor_user || "" });
-    const pass = h("input", { type: "password", placeholder: "password (also used for sudo)", autocomplete: "new-password" });
-    const key = h("textarea", { rows: 3, placeholder: "or a private key (optional)", class: "mono" });
-    const sshd = h("input", { type: "checkbox" });
-    const out = h("div", {});
-    async function go(action) {
-      card.dataset.working = "1";
-      out.replaceChildren(h("p", { class: "hint" }, action === "check" ? "Checking…" : "Working… (a few seconds)"));
-      try {
-        const r = await post(`/api/devices/${device.id}/hostprobe/install`, { action, username: user.value, password: pass.value, private_key: key.value, enable_sshd: sshd.checked });
-        pass.value = ""; key.value = "";
-        out.replaceChildren(...[h("ul", { class: "plain" }, r.log.map((l) => h("li", { class: l.startsWith("Error") ? "error" : "" }, l))),
-          r.error ? h("p", { class: "error" }, r.error) : null,
-          r.verified ? h("p", { class: r.verified.ok ? "hint" : "error" }, r.verified.ok ? `Verified: Netlens logged in as the probe account with a one-time certificate and ran a probe (script version ${r.verified.script_version}).` : `The install worked but the check failed: ${r.verified.error}`) : null,
-          r.created_ca ? h("p", { class: "hint" }, "The Netlens certificate authority was created for this.") : null].filter(Boolean));
-        if (r.probes) info = r;                                   // keep the log on screen: no redraw
-      } catch (err) { out.replaceChildren(h("p", { class: "error" }, err.message || "Failed")); }
-      finally { card.dataset.working = "0"; card.dataset.dirty = "0"; }
-    }
-    const buttons = [["check", "Check (changes nothing)", ""], ["install", info.installed_version ? "Install / update" : "Install", " primary"], ["remove", "Remove from the host", " danger"]];
-    box.append(h("p", { class: "hint" }, label), h("p", { class: "hint" }, "Needs an administrator login on the host once. It is used for this action only: never stored, never logged. Netlens backs up and tests the SSH server configuration before it takes effect, and puts the old one back if the test fails."),
-      h("div", { class: "field" }, h("label", {}, "Administrator account"), user), h("div", { class: "field" }, h("label", {}, "Password"), pass), h("div", { class: "field" }, h("label", {}, "Private key"), key),
-      h("div", { class: "field" }, h("label", { class: "check-row" }, sshd, " Windows: also install the OpenSSH server if it is missing"), h("p", { class: "hint" }, "The locked-down probe needs it. Netlens then lets only the probe account sign in (with one-time certificates, no passwords) and only this Netlens reach port 22. Without it, a Windows host monitored over WinRM keeps running the probes with its stored login.")),
-      h("div", { class: "form-actions" }, buttons.map(([a, t, c]) => h("button", { class: `btn${c}`, type: "button", onclick: () => { if (a === "remove" && !window.confirm("Remove the probe, its sudo rule and the Netlens CA key from the host?")) return; go(a); } }, t))), out);
-    box.open = true;
-    return box;
-  }
-
   function draw() {
     clear(card);
-    if (!setup) card.appendChild(h("h2", {}, "Host probes"));
-    if (!setup) card.appendChild(h("p", { class: "hint" }, "Information only: the probes read and report. Netlens never changes anything on the host with them. What to do about a finding is for you, or for an automation system that has the right to change things and fetches the analysis by its id."));
+    card.appendChild(h("h2", {}, "Host probes"));
+    card.appendChild(h("p", { class: "hint" }, "Information only: the probes read and report. Netlens never changes anything on the host with them. What to do about a finding is for you, or for an automation system that has the right to change things and fetches the analysis by its id."));
     if (!info.monitor || !["ssh", "winrm"].includes(info.monitor)) {
-      if (setup) card.appendChild(h("p", { class: "hint" }, "This device has no health monitoring over SSH or WinRM yet. Add it on the device page (Health): that supplies the address and the login."));
-      else card.appendChild(longHint("Read-only looks at this host (what uses the processor, memory, disk and network, which applications fail, what changed, what was scheduled, hardware and security) and an engineer that chains them into a cause. It needs health monitoring over SSH or WinRM first (the card above): that supplies the address and the login."));
+      card.appendChild(longHint("Read-only looks at this host (what uses the processor, memory, disk and network, which applications fail, what changed, what was scheduled, hardware and security) and an engineer that chains them into a cause. It needs health monitoring over SSH or WinRM first (the card above): that supplies the address and the login."));
       return;
     }
     const cfg = info.config;
@@ -196,25 +162,25 @@ export async function buildDeviceProbeCard(device, mode = "health") {
         toast("Saved", "success"); card.dataset.dirty = "0"; draw();
       } catch (err) { toast(err.message || "Could not save", "error"); }
     });
-    const settings = h("div", { class: "limits-box" }, h("p", { class: "hint" }, cfg.enabled ? "Probing is on for this host." : "Probing is off for this host."),
+    const settings = h("details", { class: "limits-box" }, h("summary", {}, "Probe settings"),
       h("div", { class: "field" }, h("label", { class: "check-row" }, on, " Look at this host now and then, and at once when a reading goes over its limit")),
       h("div", { class: "field" }, h("label", {}, "Which probes"), h("div", { class: "event-boxes" }, boxes)),
       h("div", { class: "field" }, h("label", {}, "Storage is looked at"), every, h("p", { class: "hint" }, "The other probes once a day, and at once when a reading goes over its limit (memory pressure looks at memory and applications, for example).")),
-      h("div", { class: "field" }, h("label", {}, "Log in with"), source, h("p", { class: "hint" }, "A certificate is made for each look and stops working after a few minutes; the host only has to trust the Netlens CA. Set it up under Settings → Host probes.")),
+      h("div", { class: "field" }, h("label", {}, "Log in with"), source, h("p", { class: "hint" }, "A certificate is made for each look and stops working after a few minutes; the host only has to trust the Netlens CA (Settings → Host probes).")),
       h("div", { class: "field" }, h("label", {}, "User name on the host (certificates)"), user), h("div", { class: "form-actions" }, save));
-    if (setup) { card.appendChild(settings); card.appendChild(installBox()); return; }
-    if (!cfg.enabled) { card.appendChild(h("p", { class: "hint" }, "Probing is off for this host. Turn it on under Settings → Hosts.")); return; }
+    if (!cfg.enabled) { card.append(h("p", { class: "hint" }, "Probing is off for this host."), settings); return; }
     card.appendChild(diagnosisBox());
     for (const u of info.hidden || []) card.appendChild(h("p", { class: "error" }, u.text + "."));
     const stale = Object.values(info.probes).some((p) => p.mode === "locked") && info.latest && info.latest.data && info.latest.data.script_version && info.latest.data.script_version < info.script_version;
-    if (stale) card.appendChild(h("p", { class: "hint" }, "The script installed on the host is older than this Netlens expects. Update it under Settings → Hosts."));
+    if (stale) card.appendChild(h("p", { class: "hint" }, "The script installed on the host is older than this Netlens expects. Update it with Edit under Health monitoring."));
     const tabs = h("div", { class: "btn-row" }, Object.entries(info.probes).map(([name, p]) => {
       const b = h("button", { class: `btn${open === name ? " primary" : ""}`, type: "button", title: p.error ? `Last try failed: ${p.error}` : p.taken ? `Looked ${timeAgo(p.taken)}` : "Not looked at yet" }, p.title + (p.error ? " ⚠" : ""));
       b.addEventListener("click", () => { open = open === name ? "diagnosis" : name; draw(); });
       return b;
     }));
     card.appendChild(tabs);
-    if (open !== "diagnosis") probeView(open).then((v) => card.appendChild(v));
+    if (open !== "diagnosis") probeView(open).then((v) => card.insertBefore(v, settings));
+    card.appendChild(settings);
   }
 
   try { await load(); } catch (err) { card.appendChild(h("p", { class: "error" }, err.message || "Could not load")); }

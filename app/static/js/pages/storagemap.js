@@ -108,7 +108,7 @@ const fullText = (d) => (d === null || d === undefined ? null : d === 0 ? "Full 
 export async function render(container) {
   let destroyed = false;
   let data = null;
-  const body = h("div", {}, h("p", { class: "hint" }, "Loading..."));
+  const body = h("div", {}, h("p", { class: "hint" }));
   const head = pageHead("Storage map", "Experimental. Where the data on your network lives. Sizes come from the storage and backup plugins, the health monitors and Storage inspection (host probes). Folder names are only shown to administrators and each view is recorded in the audit log. Limits: space inside a VM also counts in its host's pool, a disk two hosts mount can show twice, content is a guess from names, backups are matched per device, remote sites are not on the map yet. Turn it off in Settings → Monitoring → Storage map.");
   head.querySelector("h1").insertBefore(h("span", { class: "tag smap-exp" }, "experimental"), head.querySelector("h1 .info-tip"));
   container.append(head, body);

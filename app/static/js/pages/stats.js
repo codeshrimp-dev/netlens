@@ -332,7 +332,7 @@ export async function render(container) {
   } }, "Customize");
   const head = pageHead("Statistics", "Numbers about your network, grouped by what you want to know. The period applies to the history, scan and event groups.", picker, customize, stamp);
   const nav = h("nav", { class: "dev-tabs", role: "tablist", "aria-label": "Groups of statistics" });
-  const body = h("div", { class: "stats-body" }, h("p", { class: "hint" }, "Loading..."));
+  const body = h("div", { class: "stats-body" }, h("p", { class: "hint" }));
   container.appendChild(head);
   container.appendChild(nav);
   container.appendChild(body);

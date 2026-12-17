@@ -169,7 +169,7 @@ def test_a_windows_host_with_only_the_plain_winrm_port_open_is_monitored_on_that
     winrm.Session("192.168.1.10", 5986, True, "u", "p")                                             # https is fine
     client.put("/api/hosts/settings", json={"allow_plain_winrm": True})
     r = client.post("/api/hosts/apply", json={"device_ids": [10], "level": "probes"}).json()
-    assert r["failed"] == 1 and "Login for the basic monitoring" in r["results"][0]["error"]
+    assert r["failed"] == 1 and "no login for health monitoring" in r["results"][0]["error"]
 
 
 def test_a_host_whose_https_winrm_port_is_not_in_the_scan_is_found_by_asking_it(client, monkeypatch):
@@ -230,3 +230,68 @@ def test_choosing_a_stored_login_again_does_not_drop_a_working_https_port_back_t
         r = client.post("/api/hosts/apply", json={"device_ids": [12], "level": "basic", "credential_id": cred["id"]}).json()
         assert r["done"] == 1, r
         assert hm.get_monitor(connect(client.db), 12)["port"] == 5986
+
+
+# ----------------------------------------------------------------------------- one set-up form for one host or many
+def test_the_set_up_form_choices_reach_every_chosen_host(client):
+    """SNMP, how often and the warnings are the same choices as on the device page; a host's own management address stays."""
+    r = client.post("/api/hosts/apply", json={"device_ids": [1, 4], "level": "basic", "monitor": {"method": "snmp", "community": "s3cret", "interval_s": 300, "alerts": False}}).json()
+    assert (r["done"], r["failed"]) == (2, 0)
+    conn = connect(client.db)
+    rows = [hm.get_monitor(conn, i) for i in (1, 4)]
+    assert [(x["method"], x["interval_s"], x["alerts"], x["address"]) for x in rows] == [("snmp", 300, 0, "192.168.1.1"), ("snmp", 300, 0, "192.168.1.4")]
+    assert hm.load_secret(conn, rows[0])["community"] == "s3cret"
+    conn.execute("UPDATE host_monitors SET address = '10.0.0.1' WHERE device_id = 1")
+    conn.commit()
+    conn.close()
+    # several hosts: an address is ignored (one address cannot fit them all), each keeps its own; the community is kept when not typed again
+    r = client.post("/api/hosts/apply", json={"device_ids": [1, 4], "level": "basic", "monitor": {"method": "snmp", "address": "10.9.9.9", "interval_s": 60}}).json()
+    assert r["done"] == 2
+    conn = connect(client.db)
+    assert [hm.get_monitor(conn, i)["address"] for i in (1, 4)] == ["10.0.0.1", "192.168.1.4"]
+    assert hm.load_secret(conn, hm.get_monitor(conn, 1))["community"] == "s3cret"
+    conn.close()
+    shown = {h["name"]: h for h in client.get("/api/hosts").json()["hosts"]}
+    assert shown["h1"]["monitor"]["method"] == "snmp" and not shown["h1"]["monitor"].get("other") and shown["h1"]["monitor"]["stored"] is False
+
+
+def test_one_host_with_a_typed_login_and_its_own_address(client):
+    r = client.post("/api/hosts/apply", json={"device_ids": [1], "level": "basic", "credential_id": "",
+                                             "monitor": {"method": "ssh", "address": "10.1.1.1", "port": 2222, "username": "mon", "password": "typed-pw"}}).json()
+    assert r["done"] == 1, r
+    conn = connect(client.db)
+    row = hm.get_monitor(conn, 1)
+    assert (row["method"], row["address"], row["port"]) == ("ssh", "10.1.1.1", 2222)
+    assert hm.load_secret(conn, row)["password"] == "typed-pw"
+    conn.close()
+    assert "typed-pw" not in client.get("/api/audit?limit=50").text
+    # a stored login replaces the typed one; typing a login again unbinds the stored one
+    cred = client.post("/api/credentials", json={"name": "Monitor", "kind": "login", "username": "mon2", "password": "pw2"}).json()
+    client.post("/api/hosts/apply", json={"device_ids": [1], "level": "basic", "credential_id": cred["id"], "monitor": {"method": "ssh"}})
+    conn = connect(client.db)
+    assert hm.raw_secret(conn, hm.get_monitor(conn, 1)).get("credential_id") == cred["id"]
+    conn.close()
+    client.post("/api/hosts/apply", json={"device_ids": [1], "level": "basic", "credential_id": "", "monitor": {"method": "ssh", "username": "me", "password": "again"}})
+    conn = connect(client.db)
+    secret = hm.raw_secret(conn, hm.get_monitor(conn, 1))
+    assert not secret.get("credential_id") and secret["username"] == "me"
+    conn.close()
+
+
+def test_the_set_up_form_refuses_what_cannot_work(client):
+    assert client.post("/api/hosts/apply", json={"device_ids": [1], "level": "basic", "monitor": {"method": "telnet"}}).status_code == 422
+    assert client.post("/api/hosts/apply", json={"device_ids": [1], "level": "basic", "monitor": {"interval_s": "often"}}).status_code == 422
+    assert client.post("/api/hosts/apply", json={"device_ids": [1], "level": "basic", "monitor": ["snmp"]}).status_code == 422
+    r = client.post("/api/hosts/apply", json={"device_ids": [1], "level": "probes", "monitor": {"method": "snmp"}}).json()
+    assert r["failed"] == 1 and "not SNMP" in r["results"][0]["error"]
+    r = client.post("/api/hosts/apply", json={"device_ids": [2], "level": "basic", "monitor": {"method": "ssh"}}).json()
+    assert r["failed"] == 1 and "no login" in r["results"][0]["error"]
+    conn = connect(client.db)
+    conn.execute("INSERT INTO host_monitors (device_id, method, address, port, credential, interval_s, groups, alerts, enabled, created) VALUES (3, 'agent', '192.168.1.3', 0, '', 60, '[]', 1, 1, 'x')")
+    conn.commit()
+    conn.close()
+    r = client.post("/api/hosts/apply", json={"device_ids": [3], "level": "basic", "monitor": {"method": "ssh", "username": "a", "password": "b"}}).json()
+    assert r["failed"] == 1 and "agent" in r["results"][0]["error"]
+    conn = connect(client.db)
+    assert hm.get_monitor(conn, 3)["method"] == "agent"
+    conn.close()

@@ -43,7 +43,7 @@ export async function buildDeviceUptimeCard(deviceId) {
     }
   }
 
-  card.append(h("h2", {}, "Uptime"), h("p", { class: "hint" }, "Loading..."));
+  card.append(h("h2", {}, "Uptime"), h("p", { class: "hint" }));
   await draw();
   return card;
 }

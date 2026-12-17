@@ -187,7 +187,7 @@ export async function buildPortMapCard(device) {
     const portInput = h("input", { name: "port", type: "text", placeholder: "Port (for example 5)", list: `pm-ports-${device.id}`, value: selected || "", maxlength: "60" });
     const choices = h("datalist", { id: `pm-ports-${device.id}` });
     for (const p of data.ports) choices.appendChild(h("option", { value: p.port }, p.name || ""));
-    const pick = h("select", { name: "device" }, h("option", { value: "" }, "Loading devices…"));
+    const pick = h("select", { name: "device" }, h("option", { value: "" }));
     const err = h("p", { class: "error" }, "");
     const btn = h("button", { class: "btn", type: "submit" }, "Connect");
     form.appendChild(h("div", { class: "pm-row" }, portInput, choices, pick, btn));

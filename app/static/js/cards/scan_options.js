@@ -22,7 +22,7 @@ const gentleSet = (csv) => new Set(String(csv || "").split(",").filter(Boolean))
 export async function buildScanOptionsCard() {
   const card = h("div", { class: "card", id: "nmap-settings" });
   card.appendChild(h("h2", {}, "Scan performance (nmap)"));
-  card.appendChild(h("p", { class: "hint" }, "Loading..."));
+  card.appendChild(h("p", { class: "hint" }));
 
   async function load() {
     clear(card);
