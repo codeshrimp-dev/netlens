@@ -1,0 +1,25 @@
+{
+  "id": "loki",
+  "name": "Grafana Loki",
+  "kind": "logs",
+  "category": "logs",
+  "description": "Reads device log lines that a Grafana Loki already holds (from Promtail, Grafana Alloy, Vector or a syslog receiver), so they can be searched in Netlens next to the syslog it receives, on the device pages and by Ask. Read-only: only GET requests to /loki/api/v1. Every minute it reads the lines since the last call; a new source starts with the last hour.",
+  "author": "Netlens",
+  "homepage": "https://github.com/codeshrimp-dev/netlens/tree/main/plugins/loki",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "supports": [
+    "Grafana Loki 3.5 (tested)",
+    "Grafana Cloud Logs (user number and access policy token)"
+  ],
+  "releases": [
+    {
+      "version": "1.0.0",
+      "download_url": "https://github.com/codeshrimp-dev/netlens/releases/download/plugin-loki-v1.0.0/loki.zip",
+      "sha256": "4d5003b43ced30f49c6e6ccec4f18845bb4e546a1b2217c24dd947deda47a5cc",
+      "api_version": 1,
+      "min_netlens": "0.5.10",
+      "released": "2026-12-17",
+      "changelog": "First release. Reads the device log lines this log server already holds, so they are searched in Netlens next to the syslog it receives. Needs Netlens 0.5.10 or newer."
+    }
+  ]
+}

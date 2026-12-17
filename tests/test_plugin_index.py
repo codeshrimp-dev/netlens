@@ -467,6 +467,15 @@ def test_category_comes_from_the_entry_or_the_default_of_its_kind():
     assert skipped == 0 and {e["id"]: e["category"] for e in entries} == {"aa": "dns", "bb": "storage", "cc": "proxy"}
 
 
+def test_every_plugin_kind_can_be_listed_in_the_store():
+    from app.plugins.contract import KINDS
+
+    r = publish(Server(), "1.0.0")
+    entries, skipped = parse_index(index_doc(*[entry(f"k-{k}", kind=k, releases=[r]) for k in KINDS]))
+    assert skipped == 0 and {e["kind"] for e in entries} == set(KINDS)
+    assert [e["category"] for e in entries if e["kind"] == "logs"] == ["logs"]
+
+
 def test_api_lists_categories_and_installed_plugins_get_theirs(client):
     s = client.server
     r1 = publish(s, "1.0.0", level="verified")

@@ -1,0 +1,16 @@
+{
+  "id": "opensearch",
+  "reviews": [
+    {
+      "version": "1.0.0",
+      "sha256": "9b626ffdb6d7087b3ca339b325db23574e9fad57247ab2def38b6ca736c8fc2a",
+      "level": "verified",
+      "reviewer": "Gatlarf",
+      "date": "2026-12-17",
+      "tested_on": [
+        "OpenSearch 2.19 with its security plugin in a lab, as admin and as a user that may only read the log indices; pinned certificate fingerprint; a wrong password gives a clear login error"
+      ],
+      "notes": "Written with the assistant Claude. Read-only: it only reads and searches, never writes to the log server. Tested on the real product in a lab; fixes found there are in this version."
+    }
+  ]
+}

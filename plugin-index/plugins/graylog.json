@@ -1,0 +1,25 @@
+{
+  "id": "graylog",
+  "name": "Graylog",
+  "kind": "logs",
+  "category": "logs",
+  "description": "Reads device log lines that a Graylog (4.0 or newer) already holds, so they can be searched in Netlens next to the syslog it receives, on the device pages and by Ask. Read-only: it uses Graylog's message export. Every minute it reads the lines since the last call; a new source starts with the last hour.",
+  "author": "Netlens",
+  "homepage": "https://github.com/codeshrimp-dev/netlens/tree/main/plugins/graylog",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "supports": [
+    "Graylog 7.2 with Data Node (tested)",
+    "Graylog 4.0 to 6.x (not yet tested)"
+  ],
+  "releases": [
+    {
+      "version": "1.0.0",
+      "download_url": "https://github.com/codeshrimp-dev/netlens/releases/download/plugin-graylog-v1.0.0/graylog.zip",
+      "sha256": "e08b92de6ece60b6e935ae5858761b471efbd6e017edef733c69405cd65862e3",
+      "api_version": 1,
+      "min_netlens": "0.5.10",
+      "released": "2026-12-17",
+      "changelog": "First release. Reads the device log lines this log server already holds, so they are searched in Netlens next to the syslog it receives. Needs Netlens 0.5.10 or newer."
+    }
+  ]
+}

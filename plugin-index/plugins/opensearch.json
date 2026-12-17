@@ -1,0 +1,25 @@
+{
+  "id": "opensearch",
+  "name": "Elasticsearch / OpenSearch",
+  "kind": "logs",
+  "category": "logs",
+  "description": "Reads device log lines that an Elasticsearch or OpenSearch already holds (Elastic Agent or Filebeat syslog, Logstash, Fluent Bit, Vector), so they can be searched in Netlens next to the syslog it receives, on the device pages and by Ask. Read-only: it only searches. Every minute it reads the lines since the last call; a new source starts with the last hour.",
+  "author": "Netlens",
+  "homepage": "https://github.com/codeshrimp-dev/netlens/tree/main/plugins/opensearch",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "supports": [
+    "OpenSearch 2.19 with the security plugin (tested, also with a read-only user)",
+    "Elasticsearch 8 (not yet tested)"
+  ],
+  "releases": [
+    {
+      "version": "1.0.0",
+      "download_url": "https://github.com/codeshrimp-dev/netlens/releases/download/plugin-opensearch-v1.0.0/opensearch.zip",
+      "sha256": "9b626ffdb6d7087b3ca339b325db23574e9fad57247ab2def38b6ca736c8fc2a",
+      "api_version": 1,
+      "min_netlens": "0.5.10",
+      "released": "2026-12-17",
+      "changelog": "First release. Reads the device log lines this log server already holds, so they are searched in Netlens next to the syslog it receives. Needs Netlens 0.5.10 or newer."
+    }
+  ]
+}

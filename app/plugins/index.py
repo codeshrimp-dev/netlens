@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from app.db import get_setting, set_setting, utcnow
+from app.plugins.contract import KINDS
 from app.plugins.categories import category_of
 from app.plugins.contract import API_VERSION, ID_RE, RESERVED_IDS, VERSION_RE
 from app.plugins.registry import MAX_ZIP_BYTES
@@ -121,7 +122,7 @@ def parse_index(data: Any, official: bool = False) -> tuple[list[dict], int]:
             skipped += 1
             continue
         kind = raw.get("kind")
-        if kind not in ("hypervisor", "topology", "dns", "proxy", "backup", "inventory", "vulnerability", "storage", "metrics") or not _text(raw.get("name"), 60):
+        if kind not in KINDS or not _text(raw.get("name"), 60):
             skipped += 1
             continue
         builtin = bool(raw.get("builtin"))

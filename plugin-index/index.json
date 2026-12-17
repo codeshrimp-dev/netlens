@@ -859,6 +859,40 @@
    ]
   },
   {
+   "id": "graylog",
+   "name": "Graylog",
+   "kind": "logs",
+   "category": "logs",
+   "description": "Reads device log lines that a Graylog (4.0 or newer) already holds, so they can be searched in Netlens next to the syslog it receives, on the device pages and by Ask. Read-only: it uses Graylog's message export. Every minute it reads the lines since the last call; a new source starts with the last hour.",
+   "author": "Netlens",
+   "homepage": "https://github.com/codeshrimp-dev/netlens/tree/main/plugins/graylog",
+   "license": "PolyForm-Noncommercial-1.0.0",
+   "supports": [
+    "Graylog 7.2 with Data Node (tested)",
+    "Graylog 4.0 to 6.x (not yet tested)"
+   ],
+   "releases": [
+    {
+     "version": "1.0.0",
+     "download_url": "https://github.com/codeshrimp-dev/netlens/releases/download/plugin-graylog-v1.0.0/graylog.zip",
+     "sha256": "e08b92de6ece60b6e935ae5858761b471efbd6e017edef733c69405cd65862e3",
+     "api_version": 1,
+     "min_netlens": "0.5.10",
+     "released": "2026-12-17",
+     "changelog": "First release. Reads the device log lines this log server already holds, so they are searched in Netlens next to the syslog it receives. Needs Netlens 0.5.10 or newer.",
+     "review": {
+      "level": "verified",
+      "reviewer": "Gatlarf",
+      "date": "2026-12-17",
+      "tested_on": [
+       "Graylog 7.2.3 with Data Node in a lab: access token and user/password, stream plus query, line limit, the next read resumed without repeats, facility names and RFC 3164 program names read"
+      ],
+      "notes": "Written with the assistant Claude. Read-only: it only reads and searches, never writes to the log server. Tested on the real product in a lab; fixes found there are in this version."
+     }
+    }
+   ]
+  },
+  {
    "id": "greenbone",
    "name": "Greenbone (OpenVAS)",
    "kind": "vulnerability",
@@ -1538,6 +1572,40 @@
        "LibreNMS 26.9.1 (Docker): two SNMP devices (Linux snmpd), ports with MAC addresses, ARP table, API token, a wrong token"
       ],
       "notes": "Written and lab-tested on 2026-10-16 with the assistant Claude, confirmed by the maintainer. Read-only (GET). Not verified because the LLDP link and forwarding-table (FDB) rows were inserted into the database by hand: the lab has no managed switch, so switch-port placement of clients has not been seen on real data."
+     }
+    }
+   ]
+  },
+  {
+   "id": "loki",
+   "name": "Grafana Loki",
+   "kind": "logs",
+   "category": "logs",
+   "description": "Reads device log lines that a Grafana Loki already holds (from Promtail, Grafana Alloy, Vector or a syslog receiver), so they can be searched in Netlens next to the syslog it receives, on the device pages and by Ask. Read-only: only GET requests to /loki/api/v1. Every minute it reads the lines since the last call; a new source starts with the last hour.",
+   "author": "Netlens",
+   "homepage": "https://github.com/codeshrimp-dev/netlens/tree/main/plugins/loki",
+   "license": "PolyForm-Noncommercial-1.0.0",
+   "supports": [
+    "Grafana Loki 3.5 (tested)",
+    "Grafana Cloud Logs (user number and access policy token)"
+   ],
+   "releases": [
+    {
+     "version": "1.0.0",
+     "download_url": "https://github.com/codeshrimp-dev/netlens/releases/download/plugin-loki-v1.0.0/loki.zip",
+     "sha256": "4d5003b43ced30f49c6e6ccec4f18845bb4e546a1b2217c24dd947deda47a5cc",
+     "api_version": 1,
+     "min_netlens": "0.5.10",
+     "released": "2026-12-17",
+     "changelog": "First release. Reads the device log lines this log server already holds, so they are searched in Netlens next to the syslog it receives. Needs Netlens 0.5.10 or newer.",
+     "review": {
+      "level": "verified",
+      "reviewer": "Gatlarf",
+      "date": "2026-12-17",
+      "tested_on": [
+       "Grafana Loki 3.5 in a lab: stream labels mapped to hosts, raw syslog lines parsed, the next read resumed from the cursor without repeats"
+      ],
+      "notes": "Written with the assistant Claude. Read-only: it only reads and searches, never writes to the log server. Tested on the real product in a lab; fixes found there are in this version."
      }
     }
    ]
@@ -2236,6 +2304,40 @@
        "OpenMediaVault 8.5.12 (Debian 13) with openmediavault-compose 8.2.3: login with right and wrong password, system information, network cards and the Docker container list (35 containers)"
       ],
       "notes": "Written and lab-tested on 2026-10-23 with the assistant Claude, confirmed by the maintainer. Read-only. The openmediavault-kvm part (virtual machines) is tested against a simulator only; OpenMediaVault 6 and 7 were not run."
+     }
+    }
+   ]
+  },
+  {
+   "id": "opensearch",
+   "name": "Elasticsearch / OpenSearch",
+   "kind": "logs",
+   "category": "logs",
+   "description": "Reads device log lines that an Elasticsearch or OpenSearch already holds (Elastic Agent or Filebeat syslog, Logstash, Fluent Bit, Vector), so they can be searched in Netlens next to the syslog it receives, on the device pages and by Ask. Read-only: it only searches. Every minute it reads the lines since the last call; a new source starts with the last hour.",
+   "author": "Netlens",
+   "homepage": "https://github.com/codeshrimp-dev/netlens/tree/main/plugins/opensearch",
+   "license": "PolyForm-Noncommercial-1.0.0",
+   "supports": [
+    "OpenSearch 2.19 with the security plugin (tested, also with a read-only user)",
+    "Elasticsearch 8 (not yet tested)"
+   ],
+   "releases": [
+    {
+     "version": "1.0.0",
+     "download_url": "https://github.com/codeshrimp-dev/netlens/releases/download/plugin-opensearch-v1.0.0/opensearch.zip",
+     "sha256": "9b626ffdb6d7087b3ca339b325db23574e9fad57247ab2def38b6ca736c8fc2a",
+     "api_version": 1,
+     "min_netlens": "0.5.10",
+     "released": "2026-12-17",
+     "changelog": "First release. Reads the device log lines this log server already holds, so they are searched in Netlens next to the syslog it receives. Needs Netlens 0.5.10 or newer.",
+     "review": {
+      "level": "verified",
+      "reviewer": "Gatlarf",
+      "date": "2026-12-17",
+      "tested_on": [
+       "OpenSearch 2.19 with its security plugin in a lab, as admin and as a user that may only read the log indices; pinned certificate fingerprint; a wrong password gives a clear login error"
+      ],
+      "notes": "Written with the assistant Claude. Read-only: it only reads and searches, never writes to the log server. Tested on the real product in a lab; fixes found there are in this version."
      }
     }
    ]

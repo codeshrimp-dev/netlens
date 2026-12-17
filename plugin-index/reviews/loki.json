@@ -1,0 +1,16 @@
+{
+  "id": "loki",
+  "reviews": [
+    {
+      "version": "1.0.0",
+      "sha256": "4d5003b43ced30f49c6e6ccec4f18845bb4e546a1b2217c24dd947deda47a5cc",
+      "level": "verified",
+      "reviewer": "Gatlarf",
+      "date": "2026-12-17",
+      "tested_on": [
+        "Grafana Loki 3.5 in a lab: stream labels mapped to hosts, raw syslog lines parsed, the next read resumed from the cursor without repeats"
+      ],
+      "notes": "Written with the assistant Claude. Read-only: it only reads and searches, never writes to the log server. Tested on the real product in a lab; fixes found there are in this version."
+    }
+  ]
+}
