@@ -21,6 +21,7 @@ import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from app import db
 from app.db import get_setting, set_setting
 
 SETTINGS_KEY = "patches.settings"
@@ -146,8 +147,9 @@ def _upsert(conn: sqlite3.Connection, device_id: int, source: str, row: dict[str
     }
     cols.update({k: v for k, v in row.items() if k in cols and k != "security_since"})
     names = ", ".join(cols)
-    conn.execute(f"INSERT OR REPLACE INTO patch_status (device_id, source, {names}) VALUES (?, ?, {', '.join('?' * len(cols))})",    # noqa: S608 - fixed column names
-                 (device_id, source, *cols.values()))
+    updates = ", ".join(f"{k} = excluded.{k}" for k in cols)
+    conn.execute(f"INSERT INTO patch_status (device_id, source, {names}) VALUES (?, ?, {', '.join('?' * len(cols))}) "        # noqa: S608 - fixed column names
+                 f"ON CONFLICT (device_id, source) DO UPDATE SET {updates}", (device_id, source, *cols.values()))
 
 
 def record_probe(conn: sqlite3.Connection, device_id: int, data: dict[str, Any], now: datetime | None = None) -> None:
@@ -303,7 +305,7 @@ def attention(conn: sqlite3.Connection, now: datetime | None = None) -> list[dic
     """For the dashboard's "needs attention": one line per host with something serious; many hosts with the same problem become one line."""
     try:
         data = overview(conn, now)
-    except sqlite3.Error:
+    except db.Error:
         return []
     out: list[dict[str, Any]] = []
     serious = [(h, i) for h in data["hosts"] for i in h["issues"][:1] if i["level"] in ("bad", "warn")]
@@ -327,7 +329,7 @@ def attention(conn: sqlite3.Connection, now: datetime | None = None) -> list[dic
 def has_data(conn: sqlite3.Connection) -> bool:
     try:
         return conn.execute("SELECT 1 FROM patch_status LIMIT 1").fetchone() is not None
-    except sqlite3.Error:
+    except db.Error:
         return False
 
 

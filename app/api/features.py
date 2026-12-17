@@ -22,6 +22,7 @@ FEATURES = {
     "dns": ("dns", None),
     "remote_sites": (None, "probes"),
     "storagemap": (None, None),                                # worked out below from the other sources
+    "updates": (None, None),                                   # worked out below: a host probe or a metrics plugin reported updates
 }
 
 
