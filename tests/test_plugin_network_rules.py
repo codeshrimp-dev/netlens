@@ -31,7 +31,10 @@ def test_a_plugin_version_that_uses_the_helper_is_released_for_a_netlens_that_ha
         if "netlens_http" not in (folder / "plugin.py").read_text():
             continue
         version = json.loads((folder / "plugin.json").read_text())["version"]
-        entry = json.loads((ROOT / "plugin-index" / "plugins" / f"{folder.name}.json").read_text())
+        listed = ROOT / "plugin-index" / "plugins" / f"{folder.name}.json"
+        if not listed.exists():
+            continue                                  # a new plugin not yet in the store: it is checked when it is released
+        entry = json.loads(listed.read_text())
         release = next((r for r in entry["releases"] if r["version"] == version), None)
         newest = max((tuple(int(x) for x in r["version"].split(".")) for r in entry["releases"]), default=(0,))
         if release is None and tuple(int(x) for x in version.split(".")) > newest:

@@ -62,6 +62,7 @@ Plugins that are **not built into Netlens**. They are installed from *Settings â
 | [`greenbone/`](greenbone/README.md) | Greenbone (OpenVAS) | the findings of the scanner per host: severity, CVE numbers, score, port, advice (a `vulnerability` plugin) | tested on a real Greenbone Community 22.7 (GMP over TLS; one host scanned, no CVE references in that scan) |
 | [`nessus/`](nessus/README.md) | Tenable Nessus | the findings of the latest completed scans per host (a `vulnerability` plugin) | written from the API documentation, **not yet tested on a real Nessus** |
 | [`insightvm/`](insightvm/README.md) | Rapid7 InsightVM | the vulnerabilities of the assets per host (a `vulnerability` plugin) | written from the API documentation, **not yet tested on a real console** |
+| [`wazuh/`](wazuh/README.md) | Wazuh | the vulnerabilities in the installed software of the Wazuh agents per host (a `vulnerability` plugin) | tested against a real Wazuh 4.14.11 |
 
 Omada, UniFi and SNMP are `topology` plugins: they tell Netlens which switch or access point every device is connected to, and which device hangs
 below which, so the hierarchy and the map show the real network position. They only read.

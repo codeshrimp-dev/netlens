@@ -1,0 +1,123 @@
+{
+  "id": "wazuh",
+  "name": "Wazuh",
+  "version": "1.0.0",
+  "api_version": 1,
+  "kind": "vulnerability",
+  "author": "Netlens",
+  "description": "Shows the vulnerabilities Wazuh found in the installed software of its agents (Linux, Windows and macOS): per host the CVE, the package and version, the severity and score, and the version that fixes it. Netlens matches each host to a device by address, marks the CVEs that are known to be exploited, warns about new critical ones and lists the devices at risk. Read-only: it only searches the Wazuh indexer and reads the agent list.",
+  "timeout": 300,
+  "diagnose": true,
+  "info": {
+    "title": "Read-only users for Netlens",
+    "text": "Wazuh 4.8 or newer. Two read-only logins are needed. Indexer (port 9200, holds the findings): in the Wazuh dashboard, Indexer management > Security, make a role with cluster permission 'cluster_composite_ops_ro' and the action group 'read' on the index wazuh-states-vulnerabilities-*, and an internal user mapped to it. Server API (port 55000, gives each agent's address): Server management > Security > Users, make a user with the built-in role 'readonly'. Wazuh makes its own certificates: fill in their SHA-256 fingerprints, so Netlens trusts exactly those."
+  },
+  "config": [
+    {
+      "key": "indexer_url",
+      "type": "text",
+      "label": "Indexer address",
+      "placeholder": "https://192.168.0.70:9200",
+      "required": true,
+      "help": "The Wazuh indexer (OpenSearch), port 9200 unless changed."
+    },
+    {
+      "key": "indexer_username",
+      "type": "text",
+      "label": "Indexer user",
+      "required": true
+    },
+    {
+      "key": "indexer_password",
+      "type": "password",
+      "label": "Indexer password",
+      "required": true
+    },
+    {
+      "key": "api_url",
+      "type": "text",
+      "label": "Server API address",
+      "placeholder": "https://192.168.0.70:55000",
+      "help": "The Wazuh server API, port 55000. Needed to know each agent's address; without it no finding can be matched to a device."
+    },
+    {
+      "key": "api_username",
+      "type": "text",
+      "label": "API user"
+    },
+    {
+      "key": "api_password",
+      "type": "password",
+      "label": "API password"
+    },
+    {
+      "key": "min_severity",
+      "type": "select",
+      "label": "Report",
+      "default": "medium",
+      "section": "What to read",
+      "options": [
+        {
+          "value": "low",
+          "label": "Low and up"
+        },
+        {
+          "value": "medium",
+          "label": "Medium and up (medium, high, critical)"
+        },
+        {
+          "value": "high",
+          "label": "High and up"
+        },
+        {
+          "value": "critical",
+          "label": "Critical only"
+        }
+      ]
+    },
+    {
+      "key": "max_findings",
+      "type": "number",
+      "label": "Maximum findings",
+      "default": 5000,
+      "min": 100,
+      "max": 20000,
+      "section": "What to read",
+      "help": "The most serious first."
+    },
+    {
+      "key": "indexer_fingerprint",
+      "type": "text",
+      "label": "Indexer certificate fingerprint",
+      "placeholder": "B7:5B:65:5B:...",
+      "section": "Security",
+      "help": "SHA-256 fingerprint of the indexer's certificate. When filled in, exactly that certificate is trusted."
+    },
+    {
+      "key": "api_fingerprint",
+      "type": "text",
+      "label": "API certificate fingerprint",
+      "placeholder": "B7:5B:65:5B:...",
+      "section": "Security",
+      "help": "SHA-256 fingerprint of the server API's certificate."
+    },
+    {
+      "key": "verify_tls",
+      "type": "bool",
+      "label": "Verify TLS certificate",
+      "default": true,
+      "section": "Security",
+      "help": "Turn off for a self-signed certificate. Better: fill in the fingerprints."
+    },
+    {
+      "key": "allow_http",
+      "type": "bool",
+      "label": "Allow plain http",
+      "default": false,
+      "section": "Security",
+      "help": "Off: an address that starts with http:// is refused, because the logins would cross the network unencrypted."
+    }
+  ],
+  "dashboard": [],
+  "homepage": "https://wazuh.com/"
+}
