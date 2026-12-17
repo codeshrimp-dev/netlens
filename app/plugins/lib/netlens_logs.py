@@ -65,7 +65,7 @@ class Cursor:
 
 def line_id(*parts: Any) -> str:
     """An id for a line that has none of its own (Loki): a hash of what makes it unique."""
-    return hashlib.sha1("\x1f".join(str(p) for p in parts).encode("utf-8", "replace")).hexdigest()[:20]
+    return hashlib.sha1("\x1f".join(str(p) for p in parts).encode("utf-8", "replace"), usedforsecurity=False).hexdigest()[:20]
 
 
 def max_lines(config: dict, default: int = 2000) -> int:
