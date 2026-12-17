@@ -3,7 +3,7 @@
 The lines live in a third SQLite file, `logs.db`, next to the main database (like `metrics.db`), so a chatty network never makes
 the main database or its backups big: logs are left out of backups. A full-text index (SQLite FTS5) makes a search over millions
 of lines quick. Two limits keep the file in check, whichever is reached first: the number of days to keep and the size of the
-file; the oldest lines go first. Both are settings (Settings -> Device logs, `POLICY_KEY` in the main database).
+file; the oldest lines go first. Both are settings (Settings -> Syslog, `POLICY_KEY` in the main database).
 
 What a user types in the search box is never handed to FTS as it is: `parse_query` turns it into quoted terms, so a stray quote,
 bracket or keyword can not cause a syntax error or reach the index's own query language.

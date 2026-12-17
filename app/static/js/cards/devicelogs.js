@@ -155,7 +155,7 @@ export function buildDeviceLogsPanel(opts = {}) {
     if (status && !status.stats.lines) {
       if (opts.deviceId != null) return "This device has not sent any syslog lines.";
       return isAdmin()
-        ? h("span", {}, "No device logs yet. Switch on syslog under ", h("a", { href: "#/settings/inbound" }, "Settings → Device messages"), " and point your devices at this Netlens.")
+        ? h("span", {}, "No device logs yet. Switch on syslog under ", h("a", { href: "#/settings/syslog" }, "Settings → Syslog"), " and point your devices at this Netlens.")
         : "No device logs yet.";
     }
     return "No lines in this time range.";

@@ -195,7 +195,7 @@ def t_device_logs(conn, args, now=None) -> dict:
 
     store = logstore.for_conn(conn)
     if store is None or not store.exists():
-        return {"error": "No device logs are kept: switch on syslog under Settings → Device messages and point the devices at Netlens."}
+        return {"error": "No device logs are kept: switch on syslog under Settings → Syslog and point the devices at Netlens."}
     hours = max(1, min(int(args.get("hours") or 24), 24 * 90))
     until = int((now or datetime.now(UTC)).timestamp() * 1000)
     filters: dict[str, Any] = {"q": str(args.get("text") or "")[:200], "since": until - hours * 3600_000, "until": until}

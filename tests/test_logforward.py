@@ -308,7 +308,7 @@ def test_a_server_that_takes_nothing_for_ten_minutes_needs_attention(main_db):
     now = int(time.time() * 1000)
     assert dashboard._logforward_attention(c, now + 60_000) == []                 # a minute late is not a problem yet
     items = dashboard._logforward_attention(c, now + 700_000)
-    assert items == [{"level": "warn", "text": "Device syslog is not reaching SIEM: 2 lines waiting", "href": "#/settings/devicelogs", "snooze": "logforward:t"}]
+    assert items == [{"level": "warn", "text": "Device syslog is not reaching SIEM: 2 lines waiting", "href": "#/settings/syslog", "snooze": "logforward:t"}]
 
 
 def test_operators_see_whether_passing_on_works_but_not_the_error_text(main_db):

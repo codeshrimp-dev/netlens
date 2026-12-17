@@ -239,7 +239,7 @@ def _logforward_attention(conn: sqlite3.Connection, now_ms: int | None = None) -
         if oldest and now_ms - oldest > 600_000:
             waiting = store.outbox_count(d["id"])
             out.append({"level": "warn", "text": f"Device syslog is not reaching {d['name'] or d['host']}: {waiting:,} line{'s' if waiting != 1 else ''} waiting",
-                        "href": "#/settings/devicelogs", "snooze": f"logforward:{d['id']}"})
+                        "href": "#/settings/syslog", "snooze": f"logforward:{d['id']}"})
     return out
 
 

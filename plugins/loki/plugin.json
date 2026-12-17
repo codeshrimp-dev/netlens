@@ -10,7 +10,7 @@
   "timeout": 120,
   "info": {
     "title": "What it reads",
-    "text": "Only the lines that match the query. Lines are matched to devices by the IP address or name in their host label (or in the line itself, when Loki stores the syslog line as it came). Use a read-only token or user. The lines are kept under Settings → Device logs, with the same limits as received syslog."
+    "text": "Only the lines that match the query. Lines are matched to devices by the IP address or name in their host label (or in the line itself, when Loki stores the syslog line as it came). Use a read-only token or user. The lines are kept under Settings → Syslog, with the same limits as received syslog."
   },
   "config": [
     {

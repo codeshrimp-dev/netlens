@@ -26,8 +26,8 @@ import { buildIpv6Card } from "../cards/ipv6.js";
 import { buildEscalationCard } from "../cards/escalation.js";
 import { buildSsoCard } from "../cards/sso.js";
 import { buildSiemCard } from "../cards/siem.js";
-import { buildInboundCard } from "../cards/inbound.js";
-import { buildDeviceLogsSettingsCard } from "../cards/devicelogs_settings.js";
+import { buildTrapsCard } from "../cards/inbound.js";
+import { buildSyslogSettingsCard } from "../cards/syslog_settings.js";
 import { buildOncallCard } from "../cards/oncall.js";
 import { buildUsageCard } from "../cards/usage.js";
 import { buildUpdateCard } from "../update.js";
@@ -327,8 +327,8 @@ const STATIC_GROUPS = [
       { key: "cvecheck", label: "Version check (CVE)", tab: "Version check", build: () => buildCveCheckCard() },
       { key: "usage", label: "Traffic statistics", build: buildUsageCard },
       { key: "storagemap", label: "Storage map", build: buildStorageMapSettingsCard },
-      { key: "inbound", label: "Device messages (traps, syslog)", tab: "Device messages", build: buildInboundCard },
-      { key: "devicelogs", label: "Device logs", build: buildDeviceLogsSettingsCard },
+      { key: "syslog", label: "Syslog", build: buildSyslogSettingsCard },
+      { key: "traps", label: "SNMP traps", build: buildTrapsCard },
     ],
   },
   {
@@ -415,7 +415,7 @@ const STATIC_GROUPS = [
 const DEFAULT_PAGE = "networks";
 const VIEWER_PAGE = "session";
 // the connectors were plugins-to-be before: keep their old addresses working
-const ALIASES = { ranges: "networks", proxmox: "plugin-proxmox", asus: "plugin-asus", notifications: "channels", assistant: "agents" };  // e-mail is a channel now
+const ALIASES = { ranges: "networks", proxmox: "plugin-proxmox", asus: "plugin-asus", notifications: "channels", assistant: "agents", inbound: "syslog", devicelogs: "syslog" };  // e-mail is a channel now
 
 function integrationsGroup(plugins, updates = 0) {
   const items = [

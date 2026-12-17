@@ -1,4 +1,4 @@
-"""Scans & events -> Device logs: search the syslog lines devices send (app/logstore.py). Settings -> Device logs: how much is kept.
+"""Scans & events -> Device logs: search the syslog lines devices send (app/logstore.py). Settings -> Syslog: how much is kept.
 
 Logs can hold user names and the odd password typed into the wrong field, so reading them is for administrators and operators (and a
 custom role with the "device logs" capability), never for a viewer or a customer view. A download is written to the audit log.

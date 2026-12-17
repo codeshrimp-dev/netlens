@@ -10,7 +10,7 @@
   "timeout": 120,
   "info": {
     "title": "What it reads",
-    "text": "Only the documents in the index pattern that match the query. The time, message, host, program and severity are found under the usual field names (Elastic Common Schema first); each list can be replaced below. Lines are matched to devices by IP address, then name. Use a user or API key that may only read these indices. The lines are kept under Settings → Device logs, with the same limits as received syslog."
+    "text": "Only the documents in the index pattern that match the query. The time, message, host, program and severity are found under the usual field names (Elastic Common Schema first); each list can be replaced below. Lines are matched to devices by IP address, then name. Use a user or API key that may only read these indices. The lines are kept under Settings → Syslog, with the same limits as received syslog."
   },
   "config": [
     {

@@ -553,7 +553,7 @@ def test_ask_says_how_to_start_when_nothing_is_kept(main_db):
     from app import ask, ask_extra  # noqa: F401
 
     _, c = main_db
-    assert "Settings → Device messages" in ask_extra.t_device_logs(c, {})["error"]
+    assert "Settings → Syslog" in ask_extra.t_device_logs(c, {})["error"]
 
 
 def test_mcp_offers_the_device_log_tools():

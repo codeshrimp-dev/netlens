@@ -449,7 +449,7 @@ samples is left out. Percentages are 0 to 100, rates are per second in bits (`ne
 ## Output for kind `logs`
 
 For a plugin that reads device log lines from a log server the customer already runs (Loki, Elasticsearch, OpenSearch, Graylog ...). Netlens calls `fetch(config)` every minute
-(not after each scan) and stores the lines in the device logs (Settings → Device logs sets how long, how much, the lowest severity and whether lines of unknown senders are kept),
+(not after each scan) and stores the lines in the device logs (Settings → Syslog sets how long, how much, the lowest severity and whether lines of unknown senders are kept),
 where they are searched together with received syslog, on the device pages, by Ask and over MCP. Needs Netlens 0.5.7.
 
 Besides its settings, `config` holds:
