@@ -1,5 +1,6 @@
 import { get, patch, post, del, ApiError } from "../api.js";
 import { editing } from "../editguard.js";
+import { holdHeights, measureHeights } from "../holdheights.js";
 import { compactHelp, kvRow } from "../ui.js";
 import { applyLayout, loadLayout, startBoard } from "../layout_cards.js";
 import { h, clear, fmtTime, timeAgo, typeBadge, statusDot, toast, TYPE_LABELS, shortName, isAdmin, can, sessionInfo, vendorText, vendorTitle } from "../util.js";
@@ -1042,7 +1043,7 @@ export async function render(container, params) {
       tabBar.appendChild(b);
     }
     page.appendChild(tabBar);
-    const strip = h("div", { class: "dev-glance" });
+    const strip = h("div", { class: "dev-glance", "data-hold": "glance" });
     page.appendChild(strip);
     for (const [key, el] of Object.entries(panels)) {
       el.classList.add("dev-panel");
@@ -1084,12 +1085,15 @@ export async function render(container, params) {
     if (!keepConsole) disposeTerminal();
     editResult = newEdit;
     terminalSlot = newSlot;
-    // swap the page in without the scroll position jumping: hold the old height until the cards have filled in
+    // swap the page in without the scroll position jumping: hold the old height until the cards have filled in,
+    // and every card as tall as it was, so what sits below a card that is still loading does not move up and back
     const oldHeight = container.offsetHeight;
     const scrollY = window.scrollY;
+    const heights = measureHeights(container);
     if (oldHeight) container.style.minHeight = `${oldHeight}px`;
     clear(container);
     container.appendChild(page);
+    holdHeights(page, heights);
     window.scrollTo(0, scrollY);
     holdScroll(scrollY);
     setTimeout(() => { if (!disposed) container.style.minHeight = ""; }, 4000);

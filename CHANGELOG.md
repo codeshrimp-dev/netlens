@@ -10,6 +10,9 @@ The version is `<major.minor from VERSION>.<commits since VERSION last changed>`
 - **Wazuh plugin**: shows the vulnerabilities Wazuh found in the installed software of its agents (Linux, Windows and macOS) on the Vulnerabilities page, per device: the CVE, the package and version, the severity and the version that fixes it. Read-only, with two read-only Wazuh logins.
 - The demo shows the Updates page: a server with security updates waiting, a Raspberry Pi on a Debian that gets no more updates, and a Windows server waiting for its restart.
 
+### Changed
+- **Pages no longer jump when they refresh themselves**: on a device page the cards below the graphs moved up for a moment and back down while the page redrew itself. Every card now keeps its room until its new content is in, and a graph keeps its height while its data loads (on every page with graphs).
+
 ## 0.5.12 — 2026-12-17
 
 ### Added

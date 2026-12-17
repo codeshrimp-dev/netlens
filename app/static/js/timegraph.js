@@ -504,7 +504,7 @@ export function metricGraph({ entity, id, metric, label = "", title, unit = "", 
   const chips = h("div", { class: "tg-chips", hidden: true });
   end.appendChild(now);
   const foot = h("div", { class: "tg-foot hint" });
-  const body = h("div", {}, h("p", { class: "hint" }));
+  const body = h("div", { style: `min-height:${height}px` });          // the graph's room is kept while its data loads, so nothing below it moves
   box.append(head, chips, body, foot);
   let token = 0, last = null, lastWidth = 0, latest = "", latestColour = "";
   let overlayData = [];
