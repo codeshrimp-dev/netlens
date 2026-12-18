@@ -2928,7 +2928,7 @@
    "id": "proxmox",
    "name": "Proxmox VE",
    "kind": "hypervisor",
-   "description": "Reads your Proxmox VMs and containers so the map and device pages show which devices run on which Proxmox host. Read-only.",
+   "description": "Reads your Proxmox VMs and containers so the map and device pages show which devices run on which Proxmox host. Read-only, unless you let auto-remediation restart a guest or let Netlens take a snapshot before it installs updates.",
    "author": "Netlens",
    "homepage": "https://github.com/Gatlarf/netlens/tree/main/plugins/proxmox",
    "license": "PolyForm-Noncommercial-1.0.0",
@@ -2936,6 +2936,21 @@
     "Proxmox VE 8 and 9 (in daily use)"
    ],
    "releases": [
+    {
+     "version": "1.6.0",
+     "download_url": "https://github.com/Gatlarf/netlens/releases/download/plugin-proxmox-v1.6.0/proxmox.zip",
+     "sha256": "878c088307630822bf9e580fda7a8ee1e4669448c290a6db1486fbca4513870f",
+     "api_version": 1,
+     "min_netlens": "0.5.24",
+     "released": "2026-12-18",
+     "changelog": "Can take, roll back and remove a snapshot of a VM or container, so Netlens can take one before it installs updates on that guest and roll back from the update run. The token needs VM.Snapshot (and VM.Snapshot.Rollback to roll back) only if you use that. Reading is unchanged. Needs Netlens 0.5.24 or newer.",
+     "review": {
+      "level": "reviewed",
+      "reviewer": "Gatlarf",
+      "date": "2026-12-18",
+      "notes": "Adds snapshot(): create, rollback, delete, list (waits for the Proxmox task; qemu snapshots without RAM state; a rollback starts a guest again that was running). Code read and covered by the plugin's tests; not yet run against a real Proxmox. Reading and power() unchanged."
+     }
+    },
     {
      "version": "1.5.1",
      "download_url": "https://github.com/Gatlarf/netlens/releases/download/plugin-proxmox-v1.5.1/proxmox.zip",

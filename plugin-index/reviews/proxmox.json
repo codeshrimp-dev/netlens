@@ -2,6 +2,14 @@
   "id": "proxmox",
   "reviews": [
     {
+      "version": "1.6.0",
+      "sha256": "878c088307630822bf9e580fda7a8ee1e4669448c290a6db1486fbca4513870f",
+      "reviewer": "Gatlarf",
+      "date": "2026-12-18",
+      "level": "reviewed",
+      "notes": "Adds snapshot(): create, rollback, delete, list (waits for the Proxmox task; qemu snapshots without RAM state; a rollback starts a guest again that was running). Code read and covered by the plugin's tests; not yet run against a real Proxmox. Reading and power() unchanged."
+    },
+    {
       "version": "1.5.1",
       "sha256": "58dcb9fae372cc56333835833567793cae7b5d8ab5ad0af0a190e5725290faf7",
       "reviewer": "Gatlarf",
