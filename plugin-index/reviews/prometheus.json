@@ -2,6 +2,14 @@
   "id": "prometheus",
   "reviews": [
     {
+      "version": "1.1.0",
+      "sha256": "96b922234127e0681482d4951ba7732202b0b9d8eb6e0454612854657832e0ee",
+      "reviewer": "Gatlarf",
+      "date": "2026-12-18",
+      "level": "reviewed",
+      "notes": "Written with the assistant Claude. Adds read-only queries for waiting updates; the host readings are unchanged from 1.0.1 (verified). The update queries are written from the collectors' documentation and tested with simulated answers only, so this version is Reviewed, not Verified."
+    },
+    {
       "version": "1.0.1",
       "sha256": "857940abfd0b92d89b299f023ae7cf5a859dde30ba206df0b800ede8b9f066b8",
       "reviewer": "Gatlarf",

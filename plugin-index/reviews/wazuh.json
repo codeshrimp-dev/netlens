@@ -1,0 +1,16 @@
+{
+  "id": "wazuh",
+  "reviews": [
+    {
+      "version": "1.0.0",
+      "sha256": "26985a7983eee1bb1f0d0839b9bfcb7dfe6cc4e2bbac3a28e8e257b31a2ea159",
+      "level": "verified",
+      "reviewer": "Gatlarf",
+      "date": "2026-12-18",
+      "tested_on": [
+        "Wazuh 4.14.11 (single-node Docker) in a lab with Debian 12 and Ubuntu 22.04 agents: 161 findings at medium and up matched to the agents by address, paging, the severity filter, the fixed version, the diagnostic, read-only indexer and API users, a refused login"
+      ],
+      "notes": "Written with the assistant Claude. Read-only: it only searches the vulnerability index and reads the agent list, never writes to Wazuh. Tested on the real product in a lab; Windows and macOS agents not tested."
+    }
+  ]
+}

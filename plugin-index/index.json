@@ -2872,6 +2872,21 @@
    "category": "monitoring",
    "releases": [
     {
+     "version": "1.1.0",
+     "download_url": "https://github.com/codeshrimp-dev/netlens/releases/download/plugin-prometheus-v1.1.0/prometheus.zip",
+     "sha256": "96b922234127e0681482d4951ba7732202b0b9d8eb6e0454612854657832e0ee",
+     "api_version": 1,
+     "min_netlens": "0.5.15",
+     "released": "2026-12-18",
+     "changelog": "Also reads the updates waiting on each host when the exporters report them (the apt, yum and pacman text-file collector scripts of node_exporter, and windows_exporter's update collector), for Netlens' Updates page. Needs Netlens 0.5.15 or newer. The host readings are unchanged.",
+     "review": {
+      "level": "reviewed",
+      "reviewer": "Gatlarf",
+      "date": "2026-12-18",
+      "notes": "Written with the assistant Claude. Adds read-only queries for waiting updates; the host readings are unchanged from 1.0.1 (verified). The update queries are written from the collectors' documentation and tested with simulated answers only, so this version is Reviewed, not Verified."
+     }
+    },
+    {
      "version": "1.0.1",
      "download_url": "https://github.com/Gatlarf/netlens/releases/download/plugin-prometheus-v1.0.1/prometheus.zip",
      "sha256": "857940abfd0b92d89b299f023ae7cf5a859dde30ba206df0b800ede8b9f066b8",
@@ -4134,6 +4149,40 @@
        "VyOS 2026.10 rolling live ISO under QEMU: API login, interfaces, ARP, NAT test, wrong key"
       ],
       "notes": "Written and lab-tested on 2026-10-16 with the assistant Claude, confirmed by the maintainer. Only show and showConfig requests are sent. The DHCP lease table was empty in the lab and is untested."
+     }
+    }
+   ]
+  },
+  {
+   "id": "wazuh",
+   "name": "Wazuh",
+   "kind": "vulnerability",
+   "category": "security",
+   "description": "Shows the vulnerabilities Wazuh found in the installed software of its agents (Linux, Windows and macOS): per host the CVE, the package and version, the severity and score, and the version that fixes it. Netlens matches each host to a device by address, marks the CVEs that are known to be exploited, warns about new critical ones and lists the devices at risk. Read-only: it only searches the Wazuh indexer and reads the agent list.",
+   "author": "Netlens",
+   "homepage": "https://github.com/codeshrimp-dev/netlens/tree/main/plugins/wazuh",
+   "license": "PolyForm-Noncommercial-1.0.0",
+   "supports": [
+    "Wazuh 4.14 (tested, Linux agents)",
+    "Windows and macOS agents (same index; not tested)"
+   ],
+   "releases": [
+    {
+     "version": "1.0.0",
+     "download_url": "https://github.com/codeshrimp-dev/netlens/releases/download/plugin-wazuh-v1.0.0/wazuh.zip",
+     "sha256": "26985a7983eee1bb1f0d0839b9bfcb7dfe6cc4e2bbac3a28e8e257b31a2ea159",
+     "api_version": 1,
+     "min_netlens": "0.5.15",
+     "released": "2026-12-18",
+     "changelog": "First release. Shows the vulnerabilities Wazuh found in the software of its agents on the Vulnerabilities page, per device, with the version that fixes each one. Needs Netlens 0.5.15 or newer.",
+     "review": {
+      "level": "verified",
+      "reviewer": "Gatlarf",
+      "date": "2026-12-18",
+      "tested_on": [
+       "Wazuh 4.14.11 (single-node Docker) in a lab with Debian 12 and Ubuntu 22.04 agents: 161 findings at medium and up matched to the agents by address, paging, the severity filter, the fixed version, the diagnostic, read-only indexer and API users, a refused login"
+      ],
+      "notes": "Written with the assistant Claude. Read-only: it only searches the vulnerability index and reads the agent list, never writes to Wazuh. Tested on the real product in a lab; Windows and macOS agents not tested."
      }
     }
    ]

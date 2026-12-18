@@ -14,6 +14,15 @@
   "category": "monitoring",
   "releases": [
     {
+      "version": "1.1.0",
+      "download_url": "https://github.com/codeshrimp-dev/netlens/releases/download/plugin-prometheus-v1.1.0/prometheus.zip",
+      "sha256": "96b922234127e0681482d4951ba7732202b0b9d8eb6e0454612854657832e0ee",
+      "api_version": 1,
+      "min_netlens": "0.5.15",
+      "released": "2026-12-18",
+      "changelog": "Also reads the updates waiting on each host when the exporters report them (the apt, yum and pacman text-file collector scripts of node_exporter, and windows_exporter's update collector), for Netlens' Updates page. Needs Netlens 0.5.15 or newer. The host readings are unchanged."
+    },
+    {
       "version": "1.0.1",
       "download_url": "https://github.com/Gatlarf/netlens/releases/download/plugin-prometheus-v1.0.1/prometheus.zip",
       "sha256": "857940abfd0b92d89b299f023ae7cf5a859dde30ba206df0b800ede8b9f066b8",

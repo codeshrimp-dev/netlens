@@ -1,0 +1,25 @@
+{
+  "id": "wazuh",
+  "name": "Wazuh",
+  "kind": "vulnerability",
+  "category": "security",
+  "description": "Shows the vulnerabilities Wazuh found in the installed software of its agents (Linux, Windows and macOS): per host the CVE, the package and version, the severity and score, and the version that fixes it. Netlens matches each host to a device by address, marks the CVEs that are known to be exploited, warns about new critical ones and lists the devices at risk. Read-only: it only searches the Wazuh indexer and reads the agent list.",
+  "author": "Netlens",
+  "homepage": "https://github.com/codeshrimp-dev/netlens/tree/main/plugins/wazuh",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "supports": [
+    "Wazuh 4.14 (tested, Linux agents)",
+    "Windows and macOS agents (same index; not tested)"
+  ],
+  "releases": [
+    {
+      "version": "1.0.0",
+      "download_url": "https://github.com/codeshrimp-dev/netlens/releases/download/plugin-wazuh-v1.0.0/wazuh.zip",
+      "sha256": "26985a7983eee1bb1f0d0839b9bfcb7dfe6cc4e2bbac3a28e8e257b31a2ea159",
+      "api_version": 1,
+      "min_netlens": "0.5.15",
+      "released": "2026-12-18",
+      "changelog": "First release. Shows the vulnerabilities Wazuh found in the software of its agents on the Vulnerabilities page, per device, with the version that fixes each one. Needs Netlens 0.5.15 or newer."
+    }
+  ]
+}
