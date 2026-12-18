@@ -1,0 +1,632 @@
+"""Install updates from Netlens (off by default): security updates or all updates on a Linux host, now or in its next maintenance window, with a snapshot first
+when the host is a virtual machine on a hypervisor whose plugin can take one (Proxmox), a restart when the update needs it, and a fresh look afterwards.
+
+Who and what:
+  * an organisation switch (Settings → Updates) that is off until an administrator turns it on; while it is off nothing here runs and no button shows;
+  * administrators only; four-eyes approval when the policy asks for it (Settings → Sign-in security: "Install updates", "Roll back a snapshot");
+  * on the host a separate locked-down account (app/hostprobe/updater.py) that can run the package manager's upgrade and nothing else; the probe account stays read-only;
+  * every run is kept (who asked, why, the snapshot, the package manager's output, the counts before and after) and goes to the audit log and the events.
+
+A run, step by step: (1) the snapshot, when asked and possible: without it nothing is installed; (2) `netlens-update security|all` as the update account; the update runs
+detached on the host, so when the connection drops Netlens asks `status` until it has ended; (3) the security probe looks again; (4) when a restart is needed and was
+allowed: `netlens-update reboot`, wait for the host, look again. The snapshot of a run that went well is removed after `keep_days`; one of a run that failed stays.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import sqlite3
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from app.db import add_event, connect, get_setting, insert_id, main_file, set_setting
+from app.stamps import STAMP
+
+log = logging.getLogger(__name__)
+SETTINGS_KEY = "patchrun.settings"
+HOSTS_KEY = "patchrun.hosts"
+DEFAULTS: dict[str, Any] = {"enabled": False, "snapshots": True, "keep_days": 3}
+KEEP_LIMITS = (1, 30)
+MODES = {"security": "security updates", "all": "all updates"}
+REBOOTS = ("never", "if_needed")
+STATES = ("scheduled", "queued", "running", "ok", "failed", "cancelled")
+OPEN_STATES = ("scheduled", "queued", "running")
+RUN_TIMEOUT_S = 3600
+POLL_S = 30.0
+REBOOT_WAIT_S = 600
+SNAPSHOT_WAIT_S = 540
+LOOP_S = 60
+MAX_LOG = 200
+SNAPSHOT_RUNNER = None           # replaced by tests: (plugin, "snapshot", config, payload=..., timeout=...)
+UPDATER = None                   # replaced by tests: an object with async command(conn, device_id, what, timeout) and refresh(conn, device_id)
+_tasks: set[asyncio.Task] = set()
+
+
+class PatchError(ValueError):
+    """A sentence the user can act on."""
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _stamp(t: datetime | None = None) -> str:
+    return (t or _now()).strftime(STAMP)
+
+
+def _parse(s: str | None) -> datetime | None:
+    if not s:
+        return None
+    try:
+        t = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+
+# ----------------------------------------------------------------------------- settings
+def settings(conn: sqlite3.Connection) -> dict[str, Any]:
+    try:
+        saved = json.loads(get_setting(conn, SETTINGS_KEY) or "{}")
+    except ValueError:
+        saved = {}
+    saved = saved if isinstance(saved, dict) else {}
+    out = dict(DEFAULTS)
+    if isinstance(saved.get("enabled"), bool):
+        out["enabled"] = saved["enabled"]
+    if isinstance(saved.get("snapshots"), bool):
+        out["snapshots"] = saved["snapshots"]
+    k = saved.get("keep_days")
+    if isinstance(k, int) and not isinstance(k, bool) and KEEP_LIMITS[0] <= k <= KEEP_LIMITS[1]:
+        out["keep_days"] = k
+    return out
+
+
+def save_settings(conn: sqlite3.Connection, body: dict[str, Any]) -> dict[str, Any]:
+    cur = settings(conn)
+    for key in ("enabled", "snapshots"):
+        if key in body:
+            if not isinstance(body[key], bool):
+                raise PatchError(f"{key} must be true or false")
+            cur[key] = body[key]
+    if "keep_days" in body:
+        k = body["keep_days"]
+        if isinstance(k, bool) or not isinstance(k, int) or not KEEP_LIMITS[0] <= k <= KEEP_LIMITS[1]:
+            raise PatchError(f"keep_days must be a whole number from {KEEP_LIMITS[0]} to {KEEP_LIMITS[1]}")
+        cur["keep_days"] = k
+    set_setting(conn, SETTINGS_KEY, json.dumps(cur))
+    conn.commit()
+    return cur
+
+
+def enabled(conn: sqlite3.Connection) -> bool:
+    return bool(settings(conn)["enabled"])
+
+
+def _hosts(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    try:
+        data = json.loads(get_setting(conn, HOSTS_KEY) or "{}")
+    except ValueError:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def host_state(conn: sqlite3.Connection, device_id: int) -> dict[str, Any] | None:
+    """The update login of a host as Netlens last saw it: {"version", "manager", "since"}, or None when it has none."""
+    found = _hosts(conn).get(str(device_id))
+    return found if isinstance(found, dict) else None
+
+
+def set_host_state(conn: sqlite3.Connection, device_id: int, state: dict[str, Any] | None) -> None:
+    data = _hosts(conn)
+    if state is None:
+        data.pop(str(device_id), None)
+    else:
+        data[str(device_id)] = state
+    set_setting(conn, HOSTS_KEY, json.dumps(data))
+    conn.commit()
+
+
+# ----------------------------------------------------------------------------- snapshots through the hypervisor plugin
+def guest_of(conn: sqlite3.Connection, device_id: int) -> dict[str, Any] | None:
+    """The virtual machine or container this device is, as the newest hypervisor plugin reported it, with whether that plugin can take snapshots."""
+    row = conn.execute("SELECT * FROM hypervisor_guests WHERE device_id = ? ORDER BY updated DESC LIMIT 1", (device_id,)).fetchone()
+    if row is None:
+        return None
+    plugin = _plugin(conn, row["plugin_id"])
+    can = bool(plugin is not None and plugin.manifest is not None and plugin.manifest.get("snapshots"))
+    if can:
+        from app.plugins.service import get_state
+
+        can = get_state(conn, plugin)["enabled"]
+    return {"plugin_id": row["plugin_id"], "plugin": plugin.name if plugin is not None else row["plugin_id"], "guest_id": row["guest_id"], "host": row["host_name"],
+            "name": row["name"], "kind": row["kind"], "snapshots": can}
+
+
+def _plugin(conn: sqlite3.Connection, plugin_id: str):
+    from app.plugins.registry import discover
+
+    return discover(Path(main_file(conn)).parent).get(plugin_id)
+
+
+def snapshot_call(conn: sqlite3.Connection, plugin_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Call the plugin's snapshot(config, payload) (blocking). Raises PatchError with the plugin's own words when it fails."""
+    from app.plugins.runner import PluginRunError, run_subprocess
+    from app.plugins.service import get_state
+
+    plugin = _plugin(conn, plugin_id)
+    if plugin is None or plugin.manifest is None:
+        raise PatchError(f"the plugin {plugin_id} is not available")
+    if not plugin.manifest.get("snapshots"):
+        raise PatchError(f"the plugin {plugin.name} cannot take snapshots (update it to a newer version)")
+    try:
+        out = (SNAPSHOT_RUNNER or run_subprocess)(plugin, "snapshot", get_state(conn, plugin)["config"], payload=payload, timeout=SNAPSHOT_WAIT_S + 60)
+    except PluginRunError as exc:
+        raise PatchError(str(exc)) from None
+    return out if isinstance(out, dict) else {}
+
+
+def snapshot_name(run_id: int, now: datetime | None = None) -> str:
+    return f"netlens-upd-{(now or _now()).strftime('%Y%m%d-%H%M')}-{run_id}"[:40]
+
+
+# ----------------------------------------------------------------------------- runs
+def _row(r: sqlite3.Row | None) -> dict[str, Any] | None:
+    if r is None:
+        return None
+    out = {k: r[k] for k in r.keys()}
+    try:
+        out["log"] = json.loads(out.get("log") or "[]")
+    except ValueError:
+        out["log"] = []
+    return out
+
+
+def get_run(conn: sqlite3.Connection, run_id: int) -> dict[str, Any] | None:
+    return _row(conn.execute("SELECT r.*, COALESCE(d.custom_name, d.hostname, d.primary_ip) AS device FROM patch_runs r LEFT JOIN devices d ON d.id = r.device_id WHERE r.id = ?",
+                             (run_id,)).fetchone())
+
+
+def runs(conn: sqlite3.Connection, device_id: int | None = None, limit: int = 30, log_lines: int = 12) -> list[dict[str, Any]]:
+    where, args = ("WHERE r.device_id = ?", [device_id]) if device_id else ("", [])
+    rows = conn.execute(f"SELECT r.*, COALESCE(d.custom_name, d.hostname, d.primary_ip) AS device FROM patch_runs r LEFT JOIN devices d ON d.id = r.device_id {where} "  # noqa: S608 - fixed text
+                        "ORDER BY r.id DESC LIMIT ?", (*args, limit)).fetchall()
+    out = []
+    for r in rows:
+        item = _row(r) or {}
+        item["log"] = item["log"][-log_lines:]
+        out.append(item)
+    return out
+
+
+def _note(conn: sqlite3.Connection, run_id: int, text: str) -> None:
+    r = conn.execute("SELECT log FROM patch_runs WHERE id = ?", (run_id,)).fetchone()
+    lines = json.loads(r["log"] or "[]") if r else []
+    lines.append(f"{_now().strftime('%H:%M:%S')} {text}"[:400])
+    conn.execute("UPDATE patch_runs SET log = ? WHERE id = ?", (json.dumps(lines[-MAX_LOG:]), run_id))
+    conn.commit()
+
+
+def _set(conn: sqlite3.Connection, run_id: int, **fields: Any) -> None:
+    cols = ", ".join(f"{k} = ?" for k in fields)
+    conn.execute(f"UPDATE patch_runs SET {cols} WHERE id = ?", (*fields.values(), run_id))  # noqa: S608 - the keys are this module's own
+    conn.commit()
+
+
+def _counts(conn: sqlite3.Connection, device_id: int) -> tuple[int | None, int | None, bool | None]:
+    from app import patches
+
+    found = patches.host(conn, device_id)
+    if not found:
+        return None, None, None
+    return found.get("pending"), found.get("security"), found.get("reboot")
+
+
+def next_window(conn: sqlite3.Connection, device_id: int, now: datetime | None = None) -> tuple[datetime, str] | None:
+    """When the next maintenance window that covers this device starts (now, when one is open), with its name."""
+    from app import maintenance as m
+
+    now = now or _now()
+    best: tuple[datetime, str] | None = None
+    for window in m.load_windows(conn):
+        if device_id not in m.device_ids(conn, window):
+            continue
+        if m.is_active(window, now):
+            return now, window["name"]
+        start = m.next_start(window, now)
+        if start is not None and (best is None or start < best[0]):
+            best = (start, window["name"])
+    return best
+
+
+def check_ready(conn: sqlite3.Connection, device_id: int) -> dict[str, Any]:
+    """Raises PatchError when updates cannot be installed on this device from Netlens; returns what is known about it otherwise."""
+    if not enabled(conn):
+        raise PatchError("installing updates from Netlens is switched off (Settings → Updates)")
+    if conn.execute("SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone() is None:
+        raise PatchError("no such device")
+    state = host_state(conn, device_id)
+    if state is None:
+        raise PatchError("this host has no update login yet: set it up first (it needs an administrator login once)")
+    busy = conn.execute(f"SELECT id, state FROM patch_runs WHERE device_id = ? AND state IN ({','.join('?' * len(OPEN_STATES))}) ORDER BY id DESC LIMIT 1",  # noqa: S608
+                        (device_id, *OPEN_STATES)).fetchone()
+    if busy is not None:
+        raise PatchError(f"an update run for this host is already {busy['state']} (run {busy['id']}): wait for it or cancel it")
+    return state
+
+
+def request(conn: sqlite3.Connection, device_id: int, mode: str, reboot: str, snapshot: bool, when: str, who: str, reason: str = "") -> dict[str, Any]:
+    """Record a run: `when` is "now" (queued) or "window" (the next maintenance window that covers the host). The caller starts a queued run with launch()."""
+    if mode not in MODES:
+        raise PatchError("choose security updates or all updates")
+    if reboot not in REBOOTS:
+        raise PatchError("reboot must be never or if_needed")
+    if when not in ("now", "window"):
+        raise PatchError("when must be now or window")
+    check_ready(conn, device_id)
+    cfg = settings(conn)
+    guest = guest_of(conn, device_id) if snapshot else None
+    if snapshot and not cfg["snapshots"]:
+        raise PatchError("snapshots before updates are switched off (Settings → Updates)")
+    if snapshot and (guest is None or not guest["snapshots"]):
+        raise PatchError("no snapshot is possible for this host: it is not a virtual machine of a hypervisor whose plugin can take snapshots (Proxmox VE 1.6 or newer)")
+    not_before, window = None, ""
+    state = "queued"
+    if when == "window":
+        found = next_window(conn, device_id)
+        if found is None:
+            raise PatchError("no maintenance window covers this host: plan one (Monitoring → Maintenance) or install now")
+        not_before, window = _stamp(found[0]), found[1]
+        state = "scheduled"
+    pending, security, _reboot = _counts(conn, device_id)
+    run_id = insert_id(conn, "INSERT INTO patch_runs (device_id, mode, reboot, snapshot, state, requested_by, reason, created, not_before, window_name, before_pending, before_security, log) "
+                       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?, '[]')",
+                       (device_id, mode, reboot, int(bool(snapshot)), state, who[:80], " ".join(str(reason or "").split())[:300], _stamp(), not_before, window[:80], pending, security))
+    conn.commit()
+    _note(conn, run_id, f"{who or 'someone'} asked for {MODES[mode]}" + (f", planned for the maintenance window '{window}' ({not_before})" if window else "")
+          + (", with a snapshot first" if snapshot else "") + (", restart when needed" if reboot == "if_needed" else ", no restart"))
+    return get_run(conn, run_id) or {}
+
+
+def cancel(conn: sqlite3.Connection, run_id: int, who: str) -> dict[str, Any]:
+    run = get_run(conn, run_id)
+    if run is None:
+        raise PatchError("no such run")
+    if run["state"] not in ("scheduled", "queued"):
+        raise PatchError(f"this run is already {run['state']}: only a run that has not started can be cancelled")
+    claimed = conn.execute("UPDATE patch_runs SET state = 'cancelled', finished = ?, result = ? WHERE id = ? AND state IN ('scheduled', 'queued')",
+                           (_stamp(), f"cancelled by {who}", run_id)).rowcount
+    conn.commit()
+    if not claimed:
+        raise PatchError("this run started just now")
+    _note(conn, run_id, f"cancelled by {who}")
+    return get_run(conn, run_id) or {}
+
+
+# ----------------------------------------------------------------------------- doing it
+class _Updater:
+    """The real host side (app/hostprobe/updater.py); tests put a fake in UPDATER."""
+
+    async def command(self, conn, device_id: int, what: str, timeout: float) -> dict[str, Any]:
+        from app.hostprobe import updater
+
+        try:
+            return await updater.command(conn, device_id, what, timeout)
+        except updater.UpdaterError as exc:
+            raise PatchError(str(exc)) from None
+
+    async def refresh(self, conn, device_id: int) -> dict[str, Any]:
+        from app.hostprobe import service
+
+        return await service.run(conn, device_id, "security", reason="update")
+
+
+def _updater():
+    return UPDATER or _Updater()
+
+
+async def _wait_for_end(conn, device_id: int, run_id: int, started: float) -> dict[str, Any]:
+    """The connection dropped or the host stopped waiting: ask `status` until the update has ended (it runs on, detached)."""
+    up = _updater()
+    while time.time() - started < RUN_TIMEOUT_S:
+        await asyncio.sleep(POLL_S)
+        try:
+            st = await up.command(conn, device_id, "status", 40.0)
+        except PatchError:
+            continue
+        if not st.get("running") and st.get("complete"):
+            return st
+    raise PatchError(f"the update had not ended after {RUN_TIMEOUT_S // 60} minutes: look at the host (the log is in /var/lib/netlens-update/log)")
+
+
+async def _wait_back(conn, device_id: int, since: float) -> bool:
+    up = _updater()
+    await asyncio.sleep(min(45.0, REBOOT_WAIT_S / 4))
+    while time.time() - since < REBOOT_WAIT_S:
+        try:
+            await up.command(conn, device_id, "status", 20.0)
+            return True
+        except PatchError:
+            await asyncio.sleep(15.0)
+    return False
+
+
+def _finish(conn, run: dict[str, Any], ok: bool, result: str, counted: bool = True) -> None:
+    """`counted`: the security probe looked after the update, so the counts are of after it (otherwise they are left empty)."""
+    pending, security, reboot = _counts(conn, run["device_id"]) if counted else (None, None, None)
+    _set(conn, run["id"], state="ok" if ok else "failed", finished=_stamp(), result=result[:500], after_pending=pending, after_security=security)
+    _note(conn, run["id"], ("Done: " if ok else "Failed: ") + result)
+    name = run.get("device") or f"device {run['device_id']}"
+    counts = ""
+    if run.get("before_pending") is not None and pending is not None:
+        counts = f" ({run['before_pending']} waiting before, {pending} now" + (", a restart is still needed" if reboot else "") + ")"
+    add_event(conn, "updates_installed" if ok else "updates_failed", f"{name}: {MODES[run['mode']]} {'installed' if ok else 'not installed'}{counts}"
+              + ("" if ok else f": {result[:200]}"), device_id=run["device_id"])
+    from app import audit
+
+    audit.record(conn, "Netlens", "system", "", "RUN", f"/api/updates/runs/{run['id']}", 200 if ok else 502,
+                 f"Update run {run['id']} on {name} ({MODES[run['mode']]}, asked by {run.get('requested_by') or '?'}): {'done' if ok else 'FAILED'}: {result[:200]}{counts}")
+    conn.commit()
+
+
+async def execute(db_path, run_id: int) -> dict[str, Any]:
+    """Carry out one run from start to end. Never raises: whatever goes wrong is the result of the run."""
+    conn = connect(str(db_path))
+    try:
+        claimed = conn.execute("UPDATE patch_runs SET state = 'running', started = ? WHERE id = ? AND state IN ('queued', 'scheduled')", (_stamp(), run_id)).rowcount
+        conn.commit()
+        if not claimed:
+            return get_run(conn, run_id) or {}
+        run = get_run(conn, run_id) or {}
+        try:
+            await _steps(conn, run)
+        except PatchError as exc:
+            _finish(conn, get_run(conn, run_id) or run, False, str(exc))
+        except Exception as exc:  # noqa: BLE001 - a run ends with a result, never with a crash
+            log.exception("update run %s", run_id)
+            _finish(conn, get_run(conn, run_id) or run, False, f"{type(exc).__name__}: {str(exc)[:200]}")
+        return get_run(conn, run_id) or {}
+    finally:
+        conn.close()
+
+
+async def _steps(conn, run: dict[str, Any]) -> None:
+    run_id, device_id = run["id"], run["device_id"]
+    up = _updater()
+    if not enabled(conn):
+        raise PatchError("installing updates from Netlens was switched off before the run started")
+    # 0. can the update login be reached at all (a quick answer, before a snapshot is taken for nothing)
+    st = await up.command(conn, device_id, "status", 40.0)
+    if st.get("running"):
+        raise PatchError("an update is already running on the host (started outside this run): nothing was done")
+    _note(conn, run_id, f"The host answers (package manager: {st.get('manager') or '?'})")
+    # 1. the snapshot
+    if run.get("snapshot"):
+        guest = guest_of(conn, device_id)
+        if guest is None or not guest["snapshots"]:
+            raise PatchError("the snapshot was asked for, but no hypervisor plugin that can take one knows this host any more: nothing was installed")
+        name = snapshot_name(run_id)
+        _note(conn, run_id, f"Taking snapshot {name} of {guest['name']} through {guest['plugin']}")
+        payload = {"guest_id": guest["guest_id"], "host": guest["host"], "action": "create", "name": name, "wait_s": SNAPSHOT_WAIT_S,
+                   "description": f"Taken by Netlens before {MODES[run['mode']]} (run {run_id}, asked by {run.get('requested_by') or '?'})"}
+        try:
+            out = await asyncio.to_thread(snapshot_call, conn, guest["plugin_id"], payload)
+        except PatchError as exc:
+            _set(conn, run_id, snapshot_state="failed")
+            raise PatchError(f"the snapshot failed, so nothing was installed: {exc}") from None
+        _set(conn, run_id, snapshot_plugin=guest["plugin_id"], snapshot_guest=guest["guest_id"], snapshot_host=guest["host"], snapshot_name=name, snapshot_state="taken")
+        _note(conn, run_id, str(out.get("message") or f"Snapshot {name} taken"))
+    # 2. the update
+    _note(conn, run_id, f"Installing {MODES[run['mode']]}")
+    started = time.time()
+    try:
+        res = await up.command(conn, device_id, run["mode"], float(RUN_TIMEOUT_S))
+    except PatchError as exc:
+        _note(conn, run_id, f"The connection ended before the update did ({exc}); asking the host how it went")
+        res = await _wait_for_end(conn, device_id, run_id, started)
+    if res.get("busy"):
+        raise PatchError("an update was already running on the host: nothing was started")
+    if res.get("timeout") or not res.get("complete"):
+        _note(conn, run_id, "The host stopped waiting before the update ended; asking it how it went")
+        res = await _wait_for_end(conn, device_id, run_id, started)
+    for line in (res.get("log") or [])[-25:]:
+        _note(conn, run_id, "│ " + line)
+    code = res.get("exit")
+    if code not in (0, None):
+        raise PatchError(f"the package manager ({res.get('manager') or '?'}) stopped with code {code}" + (f": {res['note']}" if res.get("note") else "")
+                         + " — the log above has its own words")
+    if res.get("note"):
+        _note(conn, run_id, res["note"])
+    # 3. look again
+    fresh = await up.refresh(conn, device_id)
+    looked = bool(fresh.get("ok"))
+    if not looked:
+        _note(conn, run_id, f"The security probe could not look again: {fresh.get('error')}")
+    pending, security, needs_reboot = _counts(conn, device_id)
+    needs_reboot = bool(needs_reboot) or bool(res.get("reboot"))
+    # 4. the restart
+    rebooted = False
+    if needs_reboot and run.get("reboot") == "if_needed":
+        _note(conn, run_id, "A restart is needed to finish: restarting the host")
+        since = time.time()
+        await up.command(conn, device_id, "reboot", 30.0)
+        if not await _wait_back(conn, device_id, since):
+            raise PatchError(f"the host did not come back within {REBOOT_WAIT_S // 60} minutes after the restart")
+        rebooted = True
+        _set(conn, run_id, rebooted=1)
+        _note(conn, run_id, f"The host is back after {int(time.time() - since)} seconds")
+        fresh = await up.refresh(conn, device_id)
+        looked = bool(fresh.get("ok"))
+        pending, security, needs_reboot = _counts(conn, device_id)
+    elif needs_reboot:
+        _note(conn, run_id, "A restart is needed to finish, but this run was not allowed to restart the host")
+    left = f"{pending} update{'s' if pending != 1 else ''} still waiting" + (f", {security} for security" if security else "") if pending else "nothing left waiting"
+    if not looked:
+        left = "the security probe could not look again, so what still waits is not known yet (the next probe tells)"
+    if res.get("left") and run["mode"] == "all" and res.get("manager") == "apt-get":
+        left += " (apt kept back updates that would remove or replace packages: install those by hand)"
+    _finish(conn, get_run(conn, run_id) or run, True, f"{MODES[run['mode']]} installed; {left}" + ("; restarted" if rebooted else "; a restart is still needed" if needs_reboot else ""),
+            counted=looked)
+
+
+def launch(db_path, run_id: int) -> None:
+    """Start a queued run in the background (from a request handler)."""
+    task = asyncio.get_running_loop().create_task(execute(db_path, run_id))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+# ----------------------------------------------------------------------------- rolling back and cleaning up
+def rollback(conn: sqlite3.Connection, run_id: int, who: str) -> dict[str, Any]:
+    """Put the virtual machine back to the snapshot taken before this run (blocking: call it in a thread)."""
+    run = get_run(conn, run_id)
+    if run is None:
+        raise PatchError("no such run")
+    if run.get("snapshot_state") != "taken" or not run.get("snapshot_name"):
+        raise PatchError("this run has no snapshot to go back to")
+    if run["state"] == "running":
+        raise PatchError("this run is still busy: wait for it to end")
+    payload = {"guest_id": run["snapshot_guest"], "host": run["snapshot_host"], "action": "rollback", "name": run["snapshot_name"], "wait_s": SNAPSHOT_WAIT_S}
+    _note(conn, run_id, f"{who} rolls the host back to snapshot {run['snapshot_name']}")
+    try:
+        out = snapshot_call(conn, run["snapshot_plugin"], payload)
+    except PatchError as exc:
+        _note(conn, run_id, f"The roll back failed: {exc}")
+        raise
+    _set(conn, run_id, snapshot_state="rolled_back")
+    message = str(out.get("message") or f"rolled back to {run['snapshot_name']}")
+    _note(conn, run_id, message + " (the snapshot is kept: remove it in Proxmox when you no longer need it)")
+    add_event(conn, "updates_rolled_back", f"{run.get('device') or 'device ' + str(run['device_id'])}: {message} (by {who})", device_id=run["device_id"])
+    conn.commit()
+    return get_run(conn, run_id) or {}
+
+
+def remove_snapshot(conn: sqlite3.Connection, run_id: int, who: str) -> dict[str, Any]:
+    run = get_run(conn, run_id)
+    if run is None:
+        raise PatchError("no such run")
+    if run.get("snapshot_state") not in ("taken", "rolled_back") or not run.get("snapshot_name"):
+        raise PatchError("this run has no snapshot that Netlens can remove")
+    payload = {"guest_id": run["snapshot_guest"], "host": run["snapshot_host"], "action": "delete", "name": run["snapshot_name"], "wait_s": SNAPSHOT_WAIT_S}
+    snapshot_call(conn, run["snapshot_plugin"], payload)
+    _set(conn, run_id, snapshot_state="removed")
+    _note(conn, run_id, f"Snapshot {run['snapshot_name']} removed by {who}")
+    return get_run(conn, run_id) or {}
+
+
+def tidy(conn: sqlite3.Connection, now: datetime | None = None) -> int:
+    """Remove the snapshots of runs that went well and are older than keep_days (blocking). A failed run keeps its snapshot. Returns how many were removed."""
+    now = now or _now()
+    cutoff = _stamp(now - timedelta(days=settings(conn)["keep_days"]))
+    done = 0
+    for r in conn.execute("SELECT id FROM patch_runs WHERE state = 'ok' AND snapshot_state = 'taken' AND finished IS NOT NULL AND finished < ? ORDER BY id LIMIT 10",
+                          (cutoff,)).fetchall():
+        try:
+            remove_snapshot(conn, r["id"], "Netlens (kept for " + str(settings(conn)["keep_days"]) + " days)")
+            done += 1
+        except PatchError as exc:
+            _note(conn, r["id"], f"Could not remove the snapshot: {exc}")
+            _set(conn, r["id"], snapshot_state="kept")
+    return done
+
+
+def due(conn: sqlite3.Connection, now: datetime | None = None) -> list[int]:
+    """Planned runs whose maintenance window is open now. A run whose window went away is moved to the next one, or fails."""
+    from app import maintenance as m
+
+    now = now or _now()
+    covered = m.covered(conn, now)
+    out = []
+    for r in conn.execute("SELECT id, device_id, not_before FROM patch_runs WHERE state = 'scheduled' ORDER BY id").fetchall():
+        start = _parse(r["not_before"])
+        if start is not None and start > now:
+            continue
+        if r["device_id"] in covered:
+            out.append(r["id"])
+            continue
+        found = next_window(conn, r["device_id"], now)
+        if found is None:
+            conn.execute("UPDATE patch_runs SET state = 'failed', finished = ?, result = ? WHERE id = ? AND state = 'scheduled'",
+                         (_stamp(now), "the maintenance window it was planned for is gone, and no other covers the host", r["id"]))
+            conn.commit()
+        else:
+            conn.execute("UPDATE patch_runs SET not_before = ?, window_name = ? WHERE id = ?", (_stamp(found[0]), found[1][:80], r["id"]))
+            conn.commit()
+    return out
+
+
+def recover(conn: sqlite3.Connection) -> None:
+    """After a restart of Netlens: a run that was busy did not end here (the host may have finished it; its status says so)."""
+    for r in conn.execute("SELECT id FROM patch_runs WHERE state = 'running'").fetchall():
+        conn.execute("UPDATE patch_runs SET state = 'failed', finished = ?, result = ? WHERE id = ?",
+                     (_stamp(), "Netlens restarted while this run was busy: look at the host's Updates card (the update itself may have finished)", r["id"]))
+    conn.execute("UPDATE patch_runs SET state = 'scheduled' WHERE state = 'queued' AND not_before IS NOT NULL")
+    conn.commit()
+
+
+async def loop(db_path) -> None:
+    """Start planned runs when their window opens; remove old snapshots once an hour."""
+    with_conn = connect(str(db_path))
+    try:
+        recover(with_conn)
+    finally:
+        with_conn.close()
+    last_tidy = 0.0
+    while True:
+        try:
+            conn = connect(str(db_path))
+            try:
+                if enabled(conn):
+                    for run_id in due(conn):
+                        task = asyncio.get_running_loop().create_task(execute(db_path, run_id))
+                        _tasks.add(task)
+                        task.add_done_callback(_tasks.discard)
+                if time.time() - last_tidy > 3600:
+                    last_tidy = time.time()
+                    await asyncio.to_thread(_tidy_in_thread, db_path)
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001 - the loop must survive anything
+            log.exception("update runs")
+        await asyncio.sleep(LOOP_S)
+
+
+def _tidy_in_thread(db_path) -> None:
+    conn = connect(str(db_path))
+    try:
+        tidy(conn)
+    finally:
+        conn.close()
+
+
+# ----------------------------------------------------------------------------- what the pages need
+def host_view(conn: sqlite3.Connection, device_id: int) -> dict[str, Any]:
+    """For the Updates card of one host: is installing possible here, what stops it, the snapshot option, the next window and the newest runs."""
+    cfg = settings(conn)
+    out: dict[str, Any] = {"enabled": cfg["enabled"], "login": host_state(conn, device_id), "runs": runs(conn, device_id, 5, 80)}
+    if not cfg["enabled"]:
+        return out
+    guest = guest_of(conn, device_id)
+    out["snapshot"] = {"possible": bool(cfg["snapshots"] and guest and guest["snapshots"]), "switched_off": not cfg["snapshots"],
+                       "guest": guest["name"] if guest else None, "plugin": guest["plugin"] if guest else None,
+                       "why_not": None if guest and guest["snapshots"] else ("not a virtual machine that a hypervisor plugin reports" if guest is None
+                                                                               else f"the plugin {guest['plugin']} cannot take snapshots (or is switched off)")}
+    found = next_window(conn, device_id)
+    out["window"] = {"name": found[1], "starts": _stamp(found[0])} if found else None
+    from app.hostmetrics import service as hm
+
+    row = hm.get_monitor(conn, device_id)
+    out["can_set_up"] = bool(row is not None and row["method"] == "ssh")
+    return out
+
+
+def summary(conn: sqlite3.Connection) -> dict[str, Any]:
+    """For the Updates page, Ask and MCP."""
+    cfg = settings(conn)
+    last = runs(conn, None, 20)
+    return {"settings": cfg, "hosts_ready": sorted(int(k) for k in _hosts(conn) if k.isdigit()), "runs": last,
+            "open": sum(1 for r in last if r["state"] in OPEN_STATES), "failed_recently": sum(1 for r in last if r["state"] == "failed")}

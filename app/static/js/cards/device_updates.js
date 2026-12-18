@@ -1,7 +1,9 @@
 // The update status of one host: on its device page (Overview) and when a row is opened on the Updates page.
 // The figures come from the security probe or a metrics plugin (app/patches.py); a device without them gets no card.
+// When installing from Netlens is switched on, the card also has the install buttons and the newest runs (update_install.js).
 import { get } from "../api.js";
 import { h, clear, timeAgo } from "../util.js";
+import { installPanel } from "./update_install.js";
 
 // what is wrong, the facts behind it and the packages that wait
 // `compact` (the device card, half a page wide): the package and the version it goes to, fewer rows
@@ -57,6 +59,7 @@ export async function buildDeviceUpdatesCard(device) {
     return null;          // no update status for this device (or not allowed to see it): no card
   }
   if (!d) return null;
-  return h("div", { class: "card" }, h("h2", {}, "Updates"), summaryLine(d), ...updateDetail(d, { compact: true }),
+  const install = await installPanel({ id: device.id, name: device.custom_name || device.hostname || device.primary_ip });
+  return h("div", { class: "card" }, h("h2", {}, "Updates"), summaryLine(d), ...updateDetail(d, { compact: true }), install,
     h("p", { class: "hint" }, h("a", { href: `#/updates?device=${device.id}` }, "All hosts on the Updates page")));
 }

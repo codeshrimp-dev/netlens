@@ -244,8 +244,21 @@ def t_updates(conn, args, now=None) -> dict:
         found = patches.host(conn, row["id"]) if row else None
         if found is None:
             return {"error": f"There is no update status for {name}."}
-        return {"host": found}
-    return patches.text_summary(conn, now)
+        return {"host": found, "installs": _update_runs(conn, row["id"])}
+    return {**patches.text_summary(conn, now), "installs": _update_runs(conn, None)}
+
+
+def _update_runs(conn, device_id) -> list[str]:
+    """The newest update runs started from Netlens (Settings → Updates; off by default), as short lines. Ask only reads them: it never installs anything."""
+    from app import patchrun
+
+    try:
+        rows = patchrun.runs(conn, device_id, 5, 0)
+    except Exception:  # noqa: BLE001 - an older database without the table
+        return []
+    state = {"ok": "done", "failed": "FAILED", "scheduled": "planned", "queued": "starting", "running": "running", "cancelled": "cancelled"}
+    return [f"{r.get('device') or 'device ' + str(r['device_id'])}: {patchrun.MODES.get(r['mode'], r['mode'])} {state.get(r['state'], r['state'])}"
+            f" ({(r.get('finished') or r.get('not_before') or r.get('created') or '')[:16].replace('T', ' ')} UTC)" + (f": {r['result'][:140]}" if r.get("result") else "") for r in rows]
 
 
 def r_updates(r: dict) -> str:
@@ -257,11 +270,13 @@ def r_updates(r: dict) -> str:
         head = f"{h['device']} ({os_}): {h['pending'] if h['pending'] is not None else 'unknown'} updates waiting, {h['security'] or 0} for security."
         issues = [i["text"] for i in h["issues"]]
         pk = [f"{p['name']} {p.get('to', '')}".strip() + (" (security)" if p.get("security") else "") for p in h.get("packages", [])[:15]]
-        return head + (" " + "; ".join(issues) + "." if issues else " Nothing needs attention.") + ("\nWaiting: " + ", ".join(pk) if pk else "")
+        runs = ("\nInstalled from Netlens: " + " | ".join(r["installs"])) if r.get("installs") else ""
+        return head + (" " + "; ".join(issues) + "." if issues else " Nothing needs attention.") + ("\nWaiting: " + ", ".join(pk) if pk else "") + runs
     s = r["summary"]
     head = (f"{s['hosts']} hosts report their updates: {s['security_hosts']} have security updates waiting ({s['overdue']} longer than {r['settings']['security_days']} days), "
             f"{s['reboot']} need a restart, {s['eol']} run an operating system that gets no more updates, {s['up_to_date']} are up to date.")
-    return head + ("\n" + "\n".join(r["lines"]) if r["lines"] else "") + (f"\n... and {r['more']} more." if r["more"] else "")
+    runs = ("\nInstalled from Netlens lately: " + " | ".join(r["installs"])) if r.get("installs") else ""
+    return head + ("\n" + "\n".join(r["lines"]) if r["lines"] else "") + (f"\n... and {r['more']} more." if r["more"] else "") + runs
 
 
 def t_investigate(conn, args, now=None) -> dict:

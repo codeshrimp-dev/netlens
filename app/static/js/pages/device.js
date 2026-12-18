@@ -31,6 +31,7 @@ import { buildParentCard } from "../cards/device_parent.js";
 import { buildDeviceSitesCards } from "../cards/proxy_sites.js";
 import { buildDeviceVulnCard } from "../cards/vulns.js";
 import { buildDeviceUpdatesCard } from "../cards/device_updates.js";
+import { isUpdateDialogOpen } from "../cards/update_install.js";
 import { buildScoreChip } from "../cards/device_score.js";
 import { buildStabilitySection, isStabilityOpen } from "../cards/stability.js";
 import { buildCalendarSection, buildCausesSection, buildImpactSection, isInsightOpen } from "../cards/causes.js";
@@ -1155,7 +1156,7 @@ export async function render(container, params) {
 
   // never wipe a form, a menu or a console someone is using
   function busyNow() {
-    if (customizing || deleteOpen || isMonitorFormOpen() || isPortMapBusy() || isProbeBusy() || isStabilityOpen() || isInsightOpen()) return true;
+    if (customizing || deleteOpen || isMonitorFormOpen() || isPortMapBusy() || isProbeBusy() || isStabilityOpen() || isInsightOpen() || isUpdateDialogOpen()) return true;
     if (terminalSlot && isTerminalActive(terminalSlot)) return true;
     if (editResult && (editResult.isDirty() || editResult.isFocused())) return true;
     return editing(container);

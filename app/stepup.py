@@ -34,6 +34,7 @@ PRIVILEGED: list[tuple[tuple[str, ...], re.Pattern]] = [
     (("PUT",), re.compile(r"^/api/plugin-settings$")),
     (WRITE, re.compile(r"^/api/backups/[^/]+/restore$")),
     (WRITE, re.compile(r"^/api/remediation/rules(/[^/]+)?(/run)?$")),                      # a rule can run a command on a host
+    (WRITE, re.compile(r"^/api/updates/(install-settings|\d+/(install|updater)|runs/\d+/(rollback|snapshot/remove))$")),   # installs software on a host as root, or changes who may
     (WRITE, re.compile(r"^/api/probes(/\d+)?(/(command|config|token))?$")),                # a remote site: its token and the commands sent to it
     (WRITE, re.compile(r"^/api/remote/\d+/(session|saved/[^/]+)$")),
     (("PUT", "POST"), re.compile(r"^/api/devices/\d+/(hostprobe(/install)?|monitor(/test)?)$")),   # logins for a host (also trying one: it may use a stored login)
@@ -63,6 +64,7 @@ NOT_PRIVILEGED: dict[tuple[str, str], str] = {
     ("POST", "/api/access-review/complete"): "records that a review was done: no access changes",
     ("POST", "/api/approvals"): "only asks for permission: nothing happens until another administrator approves, which is the privileged step",
     ("POST", "/api/approvals/{approval_id}/cancel"): "withdraws the person's own request",
+    ("POST", "/api/updates/runs/{run_id}/cancel"): "cancels an update run that has not started, which makes things safer",
     ("POST", "/api/ingest/window"): "covered below: every ingest write is privileged (this entry only documents the window)",
 }
 

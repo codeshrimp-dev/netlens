@@ -59,7 +59,7 @@ if ! S true >/dev/null 2>&1; then say "error this login may not use sudo (or the
 INST=""; [ -r {scripts.WRAPPER_PATH} ] && INST=$(grep -m1 'netlens-probe-script-version' {scripts.WRAPPER_PATH} | awk '{{print $NF}}')
 say "result installed_version=${{INST:-none}}"
 say "result account=$(id "$USER_" >/dev/null 2>&1 && echo yes || echo no)"
-say "result sshd_block=$(grep -q '{BLOCK_BEGIN}' /etc/ssh/sshd_config 2>/dev/null && echo yes || echo no)"
+say "result sshd_block=$(S grep -q '{BLOCK_BEGIN}' /etc/ssh/sshd_config 2>/dev/null && echo yes || echo no)"
 say "result ca_file=$([ -r {CA_FILE} ] && echo yes || echo no)"
 if [ "$ACTION" = "check" ]; then say "done check: nothing was changed"; exit 0; fi
 STAMP=$(date +%Y%m%d%H%M%S)
@@ -70,9 +70,12 @@ unmanaged() {{ awk -v b='{BLOCK_BEGIN}' -v e='{BLOCK_END}' '
   /^# Netlens read-only probe \\(added by Netlens/ {{ leg = 1; next }}
   leg == 1 {{ if ($0 ~ /^[[:space:]]*AllowAgentForwarding[[:space:]]+no/) leg = 0; next }}
   {{ print }}'; }}
-unmanaged /etc/ssh/sshd_config > "$W/sshd_clean"
+# read through sudo: on Red Hat, Rocky, Alma and Fedora only root may read sshd_config, and an empty copy must never replace it
+S cat /etc/ssh/sshd_config > "$W/sshd_cur" 2>/dev/null
+if [ ! -s "$W/sshd_cur" ] || ! grep -qiE '^[[:space:]]*[a-z]' "$W/sshd_cur"; then say "error /etc/ssh/sshd_config could not be read (or is empty): nothing was changed"; exit 6; fi
+unmanaged "$W/sshd_cur" > "$W/sshd_clean"
 if [ "$ACTION" != "remove" ]; then
-  OTHER=$(grep -rEi '^[[:space:]]*TrustedUserCAKeys' "$W/sshd_clean" /etc/ssh/sshd_config.d/ 2>/dev/null | grep -v '{CA_FILE}' | head -n 1)
+  OTHER=$( (grep -Ei '^[[:space:]]*TrustedUserCAKeys' "$W/sshd_clean"; S sh -c 'cat /etc/ssh/sshd_config.d/*.conf' 2>/dev/null | grep -Ei '^[[:space:]]*TrustedUserCAKeys') | grep -v '{CA_FILE}' | head -n 1)
   if [ -n "$OTHER" ]; then say "error this host already trusts another certificate authority ($OTHER): add the Netlens CA public key to that file instead, or use a key login for the probe account"; exit 4; fi
   cat > "$W/probe" <<'NETLENS_SCRIPT_EOF'
 {wrapper}NETLENS_SCRIPT_EOF
@@ -98,11 +101,11 @@ if [ "$ACTION" != "remove" ]; then
 else
   cp "$W/sshd_clean" "$W/sshd_new"
 fi
-if ! cmp -s "$W/sshd_new" /etc/ssh/sshd_config; then
+if ! cmp -s "$W/sshd_new" "$W/sshd_cur"; then
   S cp -p /etc/ssh/sshd_config /etc/ssh/sshd_config.netlens-backup-$STAMP && say "step backed up sshd_config as sshd_config.netlens-backup-$STAMP"
-  S install -m 0644 -o root -g root "$W/sshd_new" /etc/ssh/sshd_config
+  S cp "$W/sshd_new" /etc/ssh/sshd_config                  # cp onto the file keeps its owner and mode (0600 on Red Hat)
   if S sshd -t >/dev/null 2>&1; then
-    (S systemctl reload ssh || S systemctl reload sshd || S service ssh reload || S service sshd reload) >/dev/null 2>&1 && say "step the SSH server reloaded its configuration"
+    (S systemctl reload ssh || S systemctl reload sshd || S service ssh reload || S service sshd reload || S sh -c 'kill -HUP "$(cat /run/sshd.pid 2>/dev/null || cat /var/run/sshd.pid)"') >/dev/null 2>&1 && say "step the SSH server reloaded its configuration"
   else
     S cp -p /etc/ssh/sshd_config.netlens-backup-$STAMP /etc/ssh/sshd_config
     say "error the SSH server configuration did not pass its own test (sshd -t): the old configuration was put back"; exit 6
@@ -359,6 +362,9 @@ async def administer(conn, device_id: int, action: str, admin: dict[str, Any], p
         if row["method"] == "winrm":
             await asyncio.sleep(3)                                                      # the SSH server has just been (re)started
         result["verified"] = await verify(conn, device_id, user)
+        if not result["verified"].get("ok") and "refused" in str(result["verified"].get("error") or "").lower():
+            await asyncio.sleep(3)                                                      # the SSH server was still reloading its configuration
+            result["verified"] = await verify(conn, device_id, user)
         if result["verified"].get("ok") and cfg["provider"] == "static":                # the proof worked: use the locked-down login from now on
             service.save_settings(conn, {"devices": {str(device_id): {"provider": "netlens_ca", "username": user}}})
             result["log"].append(f"Switched the probes of this device to the one-time certificate login of the account {user}")

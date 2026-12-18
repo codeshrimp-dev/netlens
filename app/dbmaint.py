@@ -242,6 +242,7 @@ ORPHANS = (
     ("metric_state", "monitor_id", "host_monitors", "id"),
     ("probe_snapshots", "device_id", "devices", "id"),
     ("patch_status", "device_id", "devices", "id"),
+    ("patch_runs", "device_id", "devices", "id"),
     ("checks", "device_id", "devices", "id"),
     ("checks_hourly", "device_id", "devices", "id"),
     ("port_baselines", "device_id", "devices", "id"),

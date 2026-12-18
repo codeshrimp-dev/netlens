@@ -4,7 +4,7 @@ import { h } from "./util.js";
 // Four-eyes approval (Settings -> Sign-in security): some actions need another administrator to say yes first. This asks for it (with a reason), waits, and resolves true when
 // it was approved so the caller can repeat what it was doing, false when it was denied, cancelled or timed out.
 
-const NAMES = { terminal: "open a terminal", remote: "open a remote desktop", restore: "restore a backup" };
+const NAMES = { terminal: "open a terminal", remote: "open a remote desktop", restore: "restore a backup", updates: "install updates on this host", rollback: "roll this host back to its snapshot" };
 
 export function isApprovalRequired(detail) {
   return typeof detail === "string" && detail.startsWith("approval_required");

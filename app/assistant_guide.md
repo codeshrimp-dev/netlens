@@ -65,6 +65,7 @@ Each workflow lists the calls to look at and the ones that change things. Fetch 
 
 ### Backups and updates
 * `GET /api/backups` lists backups and the schedule; the person makes, restores and downloads them in the interface. `GET /api/update` says whether a newer Netlens exists.
+* `GET /api/updates` is the patch status of the hosts; `GET /api/updates/runs` lists updates installed from Netlens (when an administrator switched that on). Installing updates, setting up the update login of a host and rolling back a snapshot are refused to every assistant token: the person does that in the interface.
 
 ### What Netlens watches besides the network
 * Storage systems (NAS, SAN, Ceph, server hardware): `GET /api/storage` (health, pools and how full they are, volumes and the hosts that use them, disks, open alerts). Backups of virtual machines and containers: `GET /api/guest-backups`.

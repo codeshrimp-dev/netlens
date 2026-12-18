@@ -1,9 +1,11 @@
 // Updates: which hosts have (security) updates waiting and for how long, which need a restart, whether updates install themselves, and which run an
-// operating system that gets no more updates. Read-only: the figures come from the security probe and from Prometheus exporters.
+// operating system that gets no more updates. The figures come from the security probe and from Prometheus exporters. When an administrator
+// switched it on (Settings → Updates), an opened row can also install them (update_install.js) and the newest runs are listed under the table.
 import { get } from "../api.js";
 import { h, clear, timeAgo, isAdmin } from "../util.js";
 import { pageHead, tile, tileRow, emptyState } from "../ui.js";
 import { updateDetail } from "../cards/device_updates.js";
+import { installPanel, MODES } from "../cards/update_install.js";
 
 const SHOW = 50;
 const FILTERS = [
@@ -42,7 +44,7 @@ function auto(x) {
 function detail(x, row) {
   const box = h("td", { colspan: 8 }, h("p", { class: "hint" }, "…"));
   row.after(h("tr", { class: "detail-row" }, box));
-  get(`/api/updates/${x.device_id}`).then((d) => { clear(box); box.append(...updateDetail(d)); })
+  Promise.all([get(`/api/updates/${x.device_id}`), installPanel({ id: x.device_id, name: x.device })]).then(([d, install]) => { clear(box); box.append(...updateDetail(d)); if (install) box.append(install); })
     .catch((e) => { clear(box); box.append(h("p", { class: "hint" }, e.message || String(e))); });
 }
 
@@ -52,10 +54,12 @@ export async function render(container) {
   let filter = (/[?&]filter=([a-z_]+)/.exec(location.hash) || [])[1] || "";
   let q = "", all = false, focusDone = false;
   const settingsLink = isAdmin() ? h("a", { class: "btn", href: "#/settings/updates" }, "Limits") : null;
-  container.append(pageHead("Updates", "Which hosts have updates waiting, how long security updates have waited, which need a restart, and which run an operating system that gets no more updates. Netlens only reads this; it installs nothing.", settingsLink));
   const body = h("div", {});
-  container.append(body);
   const data = await get("/api/updates");
+  const installing = data.install && data.install.enabled;
+  container.append(pageHead("Updates", "Which hosts have updates waiting, how long security updates have waited, which need a restart, and which run an operating system that gets no more updates."
+    + (installing ? " Open a host to install its updates." : " Netlens only reads this; it installs nothing."), settingsLink));
+  container.append(body);
   const s = data.summary;
   if (!s.hosts) {
     body.append(emptyState("No host reports its updates yet",
@@ -118,4 +122,18 @@ export async function render(container) {
     }
   }
   draw();
+  const runs = h("div", {});
+  body.append(runs);
+  get("/api/updates/runs").then((r) => {
+    if (!(r.runs || []).length) return;
+    const rows = r.runs.slice(0, 10);
+    runs.append(h("h2", { class: "update-runs-head" }, "Installed from Netlens"), h("div", { class: "table-wrap" }, h("table", { class: "data compact" },
+      h("thead", {}, h("tr", {}, ["Host", "What", "State", "When", "Result"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, rows.map((x) => h("tr", {},
+        h("td", {}, h("a", { href: `#/updates?device=${x.device_id}` }, x.device || `device ${x.device_id}`)),
+        h("td", {}, MODES[x.mode] || x.mode),
+        h("td", { class: x.state === "failed" ? "bad" : x.state === "ok" ? "ok" : "" }, x.state === "ok" ? "done" : x.state),
+        h("td", { title: x.requested_by ? `Asked by ${x.requested_by}` : null }, timeAgo(x.finished || x.started || x.not_before || x.created)),
+        h("td", {}, x.result || "")))))));
+  }).catch(() => {});
 }

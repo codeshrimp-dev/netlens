@@ -572,6 +572,7 @@ tool(
 tool("get_update_status", "devices", "Patch status of every host that reports it (security probe or Prometheus exporters): updates and security updates waiting and since when, restart needed, automatic updates on or off, operating system end of life, and what needs attention.", "GET", "/api/updates")
 tool("get_host_updates", "devices", "The patch status of one host, with the packages or Windows updates that are waiting.", "GET", "/api/updates/{device_id}",
      {"device_id": i("The device's id")}, ("device_id",))
+tool("get_update_runs", "devices", "Updates that administrators installed from Netlens (when that is switched on under Settings → Updates): which host, security or all updates, planned/running/done/failed, the snapshot taken first, the counts before and after and the result. Read-only: installing is never possible through MCP.", "GET", "/api/updates/runs")
 tool("get_device_log_context", "devices", "The syslog lines just before and after one line, from the same sender.", "GET", "/api/device-logs/{line_id}/context",
      {"line_id": i("The line's id, from search_device_logs"), "around": i("Lines on each side, default 10")}, ("line_id",), query=("around",))
 tool("get_device_log_status", "devices", "How many device log lines are kept, how long, the size limit, which senders send them, whether passing them on to other syslog servers works, and which log files and log servers lines are read from.", "GET", "/api/device-logs/status")

@@ -16,7 +16,7 @@ from typing import Any
 
 from app.stamps import STAMP
 
-SCHEMA_VERSION = 37
+SCHEMA_VERSION = 38
 
 
 def utcnow() -> str:
@@ -1367,6 +1367,32 @@ def init_db(conn: sqlite3.Connection) -> None:
         )
         """
     )
+    # --- schema v38: updates installed from Netlens (app/patchrun.py) -------------------------------------------------------
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS patch_runs (
+            id INTEGER PRIMARY KEY,
+            device_id INTEGER REFERENCES devices(id) ON DELETE CASCADE,
+            mode TEXT NOT NULL,
+            reboot TEXT NOT NULL DEFAULT 'never',
+            snapshot INTEGER NOT NULL DEFAULT 0,
+            state TEXT NOT NULL,
+            requested_by TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL DEFAULT '',
+            created TEXT NOT NULL,
+            not_before TEXT,
+            window_name TEXT NOT NULL DEFAULT '',
+            started TEXT,
+            finished TEXT,
+            before_pending INTEGER, before_security INTEGER, after_pending INTEGER, after_security INTEGER,
+            rebooted INTEGER NOT NULL DEFAULT 0,
+            snapshot_plugin TEXT, snapshot_guest TEXT, snapshot_host TEXT, snapshot_name TEXT, snapshot_state TEXT,
+            result TEXT NOT NULL DEFAULT '',
+            log TEXT NOT NULL DEFAULT '[]'
+        )
+        """
+    )
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_patch_runs_device ON patch_runs(device_id, id)")
 
     # Indexes
     cur.execute("CREATE INDEX IF NOT EXISTS idx_device_ips_ip ON device_ips(ip)")

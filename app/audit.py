@@ -17,7 +17,7 @@ RETENTION_DAYS = 365
 MAX_ROWS = 50000
 # what is not worth a line: personal preferences, probes reporting with their token, the browser's own speed test, the terminal protocol
 SKIP = re.compile(
-    r"^/api/(login|logout|me/totp/(confirm|disable|recovery)|me/preferences|dashboard/layout|probe/(push|relay)|speedtest/(up|down|ping|browser)|devices/\d+/(ping|trace)|insights/(ask|identify|model-check|incidents/\d+/words)|hostprobe/(ca|settings)$|credentials(/[0-9a-f]+)?$|tls(/(self-signed|upload|restart))?$|vault/kms/(rewrap|finish)$|cert-login$|recordings/\d+$|access-review/(pack|complete|verify)$|scim(/token)?$|approvals(/\d+/(decide|cancel))?$|hosts/(apply|settings)$|devices/\d+/hostprobe/(run|diagnose|install)$|analysis/\d+/send$)"
+    r"^/api/(login|logout|me/totp/(confirm|disable|recovery)|me/preferences|dashboard/layout|probe/(push|relay)|speedtest/(up|down|ping|browser)|devices/\d+/(ping|trace)|insights/(ask|identify|model-check|incidents/\d+/words)|hostprobe/(ca|settings)$|credentials(/[0-9a-f]+)?$|tls(/(self-signed|upload|restart))?$|vault/kms/(rewrap|finish)$|cert-login$|recordings/\d+$|access-review/(pack|complete|verify)$|scim(/token)?$|approvals(/\d+/(decide|cancel))?$|hosts/(apply|settings)$|devices/\d+/hostprobe/(run|diagnose|install)$|updates/(install-settings|\d+/(install|updater)|runs/\d+/rollback)$|analysis/\d+/send$)"
 )
 
 # (method, path regex, sentence). {0}, {1}... are the groups; a device id becomes the device's name.
@@ -32,6 +32,9 @@ PATTERNS: list[tuple[str, str, str]] = [
     ("DELETE", r"^/api/devices/(\d+)/monitor$", "Removed health monitoring of {d0}"),
     ("PUT", r"^/api/devices/(\d+)/limits$", "Changed the health limits of {d0}"),
     ("PUT", r"^/api/monitoring/limits$", "Changed the general health limits"),
+    ("POST", r"^/api/updates/runs/(\d+)/cancel$", "Cancelled update run {0}"),
+    ("POST", r"^/api/updates/runs/(\d+)/snapshot/remove$", "Removed the snapshot taken before update run {0}"),
+    ("PUT", r"^/api/updates/settings$", "Changed the limits of the Updates page"),
     ("POST", r"^/api/devices/(\d+)/monitor/run$", "Read the health of {d0} now"),
     ("POST", r"^/api/service-checks$", "Added a service check"),
     ("PATCH", r"^/api/service-checks/(\d+)$", "Changed service check {0}"),

@@ -1,12 +1,12 @@
 {
   "id": "proxmox",
   "name": "Proxmox VE",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "api_version": 1,
   "diagnose": true,
   "kind": "hypervisor",
   "author": "Netlens",
-  "description": "Reads your Proxmox VMs and containers so the map and device pages show which devices run on which Proxmox host. Read-only, unless you let auto-remediation restart a guest (then the token also needs the VM.PowerMgmt privilege).",
+  "description": "Reads your Proxmox VMs and containers so the map and device pages show which devices run on which Proxmox host. Read-only, unless you let auto-remediation restart a guest (the token then also needs VM.PowerMgmt) or let Netlens take a snapshot before it installs updates (VM.Snapshot, and VM.Snapshot.Rollback to roll back).",
   "timeout": 120,
   "config": [
     {
@@ -110,5 +110,6 @@
     "shutdown",
     "start"
   ],
+  "snapshots": true,
   "homepage": "https://www.proxmox.com/"
 }

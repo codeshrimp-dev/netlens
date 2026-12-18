@@ -184,3 +184,96 @@ def test_power_with_a_password_login_sends_the_csrf_token(monkeypatch):
     fake, cfg = _power_with(monkeypatch, config={"servers": [{"host": "https://pve.test:8006", "username": "root@pam", "password": "p"}]})
     _px.power(cfg, {"guest_id": "100", "host": "pve1", "action": "reboot"})
     assert fake.calls[-1][2]["CSRFPreventionToken"] == "x" and "PVEAuthCookie" in fake.calls[-1][2]["Cookie"]
+
+
+# ----------------------------------------------------------------------------- snapshots (before updates)
+class SnapshotTransport(FakeTransport):
+    """Answers the snapshot calls like Proxmox: a task id at once, the task status after a few looks."""
+
+    def __init__(self, task_ends="OK", looks=2, status_for=None, guest_status=None):
+        super().__init__(status_for=status_for)
+        self.task_ends, self.looks, self.seen, self.guest_status = task_ends, looks, 0, guest_status or {}
+
+    def __call__(self, method, url, headers, body):
+        path = url.split("/api2/json", 1)[1]
+        if path in self.status_for:
+            self.calls.append((method, path, dict(headers), body))
+            return self.status_for[path], b'{"data":null,"errors":{"snapname":"invalid"}}'
+        if "/snapshot" in path and method in ("POST", "DELETE"):
+            self.calls.append((method, path, dict(headers), body))
+            return 200, b'{"data":"UPID:pve1:0002:snap"}'
+        if "/tasks/" in path:
+            self.calls.append((method, path, dict(headers), body))
+            self.seen += 1
+            done = self.seen >= self.looks
+            return 200, json.dumps({"data": {"status": "stopped" if done else "running", "exitstatus": self.task_ends if done else None}}).encode()
+        if path.endswith("/status/current"):
+            self.calls.append((method, path, dict(headers), body))
+            return 200, json.dumps({"data": {"status": self.guest_status.get(path, "stopped")}}).encode()
+        if path.endswith("/snapshot") and method == "GET":
+            self.calls.append((method, path, dict(headers), body))
+            return 200, json.dumps({"data": [{"name": "netlens-upd-1", "description": "before", "snaptime": 1766000000}, {"name": "current"}]}).encode()
+        return super().__call__(method, url, headers, body)
+
+
+def _snap_with(monkeypatch, **kw):
+    fake = SnapshotTransport(**kw)
+    monkeypatch.setattr(_px, "CLIENT_FACTORY", lambda cfg: ProxmoxClient(cfg, transport=fake))
+    monkeypatch.setattr(_px.time, "sleep", lambda s: None)
+    return fake, {"servers": [{"host": "https://pve.test:8006", "token_id": "u@pam!nl", "token_secret": "S"}]}
+
+
+def test_snapshot_create_of_a_vm_takes_the_disks_only_and_waits_for_the_task(monkeypatch):
+    fake, cfg = _snap_with(monkeypatch, looks=3)
+    out = _px.snapshot(cfg, {"guest_id": "100", "host": "pve1", "action": "create", "name": "netlens-upd-20261218-0400-7", "description": "before updates"})
+    assert out["name"] == "netlens-upd-20261218-0400-7" and "taken" in out["message"]
+    post = [c for c in fake.calls if c[0] == "POST"][0]
+    assert post[1] == "/nodes/pve1/qemu/100/snapshot"
+    fields = urllib.parse.parse_qs(post[3].decode())
+    assert fields["snapname"] == ["netlens-upd-20261218-0400-7"] and fields["vmstate"] == ["0"] and fields["description"] == ["before updates"]
+    assert sum(1 for c in fake.calls if "/tasks/" in c[1]) == 3                    # it waited until the task stopped
+    assert "UPID%3Apve1%3A0002%3Asnap" in [c for c in fake.calls if "/tasks/" in c[1]][0][1]
+
+
+def test_snapshot_of_a_container_has_no_memory_option(monkeypatch):
+    fake, cfg = _snap_with(monkeypatch)
+    _px.snapshot(cfg, {"guest_id": "102", "host": "pve1", "action": "create", "name": "netlens-a"})
+    post = [c for c in fake.calls if c[0] == "POST"][0]
+    assert post[1] == "/nodes/pve1/lxc/102/snapshot" and b"vmstate" not in post[3]
+
+
+def test_a_failed_snapshot_task_and_missing_rights_are_said_plainly(monkeypatch):
+    fake, cfg = _snap_with(monkeypatch, task_ends="snapshot feature is not available")
+    with pytest.raises(ProxmoxError, match="task failed: snapshot feature is not available"):
+        _px.snapshot(cfg, {"guest_id": "100", "host": "pve1", "action": "create", "name": "netlens-a"})
+    fake, cfg = _snap_with(monkeypatch, status_for={"/nodes/pve1/qemu/100/snapshot": 403})
+    with pytest.raises(ProxmoxError, match="VM.Snapshot"):
+        _px.snapshot(cfg, {"guest_id": "100", "host": "pve1", "action": "create", "name": "netlens-a"})
+    with pytest.raises(ValueError, match="snapshot name"):
+        _px.snapshot(cfg, {"guest_id": "100", "host": "pve1", "action": "create", "name": "../etc"})
+    with pytest.raises(ValueError):
+        _px.snapshot(cfg, {"guest_id": "100", "host": "pve1", "action": "format", "name": "netlens-a"})
+
+
+def test_a_task_that_never_ends_gives_up_after_the_limit(monkeypatch):
+    fake, cfg = _snap_with(monkeypatch, looks=10_000)
+    with pytest.raises(ProxmoxError, match="did not end within 10 seconds"):
+        _px.snapshot(cfg, {"guest_id": "100", "host": "pve1", "action": "create", "name": "netlens-a", "wait_s": 10})
+
+
+def test_rollback_of_a_running_vm_starts_it_again_and_delete_and_list_work(monkeypatch):
+    fake, cfg = _snap_with(monkeypatch, looks=1)
+    out = _px.snapshot(cfg, {"guest_id": "100", "host": "pve1", "action": "rollback", "name": "netlens-upd-1"})
+    posts = [c[1] for c in fake.calls if c[0] == "POST"]
+    assert posts == ["/nodes/pve1/qemu/100/snapshot/netlens-upd-1/rollback", "/nodes/pve1/qemu/100/status/start"] and out["started"] is True
+    fake, cfg = _snap_with(monkeypatch, looks=1, guest_status={"/nodes/pve1/qemu/100/status/current": "running"})
+    out = _px.snapshot(cfg, {"guest_id": "100", "host": "pve1", "action": "rollback", "name": "netlens-upd-1"})
+    assert out["started"] is False and [c[1] for c in fake.calls if c[0] == "POST"] == ["/nodes/pve1/qemu/100/snapshot/netlens-upd-1/rollback"]
+    fake, cfg = _snap_with(monkeypatch, looks=1)
+    _px.snapshot(cfg, {"guest_id": "103", "host": "pve1", "action": "rollback", "name": "netlens-upd-1"})   # a stopped guest stays stopped
+    assert [c[1] for c in fake.calls if c[0] == "POST"] == ["/nodes/pve1/lxc/103/snapshot/netlens-upd-1/rollback"]
+    fake, cfg = _snap_with(monkeypatch, looks=1)
+    _px.snapshot(cfg, {"guest_id": "100", "host": "pve1", "action": "delete", "name": "netlens-upd-1"})
+    assert [c for c in fake.calls if c[0] == "DELETE"][0][1] == "/nodes/pve1/qemu/100/snapshot/netlens-upd-1"
+    listed = _px.snapshot(cfg, {"guest_id": "100", "host": "pve1", "action": "list"})
+    assert listed["snapshots"] == [{"name": "netlens-upd-1", "description": "before", "taken": 1766000000}]

@@ -24,7 +24,7 @@ NEVER = re.compile(
     r"^/api/(users|roles|tls|cert-login|approvals|recordings|access-review|scim|vault|shares|sso|backup|restore|auth|setup|login|logout|me|assistant/token|terminal|remote|central|mcp|ingest)(/|$)"
 )
 # reading is fine, changing is not
-READ_ONLY_FOR_CHANGE = re.compile(r"^/api/(licence|remediation|engineer|update|backups|siem|documentation|probes/[^/]+/token)(/|$)")
+READ_ONLY_FOR_CHANGE = re.compile(r"^/api/(licence|remediation|engineer|update|backups|siem|documentation|probes/[^/]+/token|updates/(install-settings|\d+/(install|updater)|runs/\d+/[a-z/]+))(/|$)")
 DELETABLE = re.compile(r"^/api/((service-checks|maintenance|notify-channels|groups)/[^/]+|snoozes)$")      # snoozes are ended with DELETE /api/snoozes?subject=...
 WHY = {
     "never": "an assistant token may not use this part of Netlens (accounts, secrets, backups, remote sessions and sharing are for people)",

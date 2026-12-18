@@ -259,6 +259,9 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(central.loop(app.state.db_path, app.state.scan_manager)))
         tasks.append(asyncio.create_task(central.relay_loop(app)))
         tasks.append(asyncio.create_task(remediation.loop(app.state.db_path)))
+        from app import patchrun
+
+        tasks.append(asyncio.create_task(patchrun.loop(app.state.db_path)))
         from app import escalation
 
         tasks.append(asyncio.create_task(escalation.loop(app.state.db_path)))

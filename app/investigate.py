@@ -207,7 +207,7 @@ def _suspects(conn: sqlite3.Connection, device_ids: list[int], onset: datetime, 
         if started and started[:19] + "Z" >= (onset - timedelta(minutes=20)).strftime(STAMP) and started[:19] + "Z" <= (onset + timedelta(minutes=20)).strftime(STAMP):
             out.append({"score": 70, "text": f"The container {g['name']} (re)started at {started[11:16]} UTC, right at the start."})
     # other scheduled or administrative work around the onset
-    for r in conn.execute("SELECT ts, kind, detail FROM events WHERE ts >= ? AND ts <= ? AND kind IN ('backup_failed', 'guest_backup_failed', 'guest_backup_late', 'remediation_ran', 'firmware_update', 'image_update') ORDER BY id LIMIT 3",
+    for r in conn.execute("SELECT ts, kind, detail FROM events WHERE ts >= ? AND ts <= ? AND kind IN ('backup_failed', 'guest_backup_failed', 'guest_backup_late', 'remediation_ran', 'firmware_update', 'image_update', 'updates_installed', 'updates_failed', 'updates_rolled_back') ORDER BY id LIMIT 3",
                           ((onset - timedelta(hours=1)).strftime(STAMP), (onset + timedelta(minutes=30)).strftime(STAMP))):
         out.append({"score": 50, "text": f"At {r['ts'][11:16]} UTC: {(r['detail'] or r['kind'])[:120]}."})
     try:

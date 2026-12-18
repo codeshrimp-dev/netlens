@@ -1,4 +1,4 @@
-"""Proxmox VE plugin: lists the VMs and containers and the host each one runs on (read-only)."""
+"""Proxmox VE plugin: lists the VMs and containers and the host each one runs on. Changes something only when asked: power actions (auto-remediation) and snapshots (before updates)."""
 
 from __future__ import annotations
 
@@ -118,6 +118,11 @@ class ProxmoxError(Exception):
     """Human-readable failure talking to Proxmox."""
 
 
+POWER_NEED = "the VM.PowerMgmt privilege, for example the PVEVMAdmin role on the guest"
+SNAPSHOT_NEED = "the VM.Snapshot privilege (and VM.Snapshot.Rollback to roll back), for example the PVEVMAdmin role on the guest"
+SNAPSHOT_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,39}$")
+
+
 def _ipv4(value: str | None) -> str | None:
     if not value:
         return None
@@ -209,14 +214,47 @@ class ProxmoxClient:
             raise ProxmoxError("permission denied (the account needs at least the PVEAuditor role)")
         return self._decode(status, raw)
 
-    def post(self, path: str, fields: dict) -> Any:
+    def post(self, path: str, fields: dict, need: str = POWER_NEED, method: str = "POST") -> Any:
         headers = {**self._auth_headers(), "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}
-        status, raw = self._transport("POST", self.base + path, headers, urllib.parse.urlencode(fields).encode())
+        status, raw = self._transport(method, self.base + path, headers, urllib.parse.urlencode(fields).encode() if method == "POST" else None)
         if status == 401:
             raise ProxmoxError("authentication failed (check the credentials or API token)")
         if status == 403:
-            raise ProxmoxError("permission denied (the token needs the VM.PowerMgmt privilege, for example the PVEVMAdmin role on the guest, and 'Privilege Separation' off or the role given to the token too)")
+            raise ProxmoxError(f"permission denied (the token needs {need}, and 'Privilege Separation' off or the role given to the token too)")
+        if status == 400:
+            raise ProxmoxError("Proxmox refused the request: " + self._reason(raw))
+        if status >= 500:
+            raise ProxmoxError(f"Proxmox could not do it (HTTP {status}): " + self._reason(raw))
         return self._decode(status, raw)
+
+    def delete(self, path: str, need: str) -> Any:
+        return self.post(path, {}, need, method="DELETE")
+
+    @staticmethod
+    def _reason(raw: bytes) -> str:
+        try:
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+        except ValueError:
+            return raw.decode("utf-8", errors="replace").strip()[:200] or "no reason given"
+        errors = data.get("errors") if isinstance(data, dict) else None
+        text = "; ".join(f"{k}: {v}" for k, v in errors.items()) if isinstance(errors, dict) else str((data or {}).get("message") or "")
+        return text.strip()[:200] or "no reason given"
+
+    def wait_task(self, node: str, upid: Any, limit: float = 540.0, pause: float = 2.0, sleep: Callable[[float], None] | None = None) -> None:
+        """Wait for a Proxmox task (a snapshot, a rollback) to end; raises when it failed or took longer than `limit` seconds."""
+        if not isinstance(upid, str) or not upid.startswith("UPID:"):
+            return                                   # an older Proxmox answered at once, without a task
+        waited = 0.0
+        while True:
+            state = self._try(f"/nodes/{node}/tasks/{urllib.parse.quote(upid, safe='')}/status") or {}
+            if state.get("status") == "stopped":
+                if str(state.get("exitstatus") or "") != "OK":
+                    raise ProxmoxError(f"the Proxmox task failed: {str(state.get('exitstatus') or 'unknown error')[:200]}")
+                return
+            if waited >= limit:
+                raise ProxmoxError(f"the Proxmox task did not end within {int(limit)} seconds (it may still be running: see Tasks in Proxmox)")
+            (sleep or time.sleep)(pause)
+            waited += pause
 
     def _try(self, path: str) -> Any:
         """GET that returns None instead of raising for per-guest details that may be unavailable."""
@@ -451,11 +489,8 @@ def diagnose(config: dict) -> dict:
     return report
 
 
-def power(config: dict, payload: dict) -> dict:
-    """Reset, reboot, shut down or start one guest. payload: {"guest_id": "101", "host": "pve1", "action": "reset"}. Does not wait for the task to end."""
-    action = payload.get("action")
-    if action not in ("reset", "reboot", "shutdown", "start"):
-        raise ValueError(f"unknown action {action!r}")
+def _locate(config: dict, payload: dict):
+    """(client, guest) for payload {"guest_id": "101" or "pve1/101", "host": "pve1"}: the first configured Proxmox that has this guest."""
     vmid = str(payload.get("guest_id") or "").split("/")[-1]
     node = payload.get("host") or ""
     if not vmid.isdigit():
@@ -468,13 +503,63 @@ def power(config: dict, payload: dict) -> dict:
         except ProxmoxError as exc:
             problems.append(str(exc))
             continue
-        if not found:
-            continue
-        guest = found[0]
-        if action == "start" and guest.get("status") == "running":
-            return {"message": f"{guest.get('name') or vmid} is already running"}
-        verb = "reboot" if action == "reset" and guest["type"] == "lxc" else action      # a container has no reset button
-        fields = {"timeout": "60", "forceStop": "1"} if verb == "shutdown" else {}
-        client.post(f"/nodes/{guest['node']}/{guest['type']}/{int(guest['vmid'])}/status/{verb}", fields)
-        return {"message": f"{verb} sent to {guest.get('name') or vmid} on {guest['node']}"}
+        if found:
+            return client, found[0]
     raise ProxmoxError(problems[0] if problems else f"guest {vmid} was not found on any configured Proxmox server")
+
+
+def power(config: dict, payload: dict) -> dict:
+    """Reset, reboot, shut down or start one guest. payload: {"guest_id": "101", "host": "pve1", "action": "reset"}. Does not wait for the task to end."""
+    action = payload.get("action")
+    if action not in ("reset", "reboot", "shutdown", "start"):
+        raise ValueError(f"unknown action {action!r}")
+    client, guest = _locate(config, payload)
+    vmid = guest["vmid"]
+    if action == "start" and guest.get("status") == "running":
+        return {"message": f"{guest.get('name') or vmid} is already running"}
+    verb = "reboot" if action == "reset" and guest["type"] == "lxc" else action      # a container has no reset button
+    fields = {"timeout": "60", "forceStop": "1"} if verb == "shutdown" else {}
+    client.post(f"/nodes/{guest['node']}/{guest['type']}/{int(guest['vmid'])}/status/{verb}", fields)
+    return {"message": f"{verb} sent to {guest.get('name') or vmid} on {guest['node']}"}
+
+
+def snapshot(config: dict, payload: dict) -> dict:
+    """Snapshots of one guest, for Netlens's "snapshot before updates". payload: {"guest_id", "host", "action": "create" | "rollback" | "delete" | "list", "name", "description"}.
+    create, rollback and delete wait for the Proxmox task to end. A rollback of a guest that was running starts it again (a snapshot without memory leaves it stopped).
+    The token needs VM.Snapshot (create, delete) and VM.Snapshot.Rollback (rollback) on the guest."""
+    action = payload.get("action")
+    if action not in ("create", "rollback", "delete", "list"):
+        raise ValueError(f"unknown snapshot action {action!r}")
+    client, guest = _locate(config, payload)
+    base = f"/nodes/{guest['node']}/{guest['type']}/{int(guest['vmid'])}"
+    label = f"{guest.get('name') or guest['vmid']} on {guest['node']}"
+    if action == "list":
+        rows = client.get(base + "/snapshot") or []
+        return {"snapshots": [{"name": r.get("name"), "description": str(r.get("description") or "")[:200], "taken": r.get("snaptime")}
+                              for r in rows if isinstance(r, dict) and r.get("name") and r.get("name") != "current"]}
+    name = str(payload.get("name") or "")
+    if not SNAPSHOT_NAME_RE.match(name):
+        raise ValueError("a snapshot name is 2-40 letters, digits, - or _, starting with a letter")
+    limit = float(payload.get("wait_s") or 540)
+    if action == "create":
+        fields = {"snapname": name, "description": str(payload.get("description") or "")[:200]}
+        if guest["type"] == "qemu":
+            fields["vmstate"] = "0"                 # the disks only: quick, and enough to go back to before an update
+        upid = client.post(base + "/snapshot", fields, SNAPSHOT_NEED)
+        client.wait_task(guest["node"], upid, limit)
+        return {"message": f"snapshot {name} of {label} taken", "name": name, "guest": label}
+    if action == "delete":
+        upid = client.delete(f"{base}/snapshot/{name}", SNAPSHOT_NEED)
+        client.wait_task(guest["node"], upid, limit)
+        return {"message": f"snapshot {name} of {label} removed", "name": name}
+    was_running = guest.get("status") == "running"
+    upid = client.post(f"{base}/snapshot/{name}/rollback", {}, SNAPSHOT_NEED)
+    client.wait_task(guest["node"], upid, limit)
+    started = False
+    if was_running:
+        now = client._try(base + "/status/current") or {}
+        if now.get("status") != "running":
+            upid = client.post(base + "/status/start", {}, POWER_NEED)
+            client.wait_task(guest["node"], upid, 120.0)
+            started = True
+    return {"message": f"{label} was rolled back to snapshot {name}" + (" and started again" if started else ""), "name": name, "started": started}

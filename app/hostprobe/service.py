@@ -240,7 +240,7 @@ async def _linux(cred: credentials.Credential, address: str, port: int, known: s
         cred.passphrase,
         scripts.locked_command(probe),
         known,
-        timeout=30.0 if probe != "storage" else 200.0,
+        timeout=_TIMEOUT.get(probe, 30.0),                  # security: dnf and zypper refresh their lists first, which can take a minute or more
         certificate=cred.certificate,
     )
     if "##end" in out:                  # the host ran its own installed script (its version is in the answer)

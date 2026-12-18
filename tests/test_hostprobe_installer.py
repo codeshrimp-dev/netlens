@@ -325,3 +325,16 @@ def test_a_windows_host_over_winrm_is_installed_through_winrm_and_then_switched_
     assert {u[0] for u in seen["users"]} == {"admin@example.com"} and all(u[1] == "adminpw" and u[2] == 5986 and u[3] for u in seen["users"])      # the admin login, not the monitor's
     assert service.device_config(conn, 1)["provider"] == "netlens_ca" and service.device_config(conn, 1)["username"] == "netlens-ro"
     assert "adminpw" not in str(r) and not any("adminpw" in c for c in seen["scripts"])
+
+
+def test_sshd_config_is_read_through_sudo_and_an_empty_copy_never_replaces_it():
+    """On Red Hat, Rocky, Alma and Fedora only root may read sshd_config: read as the plain login it came back empty, and the installer wrote a
+    configuration that held nothing but the Netlens blocks. It is now read through sudo, an empty or unreadable copy stops the install, and the file keeps its mode."""
+    from app.hostprobe import installer, updater
+
+    for text in (installer.linux_script("install", "netlens-ro", "ssh-ed25519 AAAA x", "pw", None, False), updater.install_script("install", "pw", None, False)):
+        assert 'S cat /etc/ssh/sshd_config > "$W/sshd_cur"' in text
+        assert "could not be read (or is empty): nothing was changed" in text
+        assert "unmanaged /etc/ssh/sshd_config" not in text and "' /etc/ssh/sshd_config > \"$W/sshd_new\"" not in text
+        assert 'S cp "$W/sshd_new" /etc/ssh/sshd_config' in text and "install -m 0644 -o root -g root \"$W/sshd_new\"" not in text
+        assert 'cmp -s "$W/sshd_new" "$W/sshd_cur"' in text

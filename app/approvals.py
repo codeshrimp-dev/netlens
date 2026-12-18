@@ -1,6 +1,7 @@
 """Four-eyes approval (Enterprise): some actions need a second administrator to say yes first.
 
-Which actions: opening a terminal, opening a remote desktop, and restoring a backup (Settings -> Sign-in security). The person who wants to do it asks, with a reason; another
+Which actions: opening a terminal, opening a remote desktop, restoring a backup, installing updates on a host and rolling a host back to a snapshot
+(Settings -> Sign-in security). The person who wants to do it asks, with a reason; another
 administrator (never the same person) approves or denies; an approval is good for one use, for a few minutes, for exactly that target. Everything is in the audit log and an
 alert goes out when somebody asks.
 
@@ -21,7 +22,8 @@ from app.db import add_event, insert_id, utcnow
 from app.stamps import fmt as _iso
 from app.stamps import now as _now
 
-ACTIONS = {"terminal": "Open a terminal", "remote": "Open a remote desktop", "restore": "Restore a backup"}
+ACTIONS = {"terminal": "Open a terminal", "remote": "Open a remote desktop", "restore": "Restore a backup", "updates": "Install updates on a host",
+           "rollback": "Roll a host back to a snapshot"}
 PENDING_MINUTES = 30
 MAX_PENDING_PER_USER = 5
 

@@ -62,7 +62,7 @@ export async function buildSecurityCard() {
     minPassword.min = "8";
     const adminNets = h("textarea", { rows: 3, class: "mono", placeholder: "10.0.0.0/8\n192.168.1.0/24  (one per line; empty = from anywhere)", "aria-label": "Networks administration is allowed from" });
     adminNets.value = (p.admin_networks || []).join("\n");
-    const FOUR = [["terminal", "Opening a terminal"], ["remote", "Opening a remote desktop"], ["restore", "Restoring a backup"]];
+    const FOUR = [["terminal", "Opening a terminal"], ["remote", "Opening a remote desktop"], ["restore", "Restoring a backup"], ["updates", "Installing updates on a host"], ["rollback", "Rolling a host back to a snapshot"]];
     const fourBoxes = FOUR.map(([v, t]) => { const b = h("input", { type: "checkbox", checked: (p.four_eyes || []).includes(v), value: v }); return [b, h("label", { class: "check-row" }, b, ` ${t}`)]; });
     const fourMinutes = num(p.four_eyes_minutes || 15, 240, "Minutes an approval lasts");
     fourMinutes.min = "1";

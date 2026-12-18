@@ -130,6 +130,18 @@ def _power(value: Any, kind: str) -> list[str]:
     return [a for a in POWER_ACTIONS if a in items]
 
 
+def _snapshots(value: Any, kind: str) -> bool:
+    """A hypervisor plugin that has snapshot(config, {"guest_id", "host", "action": create | rollback | delete | list, "name", "description"}) says so with
+    "snapshots": true. Netlens then offers a snapshot before it installs updates on a guest, and a roll back afterwards."""
+    if value is None or value is False:
+        return False
+    if value is not True:
+        _fail("snapshots", "must be true or false")
+    if kind != "hypervisor":
+        _fail("snapshots", "only a hypervisor plugin has snapshots")
+    return True
+
+
 def _capabilities(value: Any, kind: str) -> list[str]:
     """DNS plugins say what the server can do: `marker` (a comment on each record, so Netlens can tell its own records
     from others) and `delete` (it can remove records)."""
@@ -359,6 +371,7 @@ def validate_manifest(data: Any) -> dict:
         "diagnose": bool(data.get("diagnose", False)),  # the plugin has diagnose(config): a report for its author
         "capabilities": _capabilities(data.get("capabilities"), kind),
         "power": _power(data.get("power"), kind),
+        "snapshots": _snapshots(data.get("snapshots"), kind),
         "info": _info(data.get("info")),
         "dashboard": _dashboard(data.get("dashboard")),
         "config": fields,

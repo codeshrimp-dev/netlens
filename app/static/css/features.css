@@ -1129,3 +1129,18 @@ details.exposure-item > :not(summary), .config-change > :not(summary) { margin-l
 .dev-glance { display: flow-root; }          /* its last chip row keeps its margin inside, so the page can hold its height while it reloads */
 /* a page that refreshes builds its new copy here, laid out at full width but out of sight, until its cards have their data */
 .page-stage { position: absolute; left: -100000px; top: 0; visibility: hidden; pointer-events: none; }
+
+/* Installing updates from Netlens: the dialogs and the newest runs of a host (cards/update_install.js) */
+dialog.update-dialog { margin: auto; padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); width: min(560px, calc(100% - 32px)); max-height: calc(100% - 48px); overflow: auto; }
+dialog.update-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+dialog.update-dialog h2 { margin: 0 0 8px; }
+dialog.update-dialog form { display: flex; flex-direction: column; gap: 8px; }
+dialog.update-dialog fieldset { border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 10px 8px; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+dialog.update-dialog .field-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+dialog.update-dialog .field-row[hidden] { display: none; }
+dialog.update-dialog .step-log { margin: 0; padding-left: 18px; max-height: 14rem; overflow: auto; font-size: 0.9em; }
+.update-install h3 { margin: 10px 0 6px; font-size: 1em; }
+.update-runs { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.update-run .btn-row { margin-top: 4px; }
+.update-log { margin: 6px 0 0; padding: 8px; max-height: 16rem; overflow: auto; background: var(--surface-2, rgba(127,127,127,0.08)); border-radius: var(--radius-sm); font-size: 0.85em; white-space: pre-wrap; word-break: break-word; }
+.update-runs-head { margin: 16px 0 8px; }
