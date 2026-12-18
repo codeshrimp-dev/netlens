@@ -178,3 +178,25 @@ def test_sizes_have_one_format_everywhere():
     assert out == ["–", "0 B", "1023 B", "1.0 KB", "1.5 KB", "54.0 GB", "250 GB", "1.8 TB", "-4.8 MB"]
     from app.units import nice_bytes
     assert [nice_bytes(x) for x in (0, 1023, 1024, 1536, 54 * 1024 ** 3, 250 * 1024 ** 3, 2e12, -5e6)] == out[1:]      # the server says the same
+
+
+def test_a_refreshed_page_is_swapped_in_only_once_its_cards_and_graphs_are_in():
+    # a fake page: `busy` stands for a graph that is still fetching (aria-busy); no DOM is needed for the waiting itself
+    out = run("holdheights.js", """
+      globalThis.MutationObserver = class { observe() {} disconnect() {} };
+      const t0 = Date.now(), log = [];
+      const page = { busy: true, querySelector() { return this.busy ? {} : null; } };
+      let open;
+      const pending = [new Promise((r) => { open = r; })];
+      setTimeout(() => { log.push(["card", Date.now() - t0]); open(); }, 200);
+      setTimeout(() => { log.push(["graph", Date.now() - t0]); page.busy = false; }, 400);
+      await m.whenSettled(page, pending, { quietMs: 50, maxMs: 3000 });
+      const settled = Date.now() - t0;
+      const stuck = { querySelector() { return {}; } };              // a graph that never answers holds the page back no longer than maxMs
+      const t1 = Date.now();
+      await m.whenSettled(stuck, [], { quietMs: 50, maxMs: 300 });
+      return { settled, gaveUp: Date.now() - t1, log };""")
+    assert [name for name, _ in out["log"]] == ["card", "graph"]
+    assert out["settled"] >= 400                       # not before the card and the graph were both in
+    assert out["settled"] < 1500
+    assert 280 <= out["gaveUp"] < 1000

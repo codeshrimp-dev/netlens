@@ -57,3 +57,28 @@ export function holdHeights(root, heights, { maxMs = 4000, settleMs = 600 } = {}
   check();
   return stop;
 }
+
+// Resolves when a copy of a page that is built out of sight has filled in: every promise in `pending` (the cards
+// it waits for) has settled, nothing in it is still loading (aria-busy, set by a graph while it fetches) and it
+// has not changed for `quietMs`. Never later than `maxMs`, so a slow card cannot hold the page back for ever.
+export function whenSettled(root, pending = [], { quietMs = 150, maxMs = 6000 } = {}) {
+  return new Promise((resolve) => {
+    let quiet = null, done = false, cardsIn = false;
+    const finish = () => { if (done) return; done = true; clearTimeout(quiet); clearTimeout(limit); clearInterval(poll); changes.disconnect(); resolve(); };
+    const check = () => {
+      clearTimeout(quiet);
+      if (!cardsIn || root.querySelector('[aria-busy="true"]')) return;
+      quiet = setTimeout(() => { if (!root.querySelector('[aria-busy="true"]')) finish(); }, quietMs);
+    };
+    const changes = new MutationObserver(check);
+    changes.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-busy"], characterData: true });
+    const limit = setTimeout(finish, maxMs);
+    const poll = setInterval(check, 500);          // a promise added to `pending` while waiting is caught up with here
+    let seen = 0;
+    const waitAll = () => {
+      seen = pending.length;
+      Promise.allSettled(pending.slice()).then(() => { if (pending.length > seen) waitAll(); else { cardsIn = true; check(); } });
+    };
+    waitAll();
+  });
+}

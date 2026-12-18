@@ -561,6 +561,7 @@ export function metricGraph({ entity, id, metric, label = "", title, unit = "", 
     const mineToken = ++token;
     const list = OVERLAYS.get(key) || [];
     drawChips();
+    box.setAttribute("aria-busy", "true");          // a page that swaps in a new copy waits until no graph in it is still loading
     try {
       const asked = mine.query();
       const [data, ...extra] = await Promise.all([
@@ -580,6 +581,8 @@ export function metricGraph({ entity, id, metric, label = "", title, unit = "", 
         : `Lowest ${formatValue(s.lo, u)} \u00b7 average ${formatValue(s.avg, u)} \u00b7 highest ${formatValue(s.hi, u)}`;
     } catch (err) {
       if (mineToken === token) body.replaceChildren(h("p", { class: "error" }, err.message || "Could not load the graph"));
+    } finally {
+      if (mineToken === token) box.removeAttribute("aria-busy");
     }
   }
 

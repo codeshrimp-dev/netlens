@@ -1127,3 +1127,5 @@ details.exposure-item > :not(summary), .config-change > :not(summary) { margin-l
 @media (max-width: 1100px) { .updates-table .col-opt { display: none; } }
 .tg-foot { min-height: 1.5em; min-height: 1lh; }
 .dev-glance { display: flow-root; }          /* its last chip row keeps its margin inside, so the page can hold its height while it reloads */
+/* a page that refreshes builds its new copy here, laid out at full width but out of sight, until its cards have their data */
+.page-stage { position: absolute; left: -100000px; top: 0; visibility: hidden; pointer-events: none; }

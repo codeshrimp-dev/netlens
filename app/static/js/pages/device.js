@@ -1,6 +1,6 @@
 import { get, patch, post, del, ApiError } from "../api.js";
 import { editing } from "../editguard.js";
-import { holdHeights, measureHeights } from "../holdheights.js";
+import { holdHeights, measureHeights, whenSettled } from "../holdheights.js";
 import { compactHelp, kvRow } from "../ui.js";
 import { applyLayout, loadLayout, startBoard } from "../layout_cards.js";
 import { h, clear, fmtTime, timeAgo, typeBadge, statusDot, toast, TYPE_LABELS, shortName, isAdmin, can, sessionInfo, vendorText, vendorTitle } from "../util.js";
@@ -829,6 +829,8 @@ export async function render(container, params) {
   // leaves half a page or two copies of it in the container.
   async function show(device) {
     const page = h("div", {});
+    const pending = [];          // the cards still on their way: a refresh waits for them before it swaps the page in
+    const track = (p) => { pending.push(p); return p; };
 
     const heading = h("div", { class: "heading-row" });
     heading.appendChild(statusDot(device.online));
@@ -891,7 +893,7 @@ export async function render(container, params) {
     const ovRight = column();
     const uptimeSlot = slot("uptime", "Uptime", false, "tiles");
     ovRight.appendChild(uptimeSlot);
-    buildDeviceUptimeCard(device.id).then((c) => {
+    track(buildDeviceUptimeCard(device.id).then((c) => {
       if (disposed) return;
       c.appendChild(buildCalendarSection(device));
       if (isAdmin()) {
@@ -901,15 +903,15 @@ export async function render(container, params) {
         for (const extra of [buildCausesSection(device), buildImpactSection(device)]) { extra.classList.add("admin-only"); c.appendChild(extra); }
       }
       uptimeSlot.appendChild(c);
-    }).catch(() => {});
+    }).catch(() => {}));
     const vulnSlot = slot("vulns", "Vulnerabilities");
     ovRight.appendChild(vulnSlot);
-    buildDeviceVulnCard(device).then((c) => { if (c && !disposed) vulnSlot.appendChild(c); }).catch(() => {});
+    track(buildDeviceVulnCard(device).then((c) => { if (c && !disposed) vulnSlot.appendChild(c); }).catch(() => {}));
     ovRight.appendChild(tag(buildEventsCard(device), "events", "Events", false, "list"));
     if (can("device_logs") || (sessionInfo() && sessionInfo().role === "operator")) {          // its syslog lines, when it sends any
       const logSlot = slot("logs", "Device logs", false, "list");
       ovRight.appendChild(logSlot);
-      buildDeviceLogCard(device).then((c) => { if (c && !disposed) logSlot.appendChild(c); }).catch(() => {});          // its live view stops by itself once the card leaves the page
+      track(buildDeviceLogCard(device).then((c) => { if (c && !disposed) logSlot.appendChild(c); }).catch(() => {}));          // its live view stops by itself once the card leaves the page
     }
     panels.overview = flowOf(ovLeft, ovRight);
 
@@ -918,70 +920,70 @@ export async function render(container, params) {
     const performanceSlot = slot("performance", "Graphs", true, "line");
     // a switch with many ports gets a table of ports with a graph per port: that card is on the Network tab, so its graphs are left out of the general ones
     const portsCardPromise = buildDevicePortsCard(device).catch(() => null);
-    portsCardPromise.then((ports) => {
+    track(portsCardPromise.then((ports) => {
       return buildPerformanceCard("device", device.id, { unlessOnly: ["up", "rtt_ms"], skip: ports ? ["up", "storage_status", "service_stopped", ...PORT_METRICS] : ["up", "storage_status", "service_stopped"] });
-    }).then((c) => { if (c && !disposed) performanceSlot.appendChild(c); }).catch(() => {});
+    }).then((c) => { if (c && !disposed) performanceSlot.appendChild(c); }).catch(() => {}));
     const hLeft = column();
     const hRight = column();
     if (isAdmin()) {
       const monitorSlot = slot("monitor", "Health monitoring");
       hLeft.appendChild(monitorSlot);
-      buildDeviceMonitorCard(device, { onChange: () => load() }).then((c) => { if (c && !disposed) monitorSlot.appendChild(c); }).catch(() => {});
+      track(buildDeviceMonitorCard(device, { onChange: () => load() }).then((c) => { if (c && !disposed) monitorSlot.appendChild(c); }).catch(() => {}));
       const probeSlot = slot("probe", "Host probes");
       hLeft.appendChild(probeSlot);
-      buildDeviceProbeCard(device).then((c) => { if (c && !disposed) probeSlot.appendChild(c); }).catch(() => {});
+      track(buildDeviceProbeCard(device).then((c) => { if (c && !disposed) probeSlot.appendChild(c); }).catch(() => {}));
     }
     const servicesSlot = slot("services", "Service checks", false, "list");
     hRight.appendChild(servicesSlot);
-    buildDeviceServicesCard(device).then((c) => { if (!disposed) servicesSlot.appendChild(c); }).catch(() => {});
+    track(buildDeviceServicesCard(device).then((c) => { if (!disposed) servicesSlot.appendChild(c); }).catch(() => {}));
     const busySlot = slot("busy", "Busy periods", false, "list");
     hRight.appendChild(busySlot);
-    buildDeviceBusyCard(device).then((c) => { if (c && !disposed) busySlot.appendChild(c); }).catch(() => {});
+    track(buildDeviceBusyCard(device).then((c) => { if (c && !disposed) busySlot.appendChild(c); }).catch(() => {}));
     health.appendChild(flowOf(performanceSlot, hLeft, hRight));
     panels.health = health;
 
     // Network: ports, names, Wi-Fi, virtual machines, proxied sites
     const network = h("div", { class: "dev-network" });
     const portsSlot = slot("portstable", "Ports and traffic", true, "table");
-    portsCardPromise.then((ports) => { if (ports && !disposed) portsSlot.appendChild(ports); });
+    track(portsCardPromise.then((ports) => { if (ports && !disposed) portsSlot.appendChild(ports); }));
     // the cards flow over two columns by themselves (CSS columns), so a short card does not leave a hole beside a tall one
     const flow = flowOf(portsSlot);
     const appsSlot = slot("apps", "Applications", false, "list");
     flow.appendChild(appsSlot);
-    buildDeviceApplicationsCard(device).then((c) => { if (c && !disposed) appsSlot.appendChild(c); }).catch(() => {});
+    track(buildDeviceApplicationsCard(device).then((c) => { if (c && !disposed) appsSlot.appendChild(c); }).catch(() => {}));
     const configSlot = slot("config", "Gateway recommendations", false, "list");
     const changesSlot = slot("config-changes", "Configuration changes", false, "list");
     flow.append(configSlot, changesSlot);
-    buildDeviceConfigCards(device).then(({ advice, changes }) => {
+    track(buildDeviceConfigCards(device).then(({ advice, changes }) => {
       if (disposed) return;
       if (advice) configSlot.appendChild(advice);
       if (changes) changesSlot.appendChild(changes);
       setTimeout(() => showCard(configSlot), 50);       // after the tab is on screen
-    }).catch(() => {});
+    }).catch(() => {}));
     flow.appendChild(tag(buildPortsCard(device, () => load()), "openports", "Open ports", true, "table"));
     const wifiSlot = slot("wifi", "Wi-Fi");
     flow.appendChild(wifiSlot);
-    buildDeviceWifiCard(device.id).then((c) => { if (c && !disposed) wifiSlot.appendChild(c); }).catch(() => {});
+    track(buildDeviceWifiCard(device.id).then((c) => { if (c && !disposed) wifiSlot.appendChild(c); }).catch(() => {}));
     const channelsSlot = slot("wifichannels", "Wi-Fi channels", false, "table");
     flow.appendChild(channelsSlot);
-    buildWifiChannelsCard(device.id).then((c) => { if (c && !disposed) { channelsSlot.appendChild(c); setTimeout(() => showCard(channelsSlot), 50); } }).catch(() => {});
+    track(buildWifiChannelsCard(device.id).then((c) => { if (c && !disposed) { channelsSlot.appendChild(c); setTimeout(() => showCard(channelsSlot), 50); } }).catch(() => {}));
     const uplinksSlot = slot("uplinks", "Internet connections", false, "table");
     flow.appendChild(uplinksSlot);
-    buildUplinksCard(device.id).then((c) => { if (c && !disposed) { uplinksSlot.appendChild(c); setTimeout(() => showCard(uplinksSlot), 50); } }).catch(() => {});
+    track(buildUplinksCard(device.id).then((c) => { if (c && !disposed) { uplinksSlot.appendChild(c); setTimeout(() => showCard(uplinksSlot), 50); } }).catch(() => {}));
     const switchPortsSlot = slot("switchports", "Switch ports", true, "table");
     flow.appendChild(switchPortsSlot);
-    buildSwitchPortsCard(device.id).then((c) => { if (c && !disposed) switchPortsSlot.appendChild(c); }).catch(() => {});
+    track(buildSwitchPortsCard(device.id).then((c) => { if (c && !disposed) switchPortsSlot.appendChild(c); }).catch(() => {}));
     if (isHost(device) || device.nic_of || (device.nics || []).length) flow.appendChild(tag(buildNicsCard(device, () => load()), "nics", "Network cards", false, "list"));          // a phone or a camera has one card
     const linkGroupsSlot = slot("linkgroups", "Bonded connection", false, "list");
     flow.appendChild(linkGroupsSlot);
     const drawLinkGroups = () => buildLinkGroupsCard(device, () => { linkGroupsSlot.replaceChildren(); drawLinkGroups(); }).then((c) => { if (c && !disposed) linkGroupsSlot.appendChild(c); }).catch(() => {});
-    drawLinkGroups();
+    track(drawLinkGroups());
     const firewallSlot = slot("firewall", "Firewall");
     flow.appendChild(firewallSlot);
-    buildFirewallCard(device.id).then((c) => { if (c && !disposed) firewallSlot.appendChild(c); }).catch(() => {});
+    track(buildFirewallCard(device.id).then((c) => { if (c && !disposed) firewallSlot.appendChild(c); }).catch(() => {}));
     const portMapSlot = slot("portmap", "Port map");
     flow.appendChild(portMapSlot);
-    buildPortMapCard(device).then((c) => { if (c && !disposed) portMapSlot.appendChild(c); }).catch(() => {});
+    track(buildPortMapCard(device).then((c) => { if (c && !disposed) portMapSlot.appendChild(c); }).catch(() => {}));
     const virtualizationCard = buildVirtualizationCard(device);
     if (virtualizationCard) { flow.appendChild(tag(virtualizationCard, "virtualization", "Virtual machines and containers")); setTimeout(() => showCard(virtualizationCard), 50); }
     const backupCard = buildBackupCard(device);
@@ -1016,14 +1018,14 @@ export async function render(container, params) {
       const tidy = new MutationObserver(() => { tidy.disconnect(); compactHelp(panels.settings); tidy.observe(panels.settings, { childList: true, subtree: true }); });
       compactHelp(panels.settings);
       tidy.observe(panels.settings, { childList: true, subtree: true });
-      buildParentCard(device, (message) => { toast(message, "success"); load(); })
+      track(buildParentCard(device, (message) => { toast(message, "success"); load(); })
         .then((c) => {
           if (disposed) return;
           newEdit.parentSlot.appendChild(c);
           const pform = c.querySelector("form");        // one Save for the whole card
           if (pform) { newEdit.saveWith(pform); for (const b of pform.querySelectorAll("button[type=submit]")) b.hidden = true; }
         })
-        .catch(() => {});
+        .catch(() => {}));
     }
 
     const TABS = [["overview", "Overview"], ["health", "Health"], ["network", "Network"], ["console", "Console"], ["settings", "Settings"]]
@@ -1080,8 +1082,25 @@ export async function render(container, params) {
       };
       look();
     };
-    buildHealthGlance(device, goToGraph).then((el) => { if (el && !disposed) strip.appendChild(el); }).catch(() => {});
+    track(buildHealthGlance(device, goToGraph).then((el) => { if (el && !disposed) strip.appendChild(el); }).catch(() => {}));
 
+    // a refresh builds the new copy out of sight and swaps it in once its cards and graphs have their data,
+    // so nothing on screen goes blank for a moment: the values simply change where they are
+    if (container.firstChild && !keepConsole) {
+      const cs = getComputedStyle(container);
+      const stage = h("div", { class: "page-stage", "aria-hidden": "true", inert: "" });
+      stage.style.width = `${container.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0)}px`;
+      stage.appendChild(page);
+      container.appendChild(stage);
+      await whenSettled(page, pending);
+      if (disposed) return;
+      if (busyNow()) {          // someone started on a form or a menu meanwhile: keep what they are using, try again at the next refresh
+        stage.remove();
+        lastSig = "";
+        return;
+      }
+      select(activeTab);          // a tab chosen while the new copy was loading
+    }
     if (!keepConsole) disposeTerminal();
     editResult = newEdit;
     terminalSlot = newSlot;
@@ -1130,6 +1149,14 @@ export async function render(container, params) {
     }
   }
 
+  // never wipe a form, a menu or a console someone is using
+  function busyNow() {
+    if (customizing || deleteOpen || isMonitorFormOpen() || isPortMapBusy() || isProbeBusy() || isStabilityOpen() || isInsightOpen()) return true;
+    if (terminalSlot && isTerminalActive(terminalSlot)) return true;
+    if (editResult && (editResult.isDirty() || editResult.isFocused())) return true;
+    return editing(container);
+  }
+
   let lastSig = "", lastDraw = 0;
   // `quiet`: the timer asks; nothing is redrawn when the device is the same as a moment ago (the page is rebuilt at most every three minutes then, so its graphs still catch up)
   let reloadAfter = false;
@@ -1171,22 +1198,12 @@ export async function render(container, params) {
   await load();
 
   const interval = setInterval(() => {
-    if (document.hidden) return;
-    if (terminalSlot && isTerminalActive(terminalSlot)) return;
-    if (isStabilityOpen() || isInsightOpen() || customizing) return;
-    if (editResult && (editResult.isDirty() || editResult.isFocused())) return;
-    if (deleteOpen || isMonitorFormOpen() || isPortMapBusy() || isProbeBusy() || editing(container)) return;     // never wipe a form someone is filling in
+    if (document.hidden || busyNow()) return;
     load(true);
   }, 20000);
 
   // show the result of a (full) scan as soon as it is done
-  const onScanFinished = () => {
-    if (customizing) return;
-    if (deleteOpen || isMonitorFormOpen() || isPortMapBusy() || isProbeBusy() || isStabilityOpen() || isInsightOpen() || (terminalSlot && isTerminalActive(terminalSlot))) return;
-    if (editResult && (editResult.isDirty() || editResult.isFocused())) return;
-    if (editing(container)) return;
-    load();
-  };
+  const onScanFinished = () => { if (!busyNow()) load(); };
   document.addEventListener("netlens:scan-finished", onScanFinished);
 
   return () => {
