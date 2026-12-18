@@ -30,6 +30,7 @@ import { stateDot } from "./services.js";
 import { buildParentCard } from "../cards/device_parent.js";
 import { buildDeviceSitesCards } from "../cards/proxy_sites.js";
 import { buildDeviceVulnCard } from "../cards/vulns.js";
+import { buildDeviceUpdatesCard } from "../cards/device_updates.js";
 import { buildScoreChip } from "../cards/device_score.js";
 import { buildStabilitySection, isStabilityOpen } from "../cards/stability.js";
 import { buildCalendarSection, buildCausesSection, buildImpactSection, isInsightOpen } from "../cards/causes.js";
@@ -907,6 +908,9 @@ export async function render(container, params) {
     const vulnSlot = slot("vulns", "Vulnerabilities");
     ovRight.appendChild(vulnSlot);
     track(buildDeviceVulnCard(device).then((c) => { if (c && !disposed) vulnSlot.appendChild(c); }).catch(() => {}));
+    const updatesSlot = slot("updates", "Updates", false, "list");          // waiting (security) updates, a restart, end of life: from the security probe or a metrics plugin
+    ovRight.appendChild(updatesSlot);
+    track(buildDeviceUpdatesCard(device).then((c) => { if (c && !disposed) updatesSlot.appendChild(c); }).catch(() => {}));
     ovRight.appendChild(tag(buildEventsCard(device), "events", "Events", false, "list"));
     if (can("device_logs") || (sessionInfo() && sessionInfo().role === "operator")) {          // its syslog lines, when it sends any
       const logSlot = slot("logs", "Device logs", false, "list");

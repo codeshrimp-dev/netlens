@@ -4,6 +4,9 @@ The version is `<major.minor from VERSION>.<commits since VERSION last changed>`
 
 ## 0.5.21 — 2026-12-18
 
+### Added
+- **Updates on the device page**: the Overview of a host now has an *Updates* card with its operating system, how many updates wait and how many of them fix security problems, what needs attention (a restart, an operating system at its end of life, updates that do not install themselves) and the packages that wait. It shows on hosts that the security probe or a metrics plugin reports on.
+
 ### Changed
 - **Pages switch without flicker**: going to another page (or another part of Settings) cleared the screen first and drew the new page in steps, so it flashed blank and was drawn twice. The new page is now built out of sight while the old one stays on screen, and they swap in one go once it is ready (after 1.5 seconds at most).
 - **The loading circle only shows when loading is slow**: when Netlens opens (a reload, a bookmark, the app on the home screen) the circle, the text and the progress bar now appear only after 1.5 seconds; a quick start shows just the plain background for a moment.

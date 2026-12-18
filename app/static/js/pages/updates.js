@@ -3,6 +3,7 @@
 import { get } from "../api.js";
 import { h, clear, timeAgo, isAdmin } from "../util.js";
 import { pageHead, tile, tileRow, emptyState } from "../ui.js";
+import { updateDetail } from "../cards/device_updates.js";
 
 const SHOW = 50;
 const FILTERS = [
@@ -41,32 +42,8 @@ function auto(x) {
 function detail(x, row) {
   const box = h("td", { colspan: 8 }, h("p", { class: "hint" }, "…"));
   row.after(h("tr", { class: "detail-row" }, box));
-  get(`/api/updates/${x.device_id}`).then((d) => {
-    clear(box);
-    if (d.issues.length) box.append(h("ul", { class: "issue-list" }, d.issues.map((i) => h("li", { class: i.level }, i.text))));
-    const facts = [
-      d.kernel && d.kernel.newest && d.kernel.newest !== d.kernel.running ? `Kernel ${d.kernel.running} runs, ${d.kernel.newest} is installed` : null,
-      d.lists_refreshed ? `Package lists refreshed ${timeAgo(d.lists_refreshed)}` : null,
-      d.defender_sig_age !== null && d.defender_sig_age !== undefined ? `Defender signatures ${d.defender_sig_age} day${d.defender_sig_age === 1 ? "" : "s"} old` : null,
-      `Read ${timeAgo(d.checked)} by ${d.source === "probe" ? "the security probe" : d.source.replace("plugin:", "the plugin ")}`,
-    ].filter(Boolean);
-    box.append(h("p", { class: "hint" }, facts.join(" · ")));
-    if (d.packages && d.packages.length) {
-      let all = false;
-      const list = h("div", {});
-      const draw = () => {
-        clear(list);
-        const shown = all ? d.packages : d.packages.slice(0, 15);
-        list.append(h("table", { class: "data compact" },
-          h("thead", {}, h("tr", {}, ["Package", "Installed", "Available", ""].map((t) => h("th", {}, t)))),
-          h("tbody", {}, shown.map((p) => h("tr", {}, h("td", {}, p.name), h("td", {}, p.from || ""), h("td", {}, p.to || ""),
-            h("td", {}, p.security ? h("strong", { class: "warn" }, p.severity || "security") : (p.severity || "")))))));
-        if (d.packages.length > 15) list.append(h("button", { class: "btn", type: "button", onclick: () => { all = !all; draw(); } }, all ? "Show fewer" : `Show all ${d.packages.length}`));
-      };
-      draw();
-      box.append(list);
-    }
-  }).catch((e) => { clear(box); box.append(h("p", { class: "hint" }, e.message || String(e))); });
+  get(`/api/updates/${x.device_id}`).then((d) => { clear(box); box.append(...updateDetail(d)); })
+    .catch((e) => { clear(box); box.append(h("p", { class: "hint" }, e.message || String(e))); });
 }
 
 export async function render(container) {
