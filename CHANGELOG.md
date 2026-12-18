@@ -2,6 +2,11 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.5.21 — 2026-12-18
+
+### Changed
+- **The loading circle only shows when loading is slow**: when Netlens opens (a reload, a bookmark, the app on the home screen) the circle, the text and the progress bar now appear only after 1.5 seconds; a quick start shows just the plain background for a moment.
+
 ## 0.5.15 — 2026-12-17
 
 ### Added

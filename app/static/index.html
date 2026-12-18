@@ -13,16 +13,19 @@
   <!-- The first thing that is painted while the scripts load (the first visit after an update fetches everything again): a spinner, in the colours of the theme -->
   <style>
     #boot { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #f5f6f8; color: #475569; font: 15px system-ui, sans-serif; }
-    #boot .boot-spin { width: 36px; height: 36px; border: 3px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: boot-spin 0.9s linear infinite; }
+    /* a quick start shows only the plain background: the circle, the text and the bar appear after 1.5 s, when loading is slow */
+    #boot > :not(.boot-slow):not(noscript) { opacity: 0; animation: boot-in 0.2s 1.5s forwards; }
+    #boot .boot-spin { width: 36px; height: 36px; border: 3px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: boot-spin 0.9s linear infinite, boot-in 0.2s 1.5s forwards; }
     #boot .boot-slow { opacity: 0; font-size: 13px; max-width: 28em; text-align: center; animation: boot-show 0.1s 6s forwards; }
     #boot .boot-track { width: min(240px, 60vw); height: 4px; border-radius: 2px; background: currentColor; background: color-mix(in srgb, currentColor 22%, transparent); overflow: hidden; }
     #boot .boot-bar { height: 100%; width: 3%; background: currentColor; transition: width 0.25s ease-out; }
     @keyframes boot-spin { to { transform: rotate(360deg); } }
     @keyframes boot-show { to { opacity: 0.85; } }
+    @keyframes boot-in { to { opacity: 1; } }
     @media (prefers-color-scheme: dark) { #boot { background: #0f172a; color: #94a3b8; } }
     :root[data-theme="dark"] #boot { background: #0f172a; color: #94a3b8; }
     :root[data-theme="light"] #boot { background: #f5f6f8; color: #475569; }
-    @media (prefers-reduced-motion: reduce) { #boot .boot-spin { animation-duration: 3s; } }
+    @media (prefers-reduced-motion: reduce) { #boot .boot-spin { animation-duration: 3s, 0.2s; } }
   </style>
   <script src="js/theme-init.js"></script>
 </head>
