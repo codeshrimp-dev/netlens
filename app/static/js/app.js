@@ -119,14 +119,37 @@ async function renderPage() {
   const fresh = document.createElement("div");
   fresh.className = "page";
 
-  clear(view);
-  view.appendChild(fresh);           // no spinner: pages load fast, and a spinner that flashes for a moment only makes the page jump
+  // The new page is built out of sight while the old one stays on screen (still, and no longer clickable), and they swap in
+  // one go once the new page is drawn: no blank moment and no half-drawn page in between. A page that takes longer than
+  // 1.5 s is shown as it is by then. No spinner: pages load fast, and a spinner that flashes for a moment only makes the page jump.
+  const old = [...view.children];
+  let shown = false;
+  const reveal = () => {
+    if (shown) return;
+    shown = true;
+    for (const node of [...view.children]) if (node !== fresh) node.remove();      // also a page that a newer click left half-built
+    fresh.classList.remove("page-stage");
+    fresh.style.width = "";
+    if (old.length) window.scrollTo(0, 0);
+  };
+  if (old.length) {
+    const cs = getComputedStyle(view);
+    fresh.classList.add("page-stage");
+    fresh.style.width = `${view.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0)}px`;
+    for (const node of old) node.inert = true;
+    view.prepend(fresh);           // first in the document, so the new page finds its own elements by id, not the old page's
+  } else {
+    view.appendChild(fresh);
+  }
+  const slow = setTimeout(() => { if (gen === renderGen) reveal(); }, 1500);
 
   try {
     const mod = await import(`./pages/${route.name}.js`);
     const cleanup = await mod.render(fresh, route.params);
 
     if (gen !== renderGen) {
+      clearTimeout(slow);
+      if (!shown) fresh.remove();          // a newer click is on its way; a page already on screen stays until that one is ready
       if (typeof cleanup === "function") cleanup();
       return;
     }
@@ -135,7 +158,7 @@ async function renderPage() {
       currentCleanup = cleanup;
     }
   } catch (err) {
-    if (gen !== renderGen) return;
+    if (gen !== renderGen) { clearTimeout(slow); if (!shown) fresh.remove(); return; }
 
     const card = document.createElement("div");
     card.className = "card";
@@ -146,7 +169,9 @@ async function renderPage() {
     fresh.appendChild(card);
   }
 
+  clearTimeout(slow);
   if (gen === renderGen) {
+    reveal();
     fresh.focus();
   }
 }

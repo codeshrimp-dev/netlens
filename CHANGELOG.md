@@ -5,6 +5,7 @@ The version is `<major.minor from VERSION>.<commits since VERSION last changed>`
 ## 0.5.21 — 2026-12-18
 
 ### Changed
+- **Pages switch without flicker**: going to another page (or another part of Settings) cleared the screen first and drew the new page in steps, so it flashed blank and was drawn twice. The new page is now built out of sight while the old one stays on screen, and they swap in one go once it is ready (after 1.5 seconds at most).
 - **The loading circle only shows when loading is slow**: when Netlens opens (a reload, a bookmark, the app on the home screen) the circle, the text and the progress bar now appear only after 1.5 seconds; a quick start shows just the plain background for a moment.
 
 ## 0.5.15 — 2026-12-17
