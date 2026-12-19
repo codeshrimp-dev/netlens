@@ -5,9 +5,12 @@
       "version": "1.6.0",
       "sha256": "878c088307630822bf9e580fda7a8ee1e4669448c290a6db1486fbca4513870f",
       "reviewer": "Gatlarf",
-      "date": "2026-12-18",
-      "level": "reviewed",
-      "notes": "Adds snapshot(): create, rollback, delete, list (waits for the Proxmox task; qemu snapshots without RAM state; a rollback starts a guest again that was running). Code read and covered by the plugin's tests; not yet run against a real Proxmox. Reading and power() unchanged."
+      "date": "2026-12-19",
+      "level": "verified",
+      "notes": "Adds snapshot(): create, rollback, delete, list (waits for the Proxmox task; qemu snapshots without RAM state; a rollback starts a guest again that was running). Create and rollback tested on an LXC container; qemu VMs and delete through the plugin not yet run on hardware. Reading and power() unchanged.",
+      "tested_on": [
+        "Proxmox VE (the maintainer's cluster, node nuc): on 2026-12-19 Netlens took a snapshot of an Ubuntu 26.04 LXC container before installing 110 updates (snapshot task OK, 3 s), and rolling back to it from the update run brought the old packages back and started the container again (checked with the security probe: the updates were waiting again)."
+      ]
     },
     {
       "version": "1.5.1",

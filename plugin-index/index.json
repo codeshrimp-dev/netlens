@@ -2945,10 +2945,13 @@
      "released": "2026-12-18",
      "changelog": "Can take, roll back and remove a snapshot of a VM or container, so Netlens can take one before it installs updates on that guest and roll back from the update run. The token needs VM.Snapshot (and VM.Snapshot.Rollback to roll back) only if you use that. Reading is unchanged. Needs Netlens 0.5.24 or newer.",
      "review": {
-      "level": "reviewed",
+      "level": "verified",
       "reviewer": "Gatlarf",
-      "date": "2026-12-18",
-      "notes": "Adds snapshot(): create, rollback, delete, list (waits for the Proxmox task; qemu snapshots without RAM state; a rollback starts a guest again that was running). Code read and covered by the plugin's tests; not yet run against a real Proxmox. Reading and power() unchanged."
+      "date": "2026-12-19",
+      "tested_on": [
+       "Proxmox VE (the maintainer's cluster, node nuc): on 2026-12-19 Netlens took a snapshot of an Ubuntu 26.04 LXC container before installing 110 updates (snapshot task OK, 3 s), and rolling back to it from the update run brought the old packages back and started the container again (checked with the security probe: the updates were waiting again)."
+      ],
+      "notes": "Adds snapshot(): create, rollback, delete, list (waits for the Proxmox task; qemu snapshots without RAM state; a rollback starts a guest again that was running). Create and rollback tested on an LXC container; qemu VMs and delete through the plugin not yet run on hardware. Reading and power() unchanged."
      }
     },
     {
