@@ -408,14 +408,94 @@ def test_no_snapshot_offered_when_the_plugin_cannot_or_the_setting_is_off(db, mo
         patchrun.request(c, 1, "all", "never", True, "now", "alice")
 
 
-def test_a_run_busy_when_netlens_restarted_is_closed_honestly(db):
+class EndedHost(FakeHost):
+    """The host after Netlens restarted: the detached update has ended there."""
+
+    def __init__(self, needs_reboot=False, **kw):
+        super().__init__(**kw)
+        self.needs_reboot = needs_reboot
+
+    async def command(self, conn, device_id, what, timeout):
+        if what == "status":
+            self.calls.append(what)
+            return {"script_version": 1, "running": False, "manager": "apt-get", "complete": True, "exit": self.exit_code,
+                    "reboot": self.needs_reboot and not self.rebooted, "log": ["Setting up docker-ce"]}
+        return await super().command(conn, device_id, what, timeout)
+
+
+def _busy(c, run_id, *notes):
+    c.execute("UPDATE patch_runs SET state = 'running' WHERE id = ?", (run_id,))
+    c.commit()
+    for n in notes:
+        patchrun._note(c, run_id, n)
+
+
+def test_a_run_that_had_not_started_installing_when_netlens_restarted_installed_nothing(db):
     c, path, _ = db
     ready(c)
     run = patchrun.request(c, 1, "all", "never", False, "now", "alice")
-    c.execute("UPDATE patch_runs SET state = 'running' WHERE id = ?", (run["id"],))
-    c.commit()
+    _busy(c, run["id"], "The host answers (package manager: apt-get)")
+    assert patchrun.recover(c) == []
+    got = patchrun.get_run(c, run["id"])
+    assert got["state"] == "failed" and "Netlens restarted" in got["result"] and "nothing was installed" in got["result"]
+
+
+def test_a_run_on_the_host_netlens_runs_on_is_followed_up_after_the_restart(db, monkeypatch):
+    """Seen live: updating the Docker host Netlens runs on upgraded docker-ce (which restarts the container) and then restarted the host;
+    both runs ended as "Netlens restarted while this run was busy" although the update went fine. Now the run is followed up."""
+    c, path, _ = db
+    ready(c)
+    host = EndedHost(needs_reboot=True, after=(0, 0, True))
+    monkeypatch.setattr(patchrun, "UPDATER", host)
+    run = patchrun.request(c, 1, "all", "if_needed", False, "now", "alice")
+    _busy(c, run["id"], "Installing all updates")                       # docker-ce restarted Netlens here
+    assert patchrun.recover(c) == [run["id"]]
+    assert patchrun.get_run(c, run["id"])["state"] == "running"
+    done = asyncio.run(patchrun.resume(path, run["id"]))
+    assert done["state"] == "ok", done["result"]
+    assert "reboot" in host.calls and done["rebooted"] and "restarted" in done["result"] and "Netlens restarted during the run" in done["result"]
+    assert any("Setting up docker-ce" in line for line in done["log"])
+
+
+def test_a_run_that_restarted_netlens_own_host_ends_ok_without_a_second_restart(db, monkeypatch):
+    c, path, _ = db
+    ready(c)
+    host = EndedHost(after=(0, 0, False))
+    monkeypatch.setattr(patchrun, "UPDATER", host)
+    run = patchrun.request(c, 1, "all", "if_needed", False, "now", "alice")
+    _busy(c, run["id"], "Installing all updates", "A restart is needed to finish: restarting the host")
+    assert patchrun.recover(c) == [run["id"]]
+    done = asyncio.run(patchrun.resume(path, run["id"]))
+    assert done["state"] == "ok" and "reboot" not in host.calls and done["rebooted"] and "nothing left waiting" in done["result"]
+    assert any("it restarted the host it runs on" in line for line in done["log"])
+
+
+def test_a_followed_up_run_reports_a_failed_update(db, monkeypatch):
+    c, path, _ = db
+    ready(c)
+    monkeypatch.setattr(patchrun, "UPDATER", EndedHost(exit_code=100))
+    run = patchrun.request(c, 1, "all", "never", False, "now", "alice")
+    _busy(c, run["id"], "Installing all updates")
     patchrun.recover(c)
-    assert patchrun.get_run(c, run["id"])["state"] == "failed" and "Netlens restarted" in patchrun.get_run(c, run["id"])["result"]
+    done = asyncio.run(patchrun.resume(path, run["id"]))
+    assert done["state"] == "failed" and "code 100" in done["result"] and done["after_pending"] is None
+
+
+def test_a_proxmox_host_is_updated_in_the_proxmox_interface(db):
+    c, path, _ = db
+    ready(c)
+    c.execute("INSERT INTO devices (id, mac, primary_ip, hostname, online, first_seen, last_seen) VALUES (2, 'aa:00:00:00:00:02', '10.0.0.2', 'pve1', 1, 'x', 'x')")
+    c.execute("UPDATE hypervisor_guests SET host_device_id = 2")
+    c.execute("INSERT INTO devices (id, mac, primary_ip, hostname, online, first_seen, last_seen) VALUES (3, 'aa:00:00:00:00:03', '10.0.0.3', 'pmg', 1, 'x', 'x')")
+    c.execute("INSERT INTO ports (device_id, proto, port, state, updated) VALUES (3, 'tcp', 8006, 'open', 'x')")
+    c.commit()
+    patchrun.set_host_state(c, 2, {"version": "1", "manager": "apt-get", "since": "x"})
+    patchrun.set_host_state(c, 3, {"version": "1", "manager": "apt-get", "since": "x"})
+    for dev in (2, 3):
+        with pytest.raises(patchrun.PatchError, match="Proxmox web interface"):
+            patchrun.request(c, dev, "security", "never", False, "now", "alice")
+        assert "Proxmox web interface" in patchrun.host_view(c, dev)["proxmox"]
+    assert not patchrun.proxmox_host(c, 1) and patchrun.host_view(c, 1)["proxmox"] is None   # its guest is not
 
 
 # ----------------------------------------------------------------------------- the API: administrators only, off by default, four-eyes

@@ -245,12 +245,25 @@ def next_window(conn: sqlite3.Connection, device_id: int, now: datetime | None =
     return best
 
 
+PROXMOX_ADVICE = ("this is a Proxmox host: install its updates in the Proxmox web interface for now (the node → Updates → Upgrade), "
+                  "which upgrades the way Proxmox needs; restart it yourself when its guests can go down")
+
+
+def proxmox_host(conn: sqlite3.Connection, device_id: int) -> bool:
+    """A Proxmox server itself (not one of its guests): the Proxmox plugin reports guests on it, or its web interface port (8006) is open."""
+    if conn.execute("SELECT 1 FROM hypervisor_guests WHERE host_device_id = ? AND plugin_id LIKE '%proxmox%' LIMIT 1", (device_id,)).fetchone():
+        return True
+    return conn.execute("SELECT 1 FROM ports WHERE device_id = ? AND port = 8006 AND proto = 'tcp' AND state = 'open' LIMIT 1", (device_id,)).fetchone() is not None
+
+
 def check_ready(conn: sqlite3.Connection, device_id: int) -> dict[str, Any]:
     """Raises PatchError when updates cannot be installed on this device from Netlens; returns what is known about it otherwise."""
     if not enabled(conn):
         raise PatchError("installing updates from Netlens is switched off (Settings → Updates)")
     if conn.execute("SELECT 1 FROM devices WHERE id = ?", (device_id,)).fetchone() is None:
         raise PatchError("no such device")
+    if proxmox_host(conn, device_id):
+        raise PatchError(PROXMOX_ADVICE)
     state = host_state(conn, device_id)
     if state is None:
         raise PatchError("this host has no update login yet: set it up first (it needs an administrator login once)")
@@ -596,22 +609,115 @@ def due(conn: sqlite3.Connection, now: datetime | None = None) -> list[int]:
     return out
 
 
-def recover(conn: sqlite3.Connection) -> None:
-    """After a restart of Netlens: a run that was busy did not end here (the host may have finished it; its status says so)."""
-    for r in conn.execute("SELECT id FROM patch_runs WHERE state = 'running'").fetchall():
+RESTARTED = "Netlens restarted while this run was busy"
+
+
+def recover(conn: sqlite3.Connection) -> list[int]:
+    """After a restart of Netlens (also when the run updated or restarted the host Netlens itself runs on): a run that had not started
+    installing ends here, as nothing was installed; a run that had is followed up by resume(). Returns the runs to follow up."""
+    follow: list[int] = []
+    for r in conn.execute("SELECT id, log FROM patch_runs WHERE state = 'running'").fetchall():
+        if any(line[9:].startswith(("Installing ", "│ ", "A restart is needed")) for line in _log(r["log"])):
+            follow.append(r["id"])
+            continue
         conn.execute("UPDATE patch_runs SET state = 'failed', finished = ?, result = ? WHERE id = ?",
-                     (_stamp(), "Netlens restarted while this run was busy: look at the host's Updates card (the update itself may have finished)", r["id"]))
+                     (_stamp(), RESTARTED + ", before it started installing: nothing was installed", r["id"]))
     conn.execute("UPDATE patch_runs SET state = 'scheduled' WHERE state = 'queued' AND not_before IS NOT NULL")
     conn.commit()
+    return follow
+
+
+def _log(raw: Any) -> list[str]:
+    if isinstance(raw, list):                               # get_run() gives the log already read
+        return [str(x) for x in raw]
+    try:
+        out = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [str(x) for x in out] if isinstance(out, list) else []
+
+
+async def resume(db_path, run_id: int) -> dict[str, Any]:
+    """Follow up a run that was installing when Netlens restarted: the update runs on, detached on the host, so wait until the host answers,
+    ask how the update ended, look again, restart when needed and allowed (once), and end the run. Never raises."""
+    conn = connect(str(db_path))
+    try:
+        run = get_run(conn, run_id)
+        if run is None or run["state"] != "running":
+            return run or {}
+        try:
+            await _follow_up(conn, run)
+        except PatchError as exc:
+            _finish(conn, get_run(conn, run_id) or run, False, f"{RESTARTED}; following it up: {exc}", counted=False)
+        except Exception as exc:  # noqa: BLE001 - a run ends with a result, never with a crash
+            log.exception("update run %s (follow-up)", run_id)
+            _finish(conn, get_run(conn, run_id) or run, False, f"{RESTARTED}; following it up: {type(exc).__name__}: {str(exc)[:200]}", counted=False)
+        return get_run(conn, run_id) or {}
+    finally:
+        conn.close()
+
+
+async def _follow_up(conn, run: dict[str, Any]) -> None:
+    run_id, device_id = run["id"], run["device_id"]
+    up = _updater()
+    lines = _log(run.get("log"))
+    restarting = any("restarting the host" in line for line in lines)
+    _note(conn, run_id, RESTARTED + (" (it restarted the host it runs on)" if restarting else "") + "; following the run up")
+    since = time.time()
+    if not await _wait_back(conn, device_id, since, first=0.0):
+        raise PatchError(f"the host did not answer within {REBOOT_WAIT_S // 60} minutes")
+    res = await _wait_for_end(conn, device_id, run_id, since)
+    if not restarting:
+        for line in (res.get("log") or [])[-25:]:
+            _note(conn, run_id, "│ " + line)
+    code = res.get("exit")
+    if code not in (0, None):
+        raise PatchError(f"the package manager ({res.get('manager') or '?'}) stopped with code {code}" + (f": {res['note']}" if res.get("note") else ""))
+    fresh = await up.refresh(conn, device_id)
+    looked = bool(fresh.get("ok"))
+    pending, security, needs_reboot = _counts(conn, device_id)
+    rebooted = restarting
+    if restarting:
+        _set(conn, run_id, rebooted=1)
+        _note(conn, run_id, "The host is back")
+    elif bool(needs_reboot) or bool(res.get("reboot")):
+        if run.get("reboot") == "if_needed":
+            # a restart that may take Netlens down again: the note below lets the next follow-up know it was asked for
+            _note(conn, run_id, "A restart is needed to finish: restarting the host")
+            since = time.time()
+            await up.command(conn, device_id, "reboot", 30.0)
+            if not await _wait_back(conn, device_id, since):
+                raise PatchError(f"the host did not come back within {REBOOT_WAIT_S // 60} minutes after the restart")
+            rebooted = True
+            _set(conn, run_id, rebooted=1)
+            _note(conn, run_id, f"The host is back after {int(time.time() - since)} seconds")
+            fresh = await up.refresh(conn, device_id)
+            looked = bool(fresh.get("ok"))
+            pending, security, needs_reboot = _counts(conn, device_id)
+        else:
+            _note(conn, run_id, "A restart is needed to finish, but this run was not allowed to restart the host")
+    left = (f"{pending} update{'s' if pending != 1 else ''} still waiting" + (f", {security} for security" if security else "")) if pending else "nothing left waiting"
+    if not looked:
+        left = "the security probe could not look again, so what still waits is not known yet (the next probe tells)"
+    _finish(conn, get_run(conn, run_id) or run, True, f"{MODES[run['mode']]} installed (Netlens restarted during the run); {left}"
+            + ("; restarted" if rebooted else "; a restart is still needed" if needs_reboot else ""), counted=looked)
+
+
+def launch_resume(db_path, run_id: int) -> None:
+    task = asyncio.get_running_loop().create_task(resume(db_path, run_id))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
 
 
 async def loop(db_path) -> None:
     """Start planned runs when their window opens; remove old snapshots once an hour."""
     with_conn = connect(str(db_path))
     try:
-        recover(with_conn)
+        follow = recover(with_conn)
     finally:
         with_conn.close()
+    for run_id in follow:
+        launch_resume(db_path, run_id)
     last_tidy = 0.0
     while True:
         try:
@@ -647,6 +753,7 @@ def host_view(conn: sqlite3.Connection, device_id: int) -> dict[str, Any]:
     out: dict[str, Any] = {"enabled": cfg["enabled"], "login": host_state(conn, device_id), "runs": runs(conn, device_id, 5, 80)}
     if not cfg["enabled"]:
         return out
+    out["proxmox"] = PROXMOX_ADVICE if proxmox_host(conn, device_id) else None
     guest = guest_of(conn, device_id)
     out["snapshot"] = {"possible": bool(cfg["snapshots"] and guest and guest["snapshots"]), "switched_off": not cfg["snapshots"],
                        "guest": guest["name"] if guest else None, "plugin": guest["plugin"] if guest else None,

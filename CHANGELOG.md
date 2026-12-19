@@ -2,6 +2,14 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.5.30 — 2026-12-19
+
+### Fixed
+- **Updating the host Netlens runs on**: when a run upgrades Docker (which restarts the Netlens container) or restarts the host Netlens itself runs on, the run no longer ends as "Netlens restarted while this run was busy". After the restart Netlens follows the run up: it waits for the host, asks how the update ended, looks again, restarts the host when that is still needed and allowed, and ends the run with its real result. A run that had not started installing yet ends saying nothing was installed.
+
+### Changed
+- **Proxmox hosts are updated in the Proxmox interface**: on a Proxmox server itself (the Proxmox plugin reports guests on it, or its web interface port is open) Netlens no longer installs updates or sets up the update login; the button's tooltip says to use the node's Updates page in Proxmox, which upgrades the way Proxmox needs. Its virtual machines and containers are not affected.
+
 ## 0.5.29 — 2026-12-19
 
 ### Added

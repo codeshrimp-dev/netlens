@@ -82,7 +82,10 @@ export async function installPanel(device, { onChanged = null } = {}) {
     box.append(h("h3", {}, "Install from Netlens"));
     if (view.enabled && admin) {
       const row = h("div", { class: "btn-row" });
-      if (view.login) {
+      if (view.proxmox) {
+        row.append(h("button", { class: "btn", type: "button", disabled: "disabled", title: view.proxmox.charAt(0).toUpperCase() + view.proxmox.slice(1) }, "Install updates…"));
+        if (view.login) row.append(h("button", { class: "btn", type: "button", title: "Remove the update login: this host is updated in the Proxmox web interface", onclick: () => setupDialog(device, view, refresh) }, "Update login…"));
+      } else if (view.login) {
         row.append(h("button", { class: "btn primary", type: "button", onclick: () => installDialog(device, view, refresh) }, "Install updates…"));
         row.append(h("button", { class: "btn", type: "button", title: `The update login (account netlens-upd, script version ${view.login.version || "?"}) was set up ${timeAgo(view.login.since)}${view.login.by ? ` by ${view.login.by}` : ""}`,
           onclick: () => setupDialog(device, view, refresh) }, "Update login…"));

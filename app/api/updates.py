@@ -184,6 +184,8 @@ async def post_updater(device_id: int, request: Request, body: dict[str, Any] = 
         name = _device_name(conn, device_id)
         if action in ("install", "update") and not patchrun.enabled(conn):
             raise HTTPException(status_code=409, detail="installing updates from Netlens is switched off (Settings → Updates)")
+        if action == "install" and patchrun.proxmox_host(conn, device_id):
+            raise HTTPException(status_code=409, detail=patchrun.PROXMOX_ADVICE)
         opts = {"admin_credential_id": body.get("admin_credential_id"), "reason": body.get("reason"), "admin_username": body.get("username"),
                 "admin_password": body.get("password"), "admin_private_key": body.get("private_key")}
         try:
