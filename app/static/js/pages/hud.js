@@ -427,6 +427,14 @@ export async function render(container) {
   gauges.append(gDevices, gServices, gAvail);
   let tickerText = "";
   const stats = h("div", { class: "hud-stats" });
+  const statsPanel = h("section", { class: "hud-panel" }, stats);
+  // shown only while installing updates from Netlens is on and a host in view has updates waiting; as high as the stats panel beside it
+  const updText = h("span", { class: "hud-upd-detail" });
+  const updPanel = h("a", { class: "hud-panel hud-updates", href: "#/updates", hidden: true, title: "Open the Updates page" }, h("b", {}, "Updates available"), updText);
+  let updHosts = null;
+  const matchStats = () => { if (!updPanel.hidden) updPanel.style.height = `${statsPanel.offsetHeight}px`; };
+  const statsWatch = typeof ResizeObserver === "function" ? new ResizeObserver(matchStats) : null;
+  if (statsWatch) statsWatch.observe(statsPanel);
   const feed = h("ol", {});
   const ticker = h("div", { class: "hud-ticker" });
 
@@ -447,8 +455,8 @@ export async function render(container) {
 
   const root = h("div", { class: "hud" },
     h("div", { class: "hud-top" }, h("span", { class: "hud-title" }, h("i", { class: "hud-live" }), "Netlens // situation"), scopeSwitch, h("span", { class: "hud-top-right" }, clock, fsButton)),
-    h("div", { class: "hud-left" }, h("section", { class: "hud-panel" }, h("h3", {}, "Vitals"), gauges), h("section", { class: "hud-panel grow" }, h("h3", {}, "Needs attention"), attn)),
-    h("div", { class: "hud-mid" }, radarPanel, h("section", { class: "hud-panel" }, stats)),
+    h("div", { class: "hud-left" }, h("section", { class: "hud-panel" }, h("h3", {}, "Vitals"), gauges), h("section", { class: "hud-panel grow" }, h("h3", {}, "Needs attention"), attn), updPanel),
+    h("div", { class: "hud-mid" }, radarPanel, statsPanel),
     h("div", { class: "hud-right" }, h("section", { class: "hud-panel hud-feed grow" }, h("h3", {}, "Live event stream"), feed), trafficPanel),
     h("div", { class: "hud-bottom" }, ticker));
   clear(container);
@@ -566,6 +574,25 @@ export async function render(container) {
     } catch (err) { /* the next round tries again */ }
   }
 
+  async function updates() {
+    try {
+      const data = await get("/api/updates");
+      if (disposed) return;
+      updHosts = data.install && data.install.enabled ? (data.hosts || []) : null;
+      drawUpdates();
+    } catch (err) { /* keep the last picture */ }
+  }
+
+  function drawUpdates() {
+    const ids = lastList ? new Set(lastList.filter(inView).map((d) => d.id)) : null;
+    const waiting = (updHosts || []).filter((x) => x.pending > 0 && (!ids || ids.has(x.device_id)));
+    updPanel.hidden = !waiting.length;
+    if (!waiting.length) { updPanel.style.height = ""; return; }
+    const security = waiting.filter((x) => x.security > 0).length;
+    updText.textContent = `${waiting.length} host${waiting.length === 1 ? "" : "s"}${security ? ` · ${security} with security updates` : ""}`;
+    matchStats();
+  }
+
   async function traffic() {
     try {
       const data = await get(`/api/traffic?range=${tRange}&mode=${tMode}`);
@@ -599,6 +626,7 @@ export async function render(container) {
       gAvail.set(rel ? rel.availability : null, rel && rel.meets_target ? COLOUR.ok : COLOUR.warn);
       attnItems = dash.attention || [];
       drawAttn();
+      drawUpdates();
       drawRadar();
       const sp = dash.speed;
       patch(stats, ...[["Flapping", dv.flapping, "#/uptime"], ["Unknown", dv.unknown, "#/devices"], ["New 24h", dv.new_24h, "#/changes"], ["Down", sp && sp.down_mbps ? `${Math.round(sp.down_mbps)} Mb` : "–", "#/speedtest"], ["Latency", sp && sp.latency_ms ? `${Math.round(sp.latency_ms)} ms` : "–", "#/speedtest"]]
@@ -611,12 +639,13 @@ export async function render(container) {
   }
 
   size();
-  await Promise.all([events(true), overview(), responses(), traffic()]);
+  await Promise.all([events(true), overview(), responses(), traffic(), updates()]);
   applyMode();
   size();
   const evTimer = setInterval(() => events(false), 4000);
   const ovTimer = setInterval(overview, 15000);
   const rtTimer = setInterval(responses, 5000);
   const trTimer = setInterval(traffic, 15000);
-  return () => { disposed = true; window.removeEventListener("resize", size); clearInterval(clockTimer); clearInterval(evTimer); clearInterval(ovTimer); clearInterval(rtTimer); clearInterval(trTimer); stars.dispose(); timeMachine.dispose(); closeMenu(); };
+  const upTimer = setInterval(updates, 60000);
+  return () => { disposed = true; clearInterval(upTimer); statsWatch && statsWatch.disconnect(); window.removeEventListener("resize", size); clearInterval(clockTimer); clearInterval(evTimer); clearInterval(ovTimer); clearInterval(rtTimer); clearInterval(trTimer); stars.dispose(); timeMachine.dispose(); closeMenu(); };
 }

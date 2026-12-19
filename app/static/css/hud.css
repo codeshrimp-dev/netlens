@@ -325,3 +325,9 @@
 .hud-radar .lbl.slice { letter-spacing: 0.02em; opacity: 1; }
 .hud-radar-panel .hud-t { margin: 0; flex: none; font-weight: 700; padding: 1px 9px; letter-spacing: 0; }
 .hud-rmark { color: #ffb020; }
+.hud a.hud-updates { flex: 0 0 auto; justify-content: center; align-items: center; gap: 2px; text-align: center; text-decoration: none; color: #fff;
+  border-color: var(--bad); background: linear-gradient(135deg, rgba(120, 16, 28, 0.85), rgba(70, 8, 16, 0.85)); box-shadow: inset 0 0 22px rgba(255, 60, 80, 0.25), 0 0 14px rgba(255, 60, 80, 0.35); }
+.hud-updates[hidden] { display: none; }
+.hud a.hud-updates b { color: #fff; font-size: 1.05em; letter-spacing: 0.18em; text-transform: uppercase; }
+.hud a.hud-updates .hud-upd-detail { color: #ffd9dd; font-size: 0.78em; }
+.hud a.hud-updates:hover, .hud a.hud-updates:focus-visible { box-shadow: inset 0 0 22px rgba(255, 60, 80, 0.4), 0 0 18px rgba(255, 60, 80, 0.6); }
