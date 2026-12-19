@@ -176,9 +176,11 @@ def entry() -> str:
             '  *) echo "refused" >&2; exit 2 ;;\nesac\n')
 
 
-def sudoers(user: str = USER) -> str:
-    return (f"Defaults:{user} !requiretty\n"
-            f"{user} ALL=(root) NOPASSWD: " + ", ".join(f"{WRAPPER_PATH} {c}" for c in COMMANDS) + "\n")
+def sudoers(user: str = USER, requiretty: bool = True) -> str:
+    """`requiretty`: the line for old Red Hat systems (CentOS 7) whose sudo wants a terminal. sudo-rs (Ubuntu 25.10 and newer) refuses it,
+    so the install script falls back to the rule alone."""
+    rule = f"{user} ALL=(root) NOPASSWD: " + ", ".join(f"{WRAPPER_PATH} {c}" for c in COMMANDS) + "\n"
+    return (f"Defaults:{user} !requiretty\n" if requiretty else "") + rule
 
 
 def sshd_block(user: str = USER) -> str:
@@ -225,6 +227,8 @@ if [ "$ACTION" != "remove" ]; then
 {entry()}NETLENS_ENTRY_EOF
   cat > "$W/sudoers" <<'NETLENS_SUDO_EOF'
 {sudoers(user)}NETLENS_SUDO_EOF
+  cat > "$W/sudoers_plain" <<'NETLENS_SUDO_EOF'
+{sudoers(user, requiretty=False)}NETLENS_SUDO_EOF
   cat >> "$W/sshd_new" <<'NETLENS_M_EOF'
 {sshd_block(user)}NETLENS_M_EOF
   if ! id "$USER_" >/dev/null 2>&1; then S useradd --system --create-home --shell /bin/sh "$USER_" 2>/dev/null || S adduser -S -D -h /home/"$USER_" -s /bin/sh "$USER_"; id "$USER_" >/dev/null 2>&1 && say "step created the account $USER_ (no password: it signs in with two-minute certificates only)"; fi
@@ -232,7 +236,13 @@ if [ "$ACTION" != "remove" ]; then
   S install -m 0755 -o root -g root "$W/update" {WRAPPER_PATH} && say "step installed {WRAPPER_PATH}"
   S install -m 0755 -o root -g root "$W/entry" {ENTRY_PATH} && say "step installed {ENTRY_PATH}"
   S install -m 0440 -o root -g root "$W/sudoers" {SUDOERS_FILE}
-  if ! S visudo -cf {SUDOERS_FILE} >/dev/null 2>&1; then S rm -f {SUDOERS_FILE}; say "error the sudoers file was refused by visudo and removed"; exit 5; fi
+  if ! S visudo -cf {SUDOERS_FILE} >/dev/null 2>&1; then
+    # sudo-rs (Ubuntu 25.10 and newer) does not know requiretty: the rule alone is all it needs
+    S install -m 0440 -o root -g root "$W/sudoers_plain" {SUDOERS_FILE}
+    if ! S visudo -cf {SUDOERS_FILE} > "$W/visudo.out" 2>&1; then
+      S rm -f {SUDOERS_FILE}; say "error the sudoers file was refused by visudo and removed: $(head -c 300 "$W/visudo.out" | tr '\n' ' ')"; exit 5
+    fi
+  fi
   say "step installed {SUDOERS_FILE} (checked with visudo): the account may run netlens-update and nothing else as root"
 fi
 if ! cmp -s "$W/sshd_new" "$W/sshd_cur"; then

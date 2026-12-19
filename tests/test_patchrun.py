@@ -520,3 +520,13 @@ def test_when_the_probe_cannot_look_again_the_run_does_not_claim_counts(db, monk
     done = go(path, patchrun.request(c, 1, "all", "never", False, "now", "alice")["id"])
     assert done["state"] == "ok" and "could not look again" in done["result"] and done["after_pending"] is None
     assert "waiting before" not in c.execute("SELECT detail FROM events WHERE kind = 'updates_installed'").fetchone()["detail"]
+
+
+def test_sudoers_falls_back_to_the_rule_alone_for_sudo_rs():
+    """sudo-rs (Ubuntu 25.10 and newer) refuses `Defaults:<user> !requiretty` ("unknown setting"), seen on Ubuntu 26.04: the install then
+    tries the rule alone, and only gives up (with visudo's own message) when that is refused too."""
+    assert updater.sudoers(requiretty=False) == updater.sudoers().split("\n", 1)[1]
+    assert "requiretty" not in updater.sudoers(requiretty=False)
+    text = updater.install_script("install", "pw", None, False)
+    assert text.index('"$W/sudoers" /etc/sudoers.d/netlens-update') < text.index('"$W/sudoers_plain" /etc/sudoers.d/netlens-update')
+    assert 'refused by visudo and removed: $(head -c 300 "$W/visudo.out"' in text
