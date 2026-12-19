@@ -530,3 +530,24 @@ def test_sudoers_falls_back_to_the_rule_alone_for_sudo_rs():
     text = updater.install_script("install", "pw", None, False)
     assert text.index('"$W/sudoers" /etc/sudoers.d/netlens-update') < text.index('"$W/sudoers_plain" /etc/sudoers.d/netlens-update')
     assert 'refused by visudo and removed: $(head -c 300 "$W/visudo.out"' in text
+
+
+def test_after_a_rollback_the_host_is_looked_at_again(db, monkeypatch):
+    """Seen on the first real roll back (Ubuntu 26.04 on Proxmox): the packages were back, but Netlens kept showing the counts from after
+    the update ("0 waiting") because nothing looked again. recheck() waits for the host, lets the security probe look and notes the counts."""
+    c, path, _ = db
+    ready(c)
+    host = FakeHost(after=(0, 0, False))
+    monkeypatch.setattr(patchrun, "UPDATER", host)
+    done = go(path, patchrun.request(c, 1, "all", "never", True, "now", "alice")["id"])
+    patchrun.rollback(c, done["id"], "bella")
+    host.after = (112, 102, False)                          # the snapshot brought the old packages back
+    asyncio.run(patchrun.recheck(path, done["id"], first=0))
+    log = patchrun.get_run(c, done["id"])["log"]
+    assert "Looked again after the roll back: 112 updates waiting, 102 for security" in log[-1]
+    assert patchrun.runs(c, 1)[0]["rechecking"] is False
+
+    host.back, host.rebooted = False, True                  # the host does not come back: say so, keep the old status
+    monkeypatch.setattr(patchrun, "REBOOT_WAIT_S", 0)
+    asyncio.run(patchrun.recheck(path, done["id"], first=0))
+    assert "did not answer" in patchrun.get_run(c, done["id"])["log"][-1]

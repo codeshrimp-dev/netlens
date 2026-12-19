@@ -44,6 +44,7 @@ MAX_LOG = 200
 SNAPSHOT_RUNNER = None           # replaced by tests: (plugin, "snapshot", config, payload=..., timeout=...)
 UPDATER = None                   # replaced by tests: an object with async command(conn, device_id, what, timeout) and refresh(conn, device_id)
 _tasks: set[asyncio.Task] = set()
+_rechecking: set[int] = set()             # runs whose host is looked at again after a roll back (the page keeps refreshing meanwhile)
 
 
 class PatchError(ValueError):
@@ -199,6 +200,7 @@ def runs(conn: sqlite3.Connection, device_id: int | None = None, limit: int = 30
     for r in rows:
         item = _row(r) or {}
         item["log"] = item["log"][-log_lines:]
+        item["rechecking"] = item["id"] in _rechecking
         out.append(item)
     return out
 
@@ -343,9 +345,9 @@ async def _wait_for_end(conn, device_id: int, run_id: int, started: float) -> di
     raise PatchError(f"the update had not ended after {RUN_TIMEOUT_S // 60} minutes: look at the host (the log is in /var/lib/netlens-update/log)")
 
 
-async def _wait_back(conn, device_id: int, since: float) -> bool:
+async def _wait_back(conn, device_id: int, since: float, first: float = 45.0) -> bool:
     up = _updater()
-    await asyncio.sleep(min(45.0, REBOOT_WAIT_S / 4))
+    await asyncio.sleep(min(first, REBOOT_WAIT_S / 4))
     while time.time() - since < REBOOT_WAIT_S:
         try:
             await up.command(conn, device_id, "status", 20.0)
@@ -499,10 +501,45 @@ def rollback(conn: sqlite3.Connection, run_id: int, who: str) -> dict[str, Any]:
         raise
     _set(conn, run_id, snapshot_state="rolled_back")
     message = str(out.get("message") or f"rolled back to {run['snapshot_name']}")
-    _note(conn, run_id, message + " (the snapshot is kept: remove it in Proxmox when you no longer need it)")
+    _note(conn, run_id, message + " (the snapshot is kept: remove it in Proxmox when you no longer need it); looking at the host again")
     add_event(conn, "updates_rolled_back", f"{run.get('device') or 'device ' + str(run['device_id'])}: {message} (by {who})", device_id=run["device_id"])
     conn.commit()
     return get_run(conn, run_id) or {}
+
+
+async def recheck(db_path, run_id: int, first: float = 10.0) -> None:
+    """After a roll back the host has its old packages again, but the update status Netlens holds is still the one from after the update.
+    Wait until the host answers, let the security probe look again, and note what waits now in the run's log."""
+    conn = connect(db_path)
+    _rechecking.add(run_id)
+    try:
+        run = get_run(conn, run_id)
+        if run is None:
+            return
+        device_id = run["device_id"]
+        if not await _wait_back(conn, device_id, time.time(), first=first):
+            _note(conn, run_id, f"The host did not answer within {REBOOT_WAIT_S // 60} minutes after the roll back: the update status is from before it")
+            return
+        fresh = await _updater().refresh(conn, device_id)
+        if not fresh.get("ok"):
+            _note(conn, run_id, f"The security probe could not look again after the roll back: {fresh.get('error')}")
+            return
+        pending, security, _ = _counts(conn, device_id)
+        _note(conn, run_id, f"Looked again after the roll back: {pending} update{'s' if pending != 1 else ''} waiting" + (f", {security} for security" if security else ""))
+    except Exception as exc:  # noqa: BLE001 - a background task: note it, never crash the loop
+        try:
+            _note(conn, run_id, f"Looking again after the roll back failed: {exc}")
+        except Exception:  # noqa: BLE001
+            pass
+    finally:
+        _rechecking.discard(run_id)
+        conn.close()
+
+
+def launch_recheck(db_path, run_id: int) -> None:
+    task = asyncio.get_running_loop().create_task(recheck(db_path, run_id))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
 
 
 def remove_snapshot(conn: sqlite3.Connection, run_id: int, who: str) -> dict[str, Any]:

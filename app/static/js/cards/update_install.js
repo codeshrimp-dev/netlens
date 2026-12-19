@@ -97,7 +97,7 @@ export async function installPanel(device, { onChanged = null } = {}) {
     const runs = view.runs || [];
     if (runs.length) box.append(h("ul", { class: "update-runs" }, runs.map((r) => runLine({ ...r, device: r.device || device.name }, { admin, onChanged: refresh }))));
     clearTimeout(timer);
-    if (runs.some((r) => OPEN.has(r.state))) timer = setTimeout(() => { if (box.isConnected) refresh(); }, 5000);
+    if (runs.some((r) => OPEN.has(r.state) || r.rechecking)) timer = setTimeout(() => { if (box.isConnected) refresh(); }, 5000);
   };
   draw();
   return box;

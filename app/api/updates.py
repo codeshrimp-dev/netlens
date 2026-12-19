@@ -114,6 +114,7 @@ async def rollback_run(run_id: int, request: Request) -> dict[str, Any]:
                         f"Rolled {run.get('device') or 'a host'} back to the snapshot taken before update run {run_id}: {text}")
         if not ok:
             raise HTTPException(status_code=502, detail=text.removeprefix("FAILED: "))
+        patchrun.launch_recheck(request.app.state.db_path, run_id)      # the host has its old packages again: let the security probe look
         return out or {}
     finally:
         conn.close()

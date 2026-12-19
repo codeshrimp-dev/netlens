@@ -2,6 +2,11 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.5.28 — 2026-12-19
+
+### Fixed
+- **After a roll back the Updates card still said nothing was waiting**: the host had its old packages back, but Netlens kept the update status from after the update. It now waits until the host answers after the roll back, lets the security probe look again and notes what waits in the run's log; the card keeps refreshing meanwhile.
+
 ## 0.5.27 — 2026-12-19
 
 ### Fixed
