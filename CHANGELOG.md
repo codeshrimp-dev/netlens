@@ -2,6 +2,11 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.5.31 — 2026-12-20
+
+### Changed
+- **Network cards on routers**: a router's page now has the Network cards section too, so its other side (for example its WAN address in the network of the provider's router) can be linked to it instead of showing up as a separate device.
+
 ## 0.5.30 — 2026-12-19
 
 ### Fixed
