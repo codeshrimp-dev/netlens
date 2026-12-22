@@ -28,7 +28,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app import background, safenet
-from app.db import get_setting, opened, set_setting
+from app.db import Error, get_setting, opened, set_setting
 from app.stats import utcnow
 
 log = logging.getLogger(__name__)
@@ -176,7 +176,7 @@ def unwell(db_path: str) -> str | None:
             set_setting(conn, "heartbeat.write_test", str(int(time.time())))
             if _alerts_stuck(conn):
                 return ALERTS_STUCK
-    except sqlite3.Error:
+    except Error:
         return NOT_WRITABLE
     return None
 
@@ -296,7 +296,7 @@ async def one_round(db_path: str, cfg: dict[str, Any], *, call: Caller = _call, 
 
     try:
         await asyncio.to_thread(store)
-    except sqlite3.Error:
+    except Error:
         log.debug("could not store the result of the heartbeat", exc_info=True)
 
 
@@ -317,7 +317,7 @@ async def loop(db_path: str, *, look: float = LOOK_S, call: Caller = _call) -> N
     while True:
         try:
             known = await asyncio.to_thread(read)
-        except sqlite3.Error:
+        except Error:
             log.debug("could not read the heartbeat settings", exc_info=True)
         if known and known["enabled"] and (time.monotonic() - last >= known["every"] - 1 or known["url"] != last_url):
             last, last_url = time.monotonic(), known["url"]

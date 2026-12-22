@@ -604,6 +604,7 @@ tool(
     {"limit": i("Maximum rows"), "user": s("Only this user"), "q": s("Search text")},
     query=("limit", "user", "q"),
 )
+tool("get_own_backups", "system", "Netlens' own backups: the schedule, the last backup, the off-site copy and the weekly test restore, with errors. (get_guest_backups is about virtual machines.)", "GET", "/api/backups")
 tool("get_heartbeat", "system", "The outside heartbeat: whether an outside service watches that Netlens itself is alive, the last call and what is wrong if anything (never the address).", "GET", "/api/heartbeat")
 tool("get_database_status", "system", "Database size, tables, retention and the last maintenance.", "GET", "/api/database")
 tool("list_plugins", "system", "Installed plugins with state and last sync.", "GET", "/api/plugins")

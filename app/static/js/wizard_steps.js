@@ -371,7 +371,7 @@ export const STEPS = [
   { title: "Safety checks", intro: "Two things that should not change by themselves.", build: checksStep,
     more: [["#/settings/netchecks", "Network checks"]] },
   { title: "Backups", intro: "So a lost disk is not a lost network history.", build: backupStep,
-    more: [["#/settings/backup", "Backup & restore"]] },
+    more: [["#/settings/backup", "Backup & restore"], ["#/settings/offsite", "Off-site copy"]] },
   { title: "Sign-in and access", intro: "Who can get in, and how.", build: accessStep,
     more: [["#/settings/security", "Sign-in security"], ["#/settings/sso", "Single sign-on"]] },
   { title: "Integrations", intro: "Optional: connect other systems.",

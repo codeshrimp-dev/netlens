@@ -57,6 +57,8 @@ export const EVENT_LABELS = {
   probe_offline: "Remote site silent",
   probe_online: "Remote site reporting",
   backup_failed: "Backup failed",
+  restore_test_failed: "Test restore of the backup failed",
+  backup_copy_failed: "Off-site copy of the backup failed",
   dhcp_rogue: "Rogue DHCP?",
   gateway_changed: "Gateway changed",
   gateway_exposure: "Router exposes something new",

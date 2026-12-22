@@ -45,6 +45,8 @@ const KIND_ORDER = [
   "probe_offline",
   "probe_online",
   "backup_failed",
+  "restore_test_failed",
+  "backup_copy_failed",
   "dhcp_rogue",
   "gateway_changed",
   "login_failed",

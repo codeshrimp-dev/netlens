@@ -7,11 +7,13 @@ const INTERVAL_LABELS = { 6: "every 6 hours", 12: "every 12 hours", 24: "every d
 
 const fmtSize = fmtBytes;      // one formatter for sizes (charts.js)
 
+const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 function fillSchedule(box, data) {
   clear(box);
   box.appendChild(h("h3", {}, "Scheduled backups"));
   box.appendChild(h("p", { class: "hint" },
-    "Netlens keeps copies on the server (in the data folder, readable only by Netlens). They are lost if the data disk is lost, so download one now and then as well."));
+    "Netlens keeps copies on the server (in the data folder, readable only by Netlens). They are lost if the data disk is lost: ", h("a", { href: "#/settings/offsite" }, "keep a copy somewhere else as well"), "."));
 
   const enabled = h("input", { type: "checkbox", name: "enabled" });
   enabled.checked = data.schedule.enabled;
@@ -25,13 +27,25 @@ function fillSchedule(box, data) {
   box.appendChild(h("div", { class: "field" }, h("label", { class: "check" }, enabled, " Make a backup automatically")));
   box.appendChild(row("How often", every));
   box.appendChild(row("Copies to keep", keep));
-  box.appendChild(saveBtn);
-  box.appendChild(runBtn);
+  const testOn = h("input", { type: "checkbox", name: "restore_test" });
+  testOn.checked = data.schedule.restore_test;
+  box.appendChild(h("div", { class: "field" }, h("label", { class: "check", title: "Once a week Netlens restores its newest backup (the off-site copy when there is one) in a folder of its own, compares what comes out and removes it. Nothing you use is touched." },
+    testOn, " Test a restore every week")));
+  const testBtn = h("button", { type: "button", class: "btn", disabled: !data.backups.length }, "Test a restore now");
+  box.appendChild(h("div", { class: "btn-row" }, saveBtn, runBtn, testBtn));
 
   const last = data.last;
   if (last) {
     box.appendChild(h("p", { class: last.ok ? "hint" : "error", id: "backup-last" },
       last.ok ? `Last backup: ${fmtTime(last.at)} (${last.name})` : `Last backup FAILED at ${fmtTime(last.at)}: ${last.error}`));
+  }
+
+  const test = data.restore_test || {};
+  if (test.at) {
+    const c = test.counts || {};
+    box.appendChild(h("p", { class: test.ok ? "hint" : "error", id: "restore-test", title: test.ok ? `${test.name}, in ${test.seconds} seconds` : "" },
+      test.ok ? `Last test restore: ${fmtTime(test.at)}, ${test.what === "offsite" ? "from the off-site copy" : "from the newest backup"}: ${count(c.devices, "device")}, ${count(c.service_checks, "service check")}, ${count(test.plugins, "plugin")} and ${count(c.users, "user")} came back.`
+        : `Last test restore FAILED at ${fmtTime(test.at)}: ${test.error}`));
   }
 
   const call = async (btn, request, done) => {
@@ -46,9 +60,22 @@ function fillSchedule(box, data) {
     }
   };
   saveBtn.addEventListener("click", () => call(saveBtn,
-    () => api("/api/backups/schedule", { method: "PUT", body: { enabled: enabled.checked, every_hours: Number(every.value), keep: Number(keep.value) } }),
+    () => api("/api/backups/schedule", { method: "PUT", body: { enabled: enabled.checked, every_hours: Number(every.value), keep: Number(keep.value), restore_test: testOn.checked } }),
     "Schedule saved"));
   runBtn.addEventListener("click", () => call(runBtn, () => api("/api/backups/run", { method: "POST" }), "Backup made"));
+  testBtn.addEventListener("click", async () => {
+    testBtn.disabled = true;
+    testBtn.textContent = "Restoring a copy…";
+    try {
+      const updated = await api("/api/backups/restore-test", { method: "POST" });
+      toast(updated.result.ok ? "The backup can be restored" : "The test restore failed", updated.result.ok ? "success" : "error");
+      fillSchedule(box, updated);
+    } catch (err) {
+      toast(err.message || "Failed", "error");
+      testBtn.disabled = false;
+      testBtn.textContent = "Test a restore now";
+    }
+  });
 
   if (data.backups.length) {
     const table = h("table", { class: "table backups" });
@@ -223,10 +250,14 @@ export function buildBackupCard() {
   const fileInput = h("input", {
     type: "file",
     name: "file",
-    accept: ".db,.sqlite,.sqlite3,application/octet-stream",
+    accept: ".db,.sqlite,.sqlite3,.nlb,application/octet-stream",
   });
   field.appendChild(fileInput);
   form.appendChild(field);
+
+  const pass = h("input", { type: "password", name: "passphrase", autocomplete: "off" });
+  const passRow = h("div", { class: "field", hidden: true }, h("label", {}, "Passphrase of the encrypted backup"), pass);
+  form.appendChild(passRow);
 
   const errorEl = h("p", { class: "error" }, "");
   form.appendChild(errorEl);
@@ -234,8 +265,11 @@ export function buildBackupCard() {
   const restoreBtn = h("button", { type: "submit", class: "btn", disabled: true }, "Restore from file");
   form.appendChild(restoreBtn);
 
-  fileInput.addEventListener("change", () => {
+  fileInput.addEventListener("change", async () => {
     restoreBtn.disabled = !fileInput.files.length;
+    const head = fileInput.files.length ? new TextDecoder().decode(await fileInput.files[0].slice(0, 8).arrayBuffer()) : "";
+    passRow.hidden = head !== "NLBACKUP";          // an off-site copy: it needs its passphrase
+    if (!passRow.hidden) pass.focus();
   });
 
   form.addEventListener("submit", async (e) => {
@@ -256,7 +290,7 @@ export function buildBackupCard() {
     try {
       let data = null;
       try {
-        data = await upload("/api/restore", file, "application/octet-stream");      // asks for the step-up confirmation by itself when it is switched on
+        data = await upload("/api/restore", file, "application/octet-stream", passRow.hidden ? {} : { "X-Netlens-Passphrase": btoa(String.fromCharCode(...new TextEncoder().encode(pass.value))) });      // asks for the step-up confirmation by itself when it is switched on
       } catch (err) {
         const msg = err.message || `Restore failed (HTTP ${err.status})`;
         restoreBtn.disabled = false;

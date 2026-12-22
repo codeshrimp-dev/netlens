@@ -73,6 +73,7 @@ from app.api import metrics as metrics_api
 from app.api import monitors as monitors_api
 from app.api import netchecks as netchecks_api
 from app.api import networks as networks_api
+from app.api import offsite as offsite_api
 from app.api import oncall as oncall_api
 from app.api import passive as passive_api
 from app.api import preferences as preferences_api
@@ -265,8 +266,13 @@ async def lifespan(app: FastAPI):
         from app import patchrun
 
         tasks.append(background.start("planned updates", lambda: patchrun.loop(app.state.db_path)))
-        from app import heartbeat
+        from app import heartbeat, offsite, restoretest
 
+        restoretest.sweep(app.state.db_path)
+        from app.notify.channels import add_backup_events
+
+        add_backup_events(conn)
+        tasks.append(background.start("backup copies and tests", lambda: offsite.loop(app.state.db_path)))
         tasks.append(background.start("outside heartbeat", lambda: heartbeat.loop(app.state.db_path)))
         from app import escalation
 
@@ -416,6 +422,7 @@ def create_app(
     app.include_router(export.router, dependencies=auth_deps)
     app.include_router(uptime.router, dependencies=auth_deps)
     app.include_router(heartbeat_api.router, dependencies=auth_deps)
+    app.include_router(offsite_api.router, dependencies=auth_deps)
     app.include_router(backup_api.router, dependencies=auth_deps)
     app.include_router(backups_api.router, dependencies=auth_deps)
     app.include_router(users_api.router, dependencies=auth_deps)

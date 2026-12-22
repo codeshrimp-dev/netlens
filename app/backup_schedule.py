@@ -1,6 +1,6 @@
 """Scheduled backups: a consistent copy of the database in <data>/backups, the newest N kept.
 
-Settings: `backup.schedule` = {"enabled", "every_hours", "keep"}, `backup.last` = result of the latest run.
+Settings: `backup.schedule` = {"enabled", "every_hours", "keep", "restore_test"}, `backup.last` = result of the latest run.
 The files hold saved credentials, so the folder and the files are private (0700 / 0600).
 """
 
@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 SCHEDULE_KEY = "backup.schedule"
 LAST_KEY = "backup.last"
 EVERY_HOURS = (6, 12, 24, 72, 168)
-DEFAULT = {"enabled": False, "every_hours": 24, "keep": 7}
+DEFAULT = {"enabled": False, "every_hours": 24, "keep": 7, "restore_test": True}
 NAME_RE = re.compile(r"^netlens-\d{8}-\d{6}\.db$")
 SIDE_RE = re.compile(r"^netlens-\d{8}-\d{6}\.db-(wal|shm)$")
 
@@ -37,7 +37,7 @@ def clean_schedule(raw: dict) -> dict:
         raise ValueError("choose one of the offered intervals")
     if not isinstance(keep, int) or isinstance(keep, bool) or not 1 <= keep <= 60:
         raise ValueError("keep between 1 and 60 backups")
-    return {"enabled": bool(raw.get("enabled", False)), "every_hours": every, "keep": keep}
+    return {"enabled": bool(raw.get("enabled", False)), "every_hours": every, "keep": keep, "restore_test": bool(raw.get("restore_test", True))}
 
 
 def get_schedule(conn) -> dict:

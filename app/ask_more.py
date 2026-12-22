@@ -210,10 +210,11 @@ def t_backups(conn, args, now=None) -> dict:
     o = guestbackups.overview(conn, now)
     s = o["summary"]
     if not s["configured"]:
-        return {"configured": False}
+        return {"configured": False, "netlens_itself": _own_backup_info(conn)}
     bad = [{"name": t["name"], "state": t["last_state"], "last_backup": t["last_backup"], "late": t["late"]} for t in o["targets"] if t["last_state"] == "failed" or t["late"]][:LIMIT]
     return {
         "configured": True,
+        "netlens_itself": _own_backup_info(conn),
         "summary": {
             k: s[k]
             for k in ("guests", "protected", "unprotected", "targets", "failed", "late", "stores_at_risk", "problems")
@@ -559,6 +560,27 @@ def _update_info(conn, now=None) -> dict:
             "update_available": (bool(up["available"]) if fresh else None), "answer_is_current": fresh}
 
 
+def _own_backup_info(conn) -> dict:
+    """Netlens' own backups: the last one, the copy elsewhere, the last test restore."""
+    from app import backup_schedule, offsite, restoretest
+
+    last, copy, test = backup_schedule.get_last(conn) or {}, offsite.status(conn), restoretest.status(conn)
+    return {
+        "scheduled": backup_schedule.get_schedule(conn)["enabled"], "last": last.get("at"), "last_error": last.get("error"),
+        "offsite_on": offsite.config(conn)["enabled"], "offsite_last": copy.get("last_ok"), "offsite_error": copy.get("error"), "restore_tested": test.get("last_ok"), "restore_test_error": test.get("error"),
+    }
+
+
+def _own_backup_line(b: dict) -> str:
+    if not b["scheduled"]:
+        return "Netlens itself makes no scheduled backups (Settings → Backup)."
+    when = lambda t: t[:16].replace("T", " ") + " UTC"          # noqa: E731
+    parts = [f"last backup failed: {b['last_error']}" if b["last_error"] else f"last backup {when(b['last'])}" if b["last"] else "no backup made yet"]
+    parts.append("no off-site copy (Settings → Off-site copy)" if not b["offsite_on"] else f"off-site copy failed: {b['offsite_error']}" if b["offsite_error"] else f"off-site copy {when(b['offsite_last'])}" if b["offsite_last"] else "no off-site copy made yet")
+    parts.append(f"test restore failed: {b['restore_test_error']}" if b["restore_test_error"] else f"a restore was tested {when(b['restore_tested'])}" if b["restore_tested"] else "a restore was not tested yet")
+    return "Netlens itself: " + "; ".join(parts) + "."
+
+
 def _heartbeat_info(conn) -> dict:
     from app import heartbeat
 
@@ -593,6 +615,7 @@ def t_system(conn, args, now=None) -> dict:
         "monitored_hosts": conn.execute("SELECT COUNT(*) FROM host_monitors WHERE enabled = 1").fetchone()[0],
         "service_checks": conn.execute("SELECT COUNT(*) FROM service_checks WHERE enabled = 1").fetchone()[0],
         "outside_heartbeat": _heartbeat_info(conn),
+        "own_backups": _own_backup_info(conn),
     }
 
 
@@ -698,7 +721,7 @@ def r_guests(r: dict) -> str:
 
 def r_backups(r: dict) -> str:
     if not r["configured"]:
-        return "No backup plugin is connected yet (Settings → Integrations, for example Proxmox Backup Server)."
+        return "No backup plugin is connected yet (Settings → Integrations, for example Proxmox Backup Server).\n" + _own_backup_line(r["netlens_itself"])
     s = r["summary"]
     lines = [
         f"{s['protected']} of {s['guests']} virtual machines and containers have a backup; {s['unprotected']} have none. {s['failed']} backup(s) failed, {s['late']} are late, {s['stores_at_risk']} backup store(s) are at risk."
@@ -711,6 +734,7 @@ def r_backups(r: dict) -> str:
         lines.append(f"The backup server has recorded {s['problems']} problem(s) (failed or warning tasks); see the Backups page.")
     if r["newest_backup"]:
         lines.append(f"Newest backup: {r['newest_backup'][:16].replace('T', ' ')} UTC.")
+    lines.append(_own_backup_line(r["netlens_itself"]))
     return "\n".join(lines)
 
 
@@ -886,6 +910,7 @@ def r_system(r: dict) -> str:
         + ", ".join(f"{p['name']} {p['version']}" for p in on[:10])
         + f". {r['monitored_hosts']} host monitor(s), {r['service_checks']} service check(s)."
     )
+    lines.append(_own_backup_line(r["own_backups"]))
     hb = r["outside_heartbeat"]
     if not hb["on"]:
         lines.append("Nothing outside Netlens watches whether Netlens itself is up (Settings → Notifications → Outside heartbeat).")
@@ -1528,7 +1553,7 @@ TOOLS = {
     "maintenance": (t_maintenance, "planned maintenance windows and snoozed alerts. args: none"),
     "system": (
         t_system,
-        "Netlens itself: version, whether a newer version exists (only trust it when update.answer_is_current is true), last scans, installed plugins, number of monitors, and the outside heartbeat (whether another service notices when Netlens itself is down). args: none",
+        "Netlens itself: version, whether a newer version exists (only trust it when update.answer_is_current is true), last scans, installed plugins, number of monitors, Netlens' own backups (the last one, the off-site copy, the last test restore), and the outside heartbeat (whether another service notices when Netlens itself is down). args: none",
     ),
     "updates": (
         t_updates,

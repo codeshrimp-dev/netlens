@@ -2,6 +2,16 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.5.35 — 2026-12-22
+
+### Added
+- ★ **Off-site copy of the backups**: scheduled backups are on the same disk as Netlens. Under Settings → Off-site copy each one is now also encrypted with a passphrase of your choice and stored somewhere else: in an S3-compatible bucket (Backblaze B2, Cloudflare R2, AWS, your own), on a server over SFTP, or in a folder on another disk or a mounted share. Netlens keeps the number of copies you choose, tells you when a copy fails, and refuses a folder that is on the same disk or inside the container. To restore on an empty machine you need one copy and the passphrase, nothing else. Off until you switch it on.
+- ★ **Backups are tested**: once a week Netlens restores its newest backup (the off-site copy when there is one) in a folder of its own, checks that the devices, checks, users, plugins and stored passwords come back, and removes it again. The result is under Settings → Backup, a failure is an alert. On by default for scheduled backups; *Test a restore now* does it at once.
+- **Restoring on a new host** is described step by step in TROUBLESHOOTING.md.
+
+### Changed
+- **Restore from file** accepts files up to 1 GB (was 256 MB).
+
 ## 0.5.34 — 2026-12-22
 
 ### Added

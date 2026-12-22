@@ -47,3 +47,23 @@
 - **No devices found:** Check ranges, host networking, and that nmap has capabilities (the first Troubleshooting entry above). Scan errors appear under **Scans & events → Scans**, and the application's own log under **Scans & events → System log**.
 - **OS detection empty:** Needs deep scan and root-capable nmap.
 - **Terminal button missing:** Port 22/23 not seen open yet, `NETLENS_TERMINAL=off`, or you opened Netlens through a reverse proxy (see *Web terminal*).
+
+## Restoring Netlens on a new host
+
+For when the machine Netlens ran on is gone. You need one of:
+
+- an **off-site copy** (a file ending in `.nlb`, from the place you chose under **Settings → Off-site copy**) and its passphrase. It holds everything, including the key of the stored passwords;
+- or a **backup file** (`.db`). The stored passwords in it can only be read with the encryption key of the old installation, or with its recovery passphrase when you had set one.
+
+Then:
+
+1. If the old Netlens still runs somewhere, stop it. Two copies would send every alert twice, and the second one would keep the outside heartbeat alive for the first.
+2. Install Netlens on the new host as described in [INSTALL.md](INSTALL.md), the same version or a newer one, and create any administrator account in the first-run screen. It is replaced by the accounts from the backup.
+3. **Settings → Backup → Backup file**: choose the file, enter the passphrase when it is asked for, and choose **Restore from file**. Sign in again with your old account.
+4. Restart the container once, so that everything starts with the restored settings.
+5. With a plain `.db` file: **Settings → Backup → Encryption key** says when the stored passwords cannot be read, and asks for the key or the recovery passphrase.
+6. Look at **Settings → Networks** (the new host may see other networks), **Needs attention** on the dashboard, and send a test message from one alert channel.
+
+What is not in a backup: what you set in the compose file or in environment variables (including `NETLENS_SECRET_KEY` and the settings of a key service), the certificate of Settings → HTTPS, session recordings, and the stored device logs.
+
+Netlens can test this for you: with **Test a restore every week** (Settings → Backup) it restores its newest backup in a folder of its own and says whether everything came back.

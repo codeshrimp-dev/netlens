@@ -57,6 +57,7 @@
   gap: 12px;
 }
 
+.field[hidden] { display: none; }
 .field {
   display: grid;
 }

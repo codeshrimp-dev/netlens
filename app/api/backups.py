@@ -1,21 +1,25 @@
 import asyncio
+import threading
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app import backup_schedule as bs
+from app import offsite, restoretest
 from app.api import config as config_api
 from app.backup import BackupError, restore_backup, validate_backup
 from app.db import connect, opened
 
 router = APIRouter(prefix="/api", tags=["backup"])
+_testing = threading.Lock()
 
 
 class ScheduleBody(BaseModel):
     enabled: bool | None = None
     every_hours: int | None = None
     keep: int | None = Field(default=None)
+    restore_test: bool | None = None
 
 
 def note_download(request: Request, action: str) -> None:
@@ -34,6 +38,8 @@ def _view(request: Request, conn) -> dict:
         "intervals": list(bs.EVERY_HOURS),
         "last": bs.get_last(conn),
         "backups": bs.list_backups(db_path),
+        "restore_test": restoretest.status(conn),
+        "offsite": {"enabled": offsite.config(conn)["enabled"], **offsite.status(conn)},
     }
 
 
@@ -66,6 +72,24 @@ async def run_now(request: Request) -> dict:
     if not data["result"]["ok"]:
         raise HTTPException(status_code=500, detail=data["result"]["error"])
     return data
+
+
+@router.post("/backups/restore-test")
+async def test_restore(request: Request) -> dict:
+    """Restore the newest backup in a folder of its own and compare; nothing live is touched."""
+    db_path = request.app.state.db_path
+    if not _testing.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="a test is already running")
+
+    def work() -> dict:
+        with opened(db_path) as conn:
+            result = restoretest.run(conn, db_path)
+            return {**_view(request, conn), "result": result}
+
+    try:
+        return await asyncio.to_thread(work)
+    finally:
+        _testing.release()
 
 
 @router.get("/backups/{name}")

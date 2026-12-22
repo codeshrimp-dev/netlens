@@ -56,6 +56,7 @@ SECRET_KEYS = frozenset(
     {
         "notify.channels",
         "heartbeat.config",
+        "backup.offsite",
         "remote.credentials",
         "central.link",
         "engineer.api_key",

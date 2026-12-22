@@ -34,6 +34,7 @@ import { buildUsageCard } from "../cards/usage.js";
 import { buildUpdateCard } from "../update.js";
 import { buildBrowseCard } from "../cards/plugin_browse.js";
 import { buildBackupCard } from "../cards/backup.js";
+import { buildOffsiteCard } from "../cards/offsite.js";
 import { buildDatabaseCard } from "../cards/database.js";
 import { buildAccountCard } from "../cards/account.js";
 import { buildRolesCard } from "../cards/roles.js";
@@ -399,6 +400,7 @@ const STATIC_GROUPS = [
     title: "Data",
     items: [
       { key: "backup", label: "Backup & restore", tab: "Backup", build: buildBackupCard },
+      { key: "offsite", label: "Off-site copy", build: buildOffsiteCard },
       { key: "database", label: "Database", build: buildDatabaseCard },
       { key: "export", label: "Export", build: buildExportCard },
       { key: "shares", label: "Share links", build: buildSharesCard },

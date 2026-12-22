@@ -283,6 +283,8 @@ EVENT_LABELS = {
     "snmp_trap": "A device sends another SNMP trap (UPS on battery, spanning tree change, vendor alarms ...)",
     "device_log": "A device logs a message at or above the chosen severity (syslog)",
     "backup_failed": "A scheduled backup fails",
+    "backup_copy_failed": "The off-site copy of a backup fails",
+    "restore_test_failed": "The weekly test restore of a backup fails",
     "dhcp_rogue": "A new, untrusted DHCP server answers on the network",
     "gateway_changed": "The MAC address behind the gateway changes",
     "config_changed": "The configuration of a router, firewall or controller changes (plugins that report it)",
@@ -307,6 +309,8 @@ EVENT_LABELS = {
 DEFAULT_EVENTS = [
     "alerts_muted",
     "updates_failed",
+    "restore_test_failed",
+    "backup_copy_failed",
     "report_failed",
     "device_new",
     "device_offline",
@@ -369,6 +373,19 @@ def _migrate_old_mail(conn: sqlite3.Connection) -> None:
     from app.db import delete_setting
 
     delete_setting(conn, "notifications")               # the secrets now live in the (encrypted) channel only
+
+
+def add_backup_events(conn: sqlite3.Connection) -> None:
+    """Once: a channel that tells about failed backups also tells about a failed off-site copy or test restore (kinds that came later, so no saved channel has them)."""
+    if get_setting(conn, "notify.backup_events_added"):
+        return
+    channels = load_channels(conn)
+    for ch in channels:
+        if "backup_failed" in ch.get("events", []):
+            ch["events"] = clean_events([*ch["events"], "backup_copy_failed", "restore_test_failed"])
+    if channels:
+        save_channels(conn, channels)
+    set_setting(conn, "notify.backup_events_added", "1")
 
 
 def load_channels(conn: sqlite3.Connection) -> list[dict]:
@@ -664,6 +681,8 @@ def _line(e: dict) -> str:
         "snmp_trap": f"{name}: {detail}",
         "device_log": f"{name} log {detail}",
         "backup_failed": f"Scheduled backup failed: {detail}",
+        "restore_test_failed": f"Test restore of the backup failed: {detail}",
+        "backup_copy_failed": f"Off-site copy of the backup failed: {detail}",
         "dhcp_rogue": f"ROGUE DHCP? {detail}",
         "gateway_changed": f"GATEWAY CHANGED: {detail}",
         "gateway_exposure": f"ROUTER EXPOSURE: {detail}",
@@ -775,6 +794,8 @@ def build_digest(events: list[dict], app_name: str = "Netlens") -> tuple[str, st
         "snmp_trap": "SNMP trap",
         "device_log": "device log",
         "backup_failed": "backup failed",
+        "restore_test_failed": "test restore failed",
+        "backup_copy_failed": "off-site copy failed",
         "dhcp_rogue": "rogue DHCP",
         "gateway_changed": "gateway changed",
         "dns_registered": "registered in DNS",

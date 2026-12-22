@@ -79,10 +79,10 @@ async function call(path, { method = "GET", body, _retried = false } = {}) {
 }
 
 // Send a file as the raw request body (used for plugin zip uploads).
-export async function upload(path, file, contentType = "application/zip", _retried = false) {
+export async function upload(path, file, contentType = "application/zip", headers = {}, _retried = false) {
   let res;
   try {
-    res = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": contentType }, body: file });
+    res = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": contentType, ...headers }, body: file });
   } catch (err) {
     throw new ApiError(0, "network error");
   }
@@ -96,7 +96,7 @@ export async function upload(path, file, contentType = "application/zip", _retri
     const detail = parsed && typeof parsed.detail === "string" ? parsed.detail : res.statusText;
     if (res.status === 401 && detail.startsWith("step_up_required")) {      // same as api(): confirm once, then send the file again
       const { prompt } = await import("./stepup.js");
-      if (!_retried && (await prompt(detail.split(":")[1] || "password"))) return upload(path, file, contentType, true);
+      if (!_retried && (await prompt(detail.split(":")[1] || "password"))) return upload(path, file, contentType, headers, true);
       throw new ApiError(401, "Confirmation cancelled");
     }
     if (res.status === 401) document.dispatchEvent(new CustomEvent("netlens:unauth"));

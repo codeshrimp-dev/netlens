@@ -85,7 +85,7 @@ def client(tmp_path):
 def test_api_roundtrip_download_restore_delete(client):
     assert client.get("/api/backups").json()["backups"] == []
     r = client.put("/api/backups/schedule", json={"enabled": True, "every_hours": 12, "keep": 3})
-    assert r.json()["schedule"] == {"enabled": True, "every_hours": 12, "keep": 3}
+    assert r.json()["schedule"] == {"enabled": True, "every_hours": 12, "keep": 3, "restore_test": True}
     assert client.put("/api/backups/schedule", json={"every_hours": 5}).status_code == 422
     name = client.post("/api/backups/run").json()["result"]["name"]
     assert client.get(f"/api/backups/{name}").content.startswith(b"SQLite format 3")

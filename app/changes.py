@@ -44,6 +44,8 @@ KIND_CATEGORY = {
     "anomaly": "health",
     "cert_expiring": "health",
     "backup_failed": "health",
+    "restore_test_failed": "health",
+    "backup_copy_failed": "health",
     "storage_degraded": "health",
     "storage_recovered": "health",
     "link_degraded": "health",
