@@ -113,3 +113,21 @@ def test_summary_works_with_a_backup_stamp_in_the_old_format(db):
     set_setting(conn, bs.LAST_KEY, json.dumps({**bs.get_last(conn), "at": "2026-10-12T15:52:39.013306+00:00"}))
     assert stats._backups(conn, utcnow())["age_s"] is not None
     assert stats.summary(conn)
+
+
+def test_a_backup_is_one_file_and_old_leftovers_go(db):
+    conn, path = db
+    folder = bs.backup_dir(path)
+    bs.run_backup(conn, path, T0)
+    assert [p.name for p in folder.iterdir()] == ["netlens-20261009-120000.db"]
+    bs.validate_backup(folder / "netlens-20261009-120000.db")
+    assert len(list(folder.iterdir())) == 1
+    keep = ["netlens-20261009-120000.db-wal", "netlens-20261009-120000.db-shm"]
+    for name in ("netlens-20261001-120000.db-wal", "netlens-20261001-120000.db-shm", "notes.txt", *keep):
+        (folder / name).write_bytes(b"x" if name.endswith("-wal") else b"")
+    bs.run_backup(conn, path, T0 + timedelta(hours=1))
+    left = {p.name for p in folder.iterdir()}
+    assert left == {"netlens-20261009-120000.db", "netlens-20261009-130000.db", "notes.txt", *keep}      # a -wal with data next to its backup is not touched
+    (folder / keep[0]).write_bytes(b"")
+    bs.run_backup(conn, path, T0 + timedelta(hours=2))
+    assert not any(p.name.endswith(("-wal", "-shm")) for p in folder.iterdir())

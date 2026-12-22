@@ -22,6 +22,7 @@ LAST_KEY = "backup.last"
 EVERY_HOURS = (6, 12, 24, 72, 168)
 DEFAULT = {"enabled": False, "every_hours": 24, "keep": 7}
 NAME_RE = re.compile(r"^netlens-\d{8}-\d{6}\.db$")
+SIDE_RE = re.compile(r"^netlens-\d{8}-\d{6}\.db-(wal|shm)$")
 
 
 def backup_dir(db_path: "str | os.PathLike") -> Path:
@@ -86,6 +87,24 @@ def prune(db_path, keep: int) -> None:
             (backup_dir(db_path) / item["name"]).unlink()
         except OSError:
             log.warning("could not remove old backup %s", item["name"])
+    _remove_leftovers(backup_dir(db_path))
+
+
+def _remove_leftovers(folder: Path) -> None:
+    """The -wal and -shm files older versions left next to every backup. One that still holds data stays while its backup is there."""
+    if not folder.is_dir():
+        return
+    for path in folder.iterdir():
+        if not SIDE_RE.match(path.name):
+            continue
+        base = folder / path.name[:-4]
+        wal = folder / (base.name + "-wal")
+        try:
+            if base.exists() and wal.exists() and wal.stat().st_size:
+                continue
+            path.unlink()
+        except OSError:
+            log.warning("could not remove %s", path.name)
 
 
 def run_backup(conn, db_path, now: datetime | None = None, data_dir=None) -> dict:

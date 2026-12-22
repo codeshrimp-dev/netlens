@@ -26,6 +26,9 @@ async def download_backup(request: Request) -> FileResponse:
     except BackupError as exc:
         os.unlink(tmp)
         raise HTTPException(status_code=500, detail=str(exc))
+    from app.api.backups import note_download
+
+    await asyncio.to_thread(note_download, request, "Downloaded a backup")
     name = "netlens-backup-" + datetime.now(UTC).strftime("%Y%m%d-%H%M%S") + ".db"
     return FileResponse(
         tmp,

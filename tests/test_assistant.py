@@ -118,3 +118,16 @@ def test_check_function_directly():
         assistant.check("GET", "/api/users", "change")
     assistant.check("GET", "/api/devices", "read")
     assistant.check("PUT", "/api/config/ranges", "change")
+
+
+@pytest.mark.parametrize("mode", ["read", "change"])
+def test_a_token_sees_the_state_of_the_backups_but_never_gets_one(env, mode):
+    c, app, boss = env
+    name = c.post("/api/backups/run", headers=ADMIN).json()["result"]["name"]
+    h = token(boss, mode)
+    anon = TestClient(app)
+    assert anon.get("/api/backups", headers=h).status_code == 200
+    r = anon.get(f"/api/backups/{name}", headers=h)
+    assert r.status_code == 403 and "assistant" in r.json()["detail"]
+    assert boss.get(f"/api/backups/{name}").content[:15] == b"SQLite format 3"
+    assert "Downloaded the backup " + name in str(c.get("/api/audit", headers=ADMIN).json())

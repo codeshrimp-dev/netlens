@@ -2,6 +2,12 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.5.33 — 2026-12-22
+
+### Fixed
+- ★ **An AI assistant token could download a stored backup**: the token could always see the list of scheduled backups, but it could also fetch the files themselves, which hold the whole database (stored passwords are in it encrypted, without the key). It is now refused. Every download of a backup is also written to the audit log.
+- **Left-over files next to scheduled backups**: each backup left a `-wal` and a `-shm` file in the backups folder that were never removed. A backup is now a single file, and the old left-overs are cleaned up with the next backup.
+
 ## 0.5.32 — 2026-12-22
 
 ### Added

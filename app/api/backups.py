@@ -18,6 +18,15 @@ class ScheduleBody(BaseModel):
     keep: int | None = Field(default=None)
 
 
+def note_download(request: Request, action: str) -> None:
+    """A backup holds everything Netlens knows: who took one is in the audit log."""
+    from app import audit
+    from app.auth import identify
+
+    with opened(request.app.state.db_path) as conn:
+        audit.record_read(conn, getattr(request.state, "user", None) or identify(request), request.client.host if request.client else "", request.url.path, action)
+
+
 def _view(request: Request, conn) -> dict:
     db_path = request.app.state.db_path
     return {
@@ -64,6 +73,7 @@ def download(request: Request, name: str) -> FileResponse:
     path = bs.backup_path(request.app.state.db_path, name)
     if path is None:
         raise HTTPException(status_code=404, detail="no such backup")
+    note_download(request, f"Downloaded the backup {name}")
     return FileResponse(path, media_type="application/octet-stream", filename=name)
 
 

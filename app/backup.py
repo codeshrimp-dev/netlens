@@ -8,6 +8,7 @@ import tempfile
 import time
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 from app.db import SCHEMA_VERSION, connect, init_db
 
@@ -131,6 +132,7 @@ def create_backup(db_path: "str | os.PathLike", dest_path: "str | os.PathLike", 
             if metrics:
                 dst.execute(f"INSERT INTO {METRICS_TABLE} (id, data) VALUES (1, ?)", (metrics,))
             dst.commit()
+            dst.execute("PRAGMA journal_mode=DELETE")       # the copy takes over the live database's WAL mode, and then every look at it leaves -wal and -shm files behind
         finally:
             src.close()
             dst.close()
@@ -149,7 +151,7 @@ def validate_backup(path: "str | os.PathLike") -> int:
         raise BackupError("this is not a Netlens database file")
 
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"file:{quote(path)}?mode=ro&immutable=1", uri=True)       # immutable: a finished file nobody writes to, so no -wal and -shm next to it
     except sqlite3.Error as exc:
         raise BackupError("the file is damaged: " + str(exc))
 
