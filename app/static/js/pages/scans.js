@@ -60,6 +60,7 @@ export async function render(container, params) {
   let tab = "events";
   try { const saved = localStorage.getItem("netlens.scans.tab"); if (saved === "scans" || (saved === "system" && isAdmin()) || (saved === "logs" && canLogs)) tab = saved; } catch (e) { /* default */ }
   if (hashParams.get("tab") === "logs" && canLogs) tab = "logs";          // "#/scans?tab=logs&device=5&q=fan": a link from an event or a device page
+  if (hashParams.get("tab") === "system" && isAdmin()) tab = "system";    // a background task that keeps stopping (Needs attention)
   const tabs = h("nav", { class: "dev-tabs", role: "tablist", "aria-label": "Events or scans" });
   const grid = h("div", { class: "scan-panels" });
 

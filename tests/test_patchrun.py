@@ -102,8 +102,11 @@ def test_status_says_running_while_an_update_is_busy(host, tmp_path):
     run, tmp = host
     state = tmp / "state"
     state.mkdir(mode=0o700, exist_ok=True)
-    sleeper = subprocess.Popen(["sleep", "30"])
+    other = subprocess.Popen(["sleep", "30"])
+    sleeper = subprocess.Popen(["sh", "-c", "sleep 30; :", "netlens-update"])
     try:
+        (state / "running").write_text(str(other.pid))           # a number left behind by a power cut, now of another program
+        assert run("status")[1]["running"] is False
         (state / "running").write_text(str(sleeper.pid))
         _r, st = run("status")
         assert st["running"] is True
@@ -111,6 +114,19 @@ def test_status_says_running_while_an_update_is_busy(host, tmp_path):
         assert r.returncode == 3 and out.get("busy")
     finally:
         sleeper.kill()
+        other.kill()
+
+
+def test_a_package_source_that_cannot_be_read_is_not_nothing_waiting(host):
+    """apt-get update ends with 0 when it could not reach a source; the run must not say that nothing was waiting."""
+    run, tmp = host
+    apt = tmp / "bin" / "apt-get"
+    apt.write_text(apt.read_text().replace('  *update*) echo "Hit:1', """  *" update") echo "W: Failed to fetch http://deb.debian.org/debian/dists/bookworm/InRelease  Temporary failure resolving 'deb.debian.org'"
+    echo "W: Some index files failed to download. They have been ignored, or old ones used instead." ;;
+  *update*) echo "Hit:1"""))
+    _r, out = run("security")
+    assert out["exit"] == 100 and out["note"].startswith("nothing was installed") and "http://deb.debian.org/debian/dists/bookworm/InRelease" in out["note"]
+    assert "--only-upgrade" not in (tmp / "calls").read_text()
 
 
 def test_entry_sudoers_and_sshd_block_allow_exactly_the_four_commands():
@@ -256,7 +272,7 @@ def go(path, run_id):
 
 def test_off_by_default_and_a_host_needs_its_update_login(db):
     c, path, _ = db
-    assert patchrun.settings(c) == {"enabled": False, "snapshots": True, "keep_days": 3}
+    assert patchrun.settings(c) == {"enabled": False, "snapshots": True, "keep_days": 3, "at_once": 1, "stop_on_failure": True}
     with pytest.raises(patchrun.PatchError, match="switched off"):
         patchrun.request(c, 1, "security", "never", False, "now", "alice")
     patchrun.save_settings(c, {"enabled": True})
@@ -491,7 +507,11 @@ def test_a_proxmox_host_is_updated_in_the_proxmox_interface(db):
     c.commit()
     patchrun.set_host_state(c, 2, {"version": "1", "manager": "apt-get", "since": "x"})
     patchrun.set_host_state(c, 3, {"version": "1", "manager": "apt-get", "since": "x"})
-    for dev in (2, 3):
+    c.execute("INSERT INTO devices (id, mac, primary_ip, hostname, online, first_seen, last_seen) VALUES (4, 'aa:00:00:00:00:04', '10.0.0.4', 'pbs', 1, 'x', 'x')")
+    c.execute("INSERT INTO ports (device_id, proto, port, state, updated) VALUES (4, 'tcp', 8007, 'open', 'x')")
+    c.commit()
+    patchrun.set_host_state(c, 4, {"version": "1", "manager": "apt-get", "since": "x"})
+    for dev in (2, 3, 4):
         with pytest.raises(patchrun.PatchError, match="Proxmox web interface"):
             patchrun.request(c, dev, "security", "never", False, "now", "alice")
         assert "Proxmox web interface" in patchrun.host_view(c, dev)["proxmox"]
@@ -631,3 +651,169 @@ def test_after_a_rollback_the_host_is_looked_at_again(db, monkeypatch):
     monkeypatch.setattr(patchrun, "REBOOT_WAIT_S", 0)
     asyncio.run(patchrun.recheck(path, done["id"], first=0))
     assert "did not answer" in patchrun.get_run(c, done["id"])["log"][-1]
+
+
+# ----------------------------------------------------------------------------- what went wrong before 0.5.32
+OLD_RESULT = {"script_version": 1, "running": False, "manager": "apt-get", "complete": True, "exit": 0, "reboot": True,
+              "started": "2026-01-01T00:00:00Z", "finished": "2026-01-01T00:01:00Z", "log": ["the previous run"]}
+
+
+class NeverStarts(FakeHost):
+    """The host still holds the result of an earlier run, and the connection fails before the new update starts."""
+
+    async def command(self, conn, device_id, what, timeout):
+        self.calls.append(what)
+        if what == "status":
+            return dict(OLD_RESULT)
+        raise patchrun.PatchError("could not connect")
+
+
+def test_the_result_of_an_earlier_run_is_never_taken_for_this_one(db, monkeypatch):
+    c, path, _ = db
+    ready(c)
+    fake = NeverStarts()
+    monkeypatch.setattr(patchrun, "UPDATER", fake)
+    done = go(path, patchrun.request(c, 1, "security", "if_needed", False, "now", "alice")["id"])
+    assert done["state"] == "failed" and "never started" in done["result"] and "nothing was installed" in done["result"]
+    assert "reboot" not in fake.calls and not any("the previous run" in line for line in done["log"])
+    run = patchrun.request(c, 1, "security", "if_needed", False, "now", "alice")          # the same after a restart of Netlens
+    _busy(c, run["id"], "Installing security updates")
+    patchrun._set(c, run["id"], host_before=patchrun._mark(OLD_RESULT))
+    done = asyncio.run(patchrun.resume(path, run["id"]))
+    assert done["state"] == "failed" and "never started" in done["result"] and "reboot" not in fake.calls
+
+
+def test_a_new_result_after_a_dropped_connection_counts(db, monkeypatch):
+    c, path, _ = db
+    ready(c)
+
+    class Drops(NeverStarts):
+        async def command(self, conn, device_id, what, timeout):
+            if what == "status" and "security" in self.calls:
+                return {**OLD_RESULT, "started": "2026-02-01T00:00:00Z", "finished": "2026-02-01T00:01:00Z", "reboot": False, "log": ["this run"]}
+            return await super().command(conn, device_id, what, timeout)
+
+    monkeypatch.setattr(patchrun, "UPDATER", Drops())
+    done = go(path, patchrun.request(c, 1, "security", "never", False, "now", "alice")["id"])
+    assert done["state"] == "ok" and any("this run" in line for line in done["log"])
+
+
+def test_an_update_cut_short_on_the_host_ends_the_run(db, monkeypatch):
+    c, path, _ = db
+    ready(c)
+
+    class CutShort(NeverStarts):
+        async def command(self, conn, device_id, what, timeout):
+            if what == "status" and "all" in self.calls:
+                return {"script_version": 1, "running": False, "manager": "apt-get", "log": []}
+            return await super().command(conn, device_id, what, timeout)
+
+    monkeypatch.setattr(patchrun, "UPDATER", CutShort())
+    done = go(path, patchrun.request(c, 1, "all", "never", False, "now", "alice")["id"])
+    assert done["state"] == "failed" and "cut short" in done["result"]
+
+
+def test_unread_sources_fail_the_run_also_with_an_older_update_login(db, monkeypatch):
+    c, path, _ = db
+    ready(c)
+
+    class NoMirror(FakeHost):
+        async def command(self, conn, device_id, what, timeout):
+            out = await super().command(conn, device_id, what, timeout)
+            return {**out, "note": "no security updates were waiting", "log": ["W: Failed to fetch http://mirror/InRelease  Temporary failure resolving 'mirror'"]} if what == "security" else out
+
+    monkeypatch.setattr(patchrun, "UPDATER", NoMirror())
+    done = go(path, patchrun.request(c, 1, "security", "never", False, "now", "alice")["id"])
+    assert done["state"] == "failed" and "http://mirror/InRelease" in done["result"]
+
+
+def _window_of(c, n, monkeypatch):
+    """n more hosts, each with a run planned for the window that is open now."""
+    from app import maintenance
+
+    ready(c)
+    monkeypatch.setattr(maintenance, "covered", lambda conn, now=None: {i: "Night" for i in range(1, 100)})
+    ids = []
+    for i in range(2, 2 + n):
+        c.execute("INSERT INTO devices (id, mac, primary_ip, hostname, online, first_seen, last_seen) VALUES (?, ?, ?, ?, 1, 'x', 'x')", (i, f"aa:00:00:00:01:{i:02x}", f"10.0.1.{i}", f"h{i}"))
+        ids.append(c.execute("INSERT INTO patch_runs (device_id, mode, state, created, not_before, window_name) VALUES (?, 'security', 'scheduled', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'Night')", (i,)).lastrowid)
+    c.commit()
+    return ids
+
+
+def test_a_window_updates_its_hosts_one_after_the_other(db, monkeypatch):
+    c, path, _ = db
+    ids = _window_of(c, 4, monkeypatch)
+    assert patchrun.startable(c) == ids[:1]
+    patchrun._set(c, ids[0], state="running")
+    assert patchrun.startable(c) == []
+    patchrun.save_settings(c, {"at_once": 3})
+    assert patchrun.startable(c) == ids[1:3]
+    for bad in (0, 21, True, "2"):
+        with pytest.raises(patchrun.PatchError):
+            patchrun.save_settings(c, {"at_once": bad})
+
+
+def test_a_failed_update_holds_back_the_rest_of_its_window_only(db, monkeypatch):
+    c, path, _ = db
+    ids = _window_of(c, 3, monkeypatch)
+    later = c.execute("INSERT INTO patch_runs (device_id, mode, state, created, not_before, window_name) VALUES (1, 'all', 'scheduled', 'x', '2099-01-01T00:00:00Z', 'Night')").lastrowid
+    c.commit()
+    monkeypatch.setattr(patchrun, "UPDATER", NeverStarts())
+    go(path, ids[0])                                        # the host was not changed: the others go on
+    assert [patchrun.get_run(c, i)["state"] for i in ids] == ["failed", "scheduled", "scheduled"]
+    monkeypatch.setattr(patchrun, "UPDATER", FakeHost(exit_code=100))
+    go(path, ids[1])
+    held = patchrun.get_run(c, ids[2])
+    assert held["state"] == "cancelled" and "h3" in held["result"] and patchrun.get_run(c, later)["state"] == "scheduled"
+    assert any("1 more host of the maintenance window" in r["detail"] for r in c.execute("SELECT detail FROM events WHERE kind = 'updates_failed'"))
+
+
+def test_a_locked_database_at_the_start_does_not_end_planned_updates(db, monkeypatch):
+    import sqlite3
+
+    c, path, _ = db
+    ready(c)
+    tries = []
+
+    def recover(conn):
+        tries.append(1)
+        if len(tries) < 3:
+            raise sqlite3.OperationalError("database is locked")
+        return []
+
+    monkeypatch.setattr(patchrun, "recover", recover)
+
+    async def main():
+        task = asyncio.create_task(patchrun.loop(path))
+        for _ in range(500):
+            await _real_sleep(0.005)
+            if len(tries) >= 3:
+                break
+        assert not task.done()
+        task.cancel()
+
+    asyncio.run(main())
+    assert len(tries) == 3
+
+
+def test_recover_leaves_the_runs_of_this_process_alone(db):
+    c, path, _ = db
+    ready(c)
+    run = patchrun.request(c, 1, "all", "never", False, "now", "alice")["id"]
+    patchrun._active.add(run)
+    try:
+        patchrun.recover(c)
+        assert patchrun.get_run(c, run)["state"] == "queued"
+    finally:
+        patchrun._active.discard(run)
+    patchrun.recover(c)                                     # left behind by a process that is gone: it must not block the host for ever
+    assert patchrun.get_run(c, run)["state"] == "failed"
+
+
+def test_an_older_update_login_is_said(db):
+    c, _, _ = db
+    ready(c)
+    assert patchrun.host_view(c, 1)["login_outdated"] is True
+    patchrun.set_host_state(c, 1, {"version": str(updater.SCRIPT_VERSION), "manager": "apt-get", "since": "x"})
+    assert patchrun.host_view(c, 1)["login_outdated"] is False

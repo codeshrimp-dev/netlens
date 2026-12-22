@@ -87,7 +87,7 @@ export async function installPanel(device, { onChanged = null } = {}) {
         if (view.login) row.append(h("button", { class: "btn", type: "button", title: "Remove the update login: this host is updated in the Proxmox web interface", onclick: () => setupDialog(device, view, refresh) }, "Update login…"));
       } else if (view.login) {
         row.append(h("button", { class: "btn primary", type: "button", onclick: () => installDialog(device, view, refresh) }, "Install updates…"));
-        row.append(h("button", { class: "btn", type: "button", title: `The update login (account netlens-upd, script version ${view.login.version || "?"}) was set up ${timeAgo(view.login.since)}${view.login.by ? ` by ${view.login.by}` : ""}`,
+        row.append(h("button", { class: "btn", type: "button", title: `The update login (account netlens-upd, script version ${view.login.version || "?"}) was set up ${timeAgo(view.login.since)}${view.login.by ? ` by ${view.login.by}` : ""}${view.login_outdated ? ". A newer version of its script is available: choose Update" : ""}`,
           onclick: () => setupDialog(device, view, refresh) }, "Update login…"));
       } else {
         row.append(h("button", { class: "btn", type: "button", disabled: view.can_set_up ? null : "disabled",

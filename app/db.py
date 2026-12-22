@@ -1393,6 +1393,7 @@ def init_db(conn: sqlite3.Connection) -> None:
         """
     )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_patch_runs_device ON patch_runs(device_id, id)")
+    _add_column_if_missing(conn, "patch_runs", "host_before", "TEXT")          # which earlier result the host still held when the run began ('' = none), so it is never taken for this run's
 
     # Indexes
     cur.execute("CREATE INDEX IF NOT EXISTS idx_device_ips_ip ON device_ips(ip)")

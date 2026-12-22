@@ -214,6 +214,8 @@ async def lifespan(app: FastAPI):
 
         logging.getLogger(__name__).exception("could not refresh the device identification")
 
+    from app import background
+
     tasks = []
     settings = app.state.settings
     if getattr(settings, "demo", False):
@@ -222,19 +224,19 @@ async def lifespan(app: FastAPI):
         from app.demo.seed import seed
 
         seed(conn, settings.data_dir)
-        tasks.append(asyncio.create_task(demo_loop(app.state.db_path, settings.data_dir, settings.demo_reset)))
+        tasks.append(background.start("demo", lambda: demo_loop(app.state.db_path, settings.data_dir, settings.demo_reset)))
     elif getattr(app.state, "scheduler", False):
-        tasks.append(asyncio.create_task(
-            scheduler_loop(
+        tasks.append(background.start(
+            "scans", lambda: scheduler_loop(
                 app.state.scan_manager,
                 lambda: app.state.settings.quick_interval,
                 lambda: app.state.settings.deep_interval,
             )
         ))
-        tasks.append(asyncio.create_task(service_loop(app.state.db_path)))
+        tasks.append(background.start("service checks", lambda: service_loop(app.state.db_path)))
         from app import watchdog
 
-        tasks.append(asyncio.create_task(watchdog.loop(app.state.db_path)))          # unwell for two minutes (no file descriptors left, no database): end, so the container restarts
+        tasks.append(background.start("self check", lambda: watchdog.loop(app.state.db_path)))          # unwell for two minutes (no file descriptors left, no database): end, so the container restarts
         from app import beats
 
         async def beat_ranges() -> list[str]:                  # the ranges the scans use: the configured ones, else the ones detected
@@ -242,56 +244,56 @@ async def lifespan(app: FastAPI):
 
             return list(app.state.settings.ranges) or await detect_ranges()
 
-        tasks.append(asyncio.create_task(beats.loop(app.state.db_path, beat_ranges)))
+        tasks.append(background.start("presence checks", lambda: beats.loop(app.state.db_path, beat_ranges)))
         tasks.append(asyncio.create_task(asyncio.to_thread(_backfill_graphs, app.state.db_path)))
         tasks.append(asyncio.create_task(asyncio.to_thread(_fold_checks, app.state.db_path)))
         from app.hostmetrics import service as host_monitors
 
-        tasks.append(asyncio.create_task(host_monitors.loop(app.state.db_path)))
+        tasks.append(background.start("health monitoring", lambda: host_monitors.loop(app.state.db_path)))
         from app.hostprobe import service as host_probes
 
-        tasks.append(asyncio.create_task(host_probes.loop(app.state.db_path)))
+        tasks.append(background.start("host probes", lambda: host_probes.loop(app.state.db_path)))
         from app import analysis as analysis_reports
 
-        tasks.append(asyncio.create_task(analysis_reports.loop(app.state.db_path)))
+        tasks.append(background.start("analysis reports", lambda: analysis_reports.loop(app.state.db_path)))
         from app import central, remediation
 
-        tasks.append(asyncio.create_task(central.loop(app.state.db_path, app.state.scan_manager)))
-        tasks.append(asyncio.create_task(central.relay_loop(app)))
-        tasks.append(asyncio.create_task(remediation.loop(app.state.db_path)))
+        tasks.append(background.start("remote sites", lambda: central.loop(app.state.db_path, app.state.scan_manager)))
+        tasks.append(background.start("remote site relay", lambda: central.relay_loop(app)))
+        tasks.append(background.start("automatic fixes", lambda: remediation.loop(app.state.db_path)))
         from app import patchrun
 
-        tasks.append(asyncio.create_task(patchrun.loop(app.state.db_path)))
+        tasks.append(background.start("planned updates", lambda: patchrun.loop(app.state.db_path)))
         from app import escalation
 
-        tasks.append(asyncio.create_task(escalation.loop(app.state.db_path)))
+        tasks.append(background.start("alert escalation", lambda: escalation.loop(app.state.db_path)))
         from app import auditchain, siem
 
-        tasks.append(asyncio.create_task(siem.loop(app.state.db_path)))
-        tasks.append(asyncio.create_task(auditchain.loop(app.state.db_path)))
+        tasks.append(background.start("event forwarding", lambda: siem.loop(app.state.db_path)))
+        tasks.append(background.start("audit log check", lambda: auditchain.loop(app.state.db_path)))
         from app import kev, nethealth
 
-        tasks.append(asyncio.create_task(kev.loop(app.state.db_path)))
+        tasks.append(background.start("known exploited vulnerabilities", lambda: kev.loop(app.state.db_path)))
 
-        tasks.append(asyncio.create_task(nethealth.loop(app.state.db_path, lambda: list(app.state.settings.ranges))))
+        tasks.append(background.start("network health", lambda: nethealth.loop(app.state.db_path, lambda: list(app.state.settings.ranges))))
         from app import anomaly
 
-        tasks.append(asyncio.create_task(anomaly.loop(app.state.db_path)))
+        tasks.append(background.start("unusual behaviour", lambda: anomaly.loop(app.state.db_path)))
         from app import inbound, logstore
 
         app.state.inbound = inbound.Receiver(app.state.db_path, settings.data_dir)
         await app.state.inbound.apply()
-        tasks.append(asyncio.create_task(logstore.loop(app.state.db_path)))
+        tasks.append(background.start("device log clean-up", lambda: logstore.loop(app.state.db_path)))
         from app import logsource
         from app.plugins.service import PluginService, logs_loop
 
         app.state.logfiles = logsource.FileReader(app.state.db_path)
-        tasks.append(asyncio.create_task(app.state.logfiles.loop()))
-        tasks.append(asyncio.create_task(logs_loop(PluginService(app.state.db_path, settings.data_dir, getattr(app.state, "plugin_runner", None)))))
+        tasks.append(background.start("log files", lambda: app.state.logfiles.loop()))
+        tasks.append(background.start("log servers", lambda: logs_loop(PluginService(app.state.db_path, settings.data_dir, getattr(app.state, "plugin_runner", None)))))
         from app.ingest import server as ingest_server
 
         app.state.ingest = ingest_server.Control(app.state.db_path)
-        tasks.append(asyncio.create_task(_ingest_loop(app.state.ingest)))
+        tasks.append(background.start("agent ingest", lambda: _ingest_loop(app.state.ingest)))
         from app.scanner.passive import Control
 
         app.state.passive = Control(app.state.db_path)

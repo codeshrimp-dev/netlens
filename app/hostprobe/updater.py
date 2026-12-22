@@ -27,7 +27,7 @@ from app.hostmetrics import service as hm
 from app.hostmetrics import ssh
 from app.hostprobe import credentials
 
-SCRIPT_VERSION = 1
+SCRIPT_VERSION = 2                  # 2: unreadable package sources fail the run, a process number used again after a restart is not taken for a busy update
 USER = "netlens-upd"
 WRAPPER_PATH = "/usr/local/sbin/netlens-update"
 ENTRY_PATH = "/usr/local/sbin/netlens-update-entry"
@@ -67,7 +67,17 @@ mkdir -p "$S" && chmod 700 "$S"
 
 manager() {{ for M in apt-get dnf yum zypper apk pacman; do if command -v "$M" >/dev/null 2>&1; then echo "$M"; return; fi; done; }}
 
-busy() {{ [ -f "$S/running" ] && kill -0 "$(cat "$S/running" 2>/dev/null)" 2>/dev/null; }}
+# the process must still be this script: after a power cut the file stays behind and its number can belong to something else
+busy() {{
+  [ -f "$S/running" ] || return 1
+  P=$(cat "$S/running" 2>/dev/null)
+  [ -n "$P" ] && kill -0 "$P" 2>/dev/null || return 1
+  [ -r "/proc/$P/cmdline" ] || return 0
+  tr '\\0' ' ' < "/proc/$P/cmdline" | grep -q netlens-update
+}}
+
+# apt-get update says "all went well" when it could not reach a source and goes on with old lists; that must not read as "nothing is waiting"
+unread() {{ sed -n 's/^[EW]: Failed to fetch \\([^ ]*\\) */\\1 /p' "$LOG" | cut -c1-140 | sort -u | head -n 3 | tr '\\n' ';'; }}
 
 reboot_hint() {{
   if [ -f /var/run/reboot-required ]; then echo yes; return; fi
@@ -91,6 +101,11 @@ work() {{
     apt-get)
       O="-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=600"
       apt-get -q $O update >>"$LOG" 2>&1 || RC=$?
+      BAD=$(unread)
+      if [ -n "$BAD" ] || grep -q '^W: Some index files failed to download' "$LOG"; then
+        [ "$RC" = 0 ] && RC=100
+        NOTE="nothing was installed: not every package source could be read: $BAD"
+      fi
       if [ "$RC" = 0 ]; then
         if [ "$MODE" = security ]; then
           P=$(apt-get -s -q dist-upgrade 2>/dev/null | grep '^Inst ' | grep -i 'securi' | awk '{{print $2}}' | sort -u | tr '\\n' ' ')

@@ -2,6 +2,18 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.5.32 — 2026-12-22
+
+### Added
+- ★ **Maintenance windows update hosts one after the other**: updates planned for a maintenance window used to start on all its hosts at the same moment, so two servers that stand in for each other could restart together. Now one host is updated at a time, in the order they were planned (Settings → Updates: *Hosts at the same time in a window*). When an update fails, the hosts of that window that still wait are not updated (*Stop the window when an update fails*, on by default). Hosts whose turn does not come wait for the next window.
+- **Background tasks are watched**: a background task of Netlens (scans, service checks, planned updates, alerts and so on) that stops with an error is started again, and one that keeps stopping shows under Needs attention.
+
+### Fixed
+- ★ **An update run could say "installed" when nothing was installed**: when the connection to the host failed just before the update started, Netlens took the result of the host's previous run for the new one, and could restart the host because of it. Such a run now ends as failed, saying nothing was installed. A run whose update was cut short on the host ends after a few looks instead of an hour.
+- **Package sources that cannot be read**: apt reports success when it cannot reach a source, so a run could end with "no security updates were waiting". Such a run now fails and names the sources. Choose Update under *Update login…* on a host to have it check this before anything is installed; with the older version the run fails afterwards.
+- **Planned updates after a restart of Netlens**: a database that was locked for a moment at the start could end planned updates until the next restart.
+- **Proxmox Backup Server** is now recognised as a Proxmox server too: its updates are installed in its own web interface.
+
 ## 0.5.31 — 2026-12-20
 
 ### Changed
