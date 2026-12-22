@@ -221,6 +221,15 @@ connected to), then starts the first scan. After that, everyone signs in with a 
 
 Until you have created the account, anyone who can open the page can create it, so do this step right after starting the container.
 
+On a network with people you do not trust, set `NETLENS_SETUP_CODE=on` in the compose file before the first start. The first screen then also asks for a setup code that is only in the
+log of Netlens, so that only somebody who manages the machine can create the account:
+
+```bash
+docker logs netlens 2>&1 | grep "setup code"
+```
+
+In Portainer, Synology Container Manager and Unraid it is under **Logs** of the container.
+
 **Forgot the password?** Create a new administrator (or reset a password) from the device that runs Netlens:
 
 ```bash

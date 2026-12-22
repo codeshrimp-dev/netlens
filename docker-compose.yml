@@ -39,6 +39,8 @@ services:
       # Optional access token (signs in as administrator). Leave it empty to create your own account in the first-start wizard.
       TZ: ${TZ:-UTC}
       NETLENS_TOKEN: ${NETLENS_TOKEN:-}
+      # "on": creating the first administrator needs a code from the log (docker logs netlens). For networks where others could open the page before you do.
+      NETLENS_SETUP_CODE: ${NETLENS_SETUP_CODE:-off}
       # Optional scan ranges; empty string means auto-detect.
       NETLENS_RANGES: ${NETLENS_RANGES:-}
       # Quick scan interval in seconds (default 15 minutes).

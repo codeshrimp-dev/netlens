@@ -55,7 +55,7 @@ Then:
 docker compose up -d
 ```
 
-Open `http://<this-machine>:8080`. The first visit asks you to **create the administrator account** and confirm **which networks to scan**, then starts the first scan. Do this right after starting the container: until the account exists, anyone who can open the page can create it.
+Open `http://<this-machine>:8080`. The first visit asks you to **create the administrator account** and confirm **which networks to scan**, then starts the first scan. Do this right after starting the container: until the account exists, anyone who can open the page can create it (or set `NETLENS_SETUP_CODE=on`, see [INSTALL.md](INSTALL.md#first-start)).
 
 **Update:** `docker compose pull && docker compose up -d`. Your data stays in the `netlens-data` volume.
 

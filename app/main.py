@@ -216,7 +216,12 @@ async def lifespan(app: FastAPI):
 
         logging.getLogger(__name__).exception("could not refresh the device identification")
 
-    from app import background
+    from app import background, setupcode, users
+
+    if app.state.settings.setup_code and not app.state.settings.token and not users.has_users(conn):
+        setupcode.announce(setupcode.ensure(app.state.db_path, quiet=True))
+    else:
+        setupcode.remove(app.state.db_path)
 
     tasks = []
     settings = app.state.settings

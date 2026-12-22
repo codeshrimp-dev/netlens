@@ -24,6 +24,7 @@ class Settings:
     terminal_remote: str = "off"   # where the terminal may be used from, see app/terminal/access.py
     trusted_proxies: tuple[str, ...] = ()   # reverse proxies whose X-Forwarded-For is believed (NETLENS_TRUSTED_PROXIES)
     api_docs: bool = False                  # serve /docs, /redoc and /openapi.json (NETLENS_API_DOCS=on)
+    setup_code: bool = False                # NETLENS_SETUP_CODE=on: the first-run screen asks for a code from the log (see app/setupcode.py)
     demo: bool = False                      # NETLENS_DEMO=on: a made-up network, nothing real is scanned or changed (see app/demo)
     demo_reset: str = "daily"               # NETLENS_DEMO_RESET: how often the demo data starts over: off, hourly or daily
 
@@ -142,6 +143,9 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     if docs_str not in ("on", "off"):
         raise ConfigError("NETLENS_API_DOCS must be 'on' or 'off'")
 
+    setup_code_str = env.get("NETLENS_SETUP_CODE", "off").strip().lower() or "off"
+    if setup_code_str not in ("on", "off"):
+        raise ConfigError("NETLENS_SETUP_CODE must be 'on' or 'off'")
     demo_str = env.get("NETLENS_DEMO", "off").strip().lower() or "off"
     if demo_str not in ("on", "off"):
         raise ConfigError("NETLENS_DEMO must be 'on' or 'off'")
@@ -176,6 +180,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         terminal_remote=terminal_remote,
         trusted_proxies=tuple(trusted),
         api_docs=docs_str == "on",
+        setup_code=setup_code_str == "on",
         demo=demo_str == "on",
         demo_reset=demo_reset,
     )

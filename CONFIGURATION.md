@@ -5,6 +5,7 @@
 | Variable | Default | Description |
 |---|---|---|
 | `NETLENS_TOKEN` | *(empty)* | Optional shared access token that signs in as administrator (older installs use it; new ones create an account in the first-start wizard). Not needed for Home Assistant or Prometheus: use an API token from Settings → Users & tokens |
+| `NETLENS_SETUP_CODE` | `off` | `on`: the first-start screen asks for a code that is only in Netlens' log, so that nobody else on the network can create the first administrator before you do |
 | `NETLENS_RANGES` | auto-detect | Private ranges only, prefix >= /20. Starting list for Settings → Networks (see below); the list in the web UI is the master |
 | `NETLENS_QUICK_INTERVAL` | `900` | Quick scan interval in seconds |
 | `NETLENS_DEEP_INTERVAL` | `86400` | Deep scan interval in seconds |

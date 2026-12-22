@@ -3,14 +3,16 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from app import cli, users
+from app import cli, setupcode, users
 from app.config import ConfigError, load_settings
 from app.db import connect, init_db
 from app.main import create_app
 
 
-def make(tmp_path, token=None, ranges=("192.168.7.0/24",)):
+def make(tmp_path, token=None, ranges=("192.168.7.0/24",), code=False):
     env = {"NETLENS_DATA_DIR": str(tmp_path)}
+    if code:
+        env["NETLENS_SETUP_CODE"] = "on"
     if token:
         env["NETLENS_TOKEN"] = token
     app = create_app(load_settings(env), db_path=tmp_path / "t.db")
@@ -30,6 +32,10 @@ def make(tmp_path, token=None, ranges=("192.168.7.0/24",)):
     return app
 
 
+def code(tmp_path):
+    return (tmp_path / setupcode.FILE).read_text().strip()
+
+
 def test_token_is_optional_in_the_configuration():
     assert load_settings({}).token == ""
     assert load_settings({"NETLENS_TOKEN": " abc "}).token == "abc"
@@ -40,7 +46,9 @@ def test_fresh_install_asks_for_setup_and_has_no_token_login(tmp_path):
         s = {k: v for k, v in c.get("/api/session").json().items() if k != "interface"}
         assert s == {"authenticated": False, "setup_required": True, "token_login": False, "oidc": {"enabled": False, "label": "Single sign-on"}}
         info = c.get("/api/setup").json()
-        assert info["required"] and info["detected_ranges"] == ["192.168.7.0/24"] and info["min_password"] == 8
+        assert info == {"required": True, "code_required": False, "min_password": 8}
+        assert not (tmp_path / setupcode.FILE).exists()                            # the code is something you switch on
+        assert c.post("/api/setup/check", json={}).json()["detected_ranges"] == ["192.168.7.0/24"]
         # protected things stay protected until the account exists, and an empty token never matches
         assert c.get("/api/devices").status_code == 401
         assert c.get("/api/devices", headers={"Authorization": "Bearer "}).status_code == 401
@@ -157,3 +165,40 @@ def test_cli_reset_and_create(tmp_path, capsys):
         cli.run(["--db", str(tmp_path / "missing.db"), "list-users"])
     with pytest.raises(SystemExit):
         cli.run(["--db", str(path), "reset-password", "bert", "--password", "short"])
+
+
+# ---- the setup code
+def test_nobody_gets_in_without_the_code(tmp_path, caplog):
+    app = make(tmp_path, code=True)
+    with TestClient(app) as c:
+        said = [r.getMessage() for r in caplog.records if "setup code" in r.getMessage()]
+        assert len(said) == 1 and said[0].endswith(code(tmp_path))                 # once, in the log
+        assert ((tmp_path / setupcode.FILE).stat().st_mode & 0o777) == 0o600
+        assert c.get("/api/setup").json()["code_required"] is True
+        assert code(tmp_path) not in c.get("/api/setup").text + c.get("/api/session").text
+        for given in ({}, {"code": ""}, {"code": "AAAA-AAAA"}):
+            r = c.post("/api/setup", json={"username": "evil", "password": "longenough1", **given})
+            assert r.status_code == 403 and "docker logs" in r.json()["detail"]
+        assert not users.has_users(connect(tmp_path / "t.db"))
+        assert c.post("/api/setup/check", json={"code": "x"}).status_code == 403
+        assert c.post("/api/setup/check", json={"code": "x"}).status_code == 403
+        assert c.post("/api/setup/check", json={"code": code(tmp_path)}).status_code == 429      # five wrong ones: wait, even with the right one
+        app.state.login_limiter.reset("testclient")
+        sloppy = " " + code(tmp_path).lower().replace("-", " ") + " "
+        assert c.post("/api/setup", json={"code": sloppy, "username": "Bert", "password": "longenough1"}).status_code == 200
+        assert not (tmp_path / setupcode.FILE).exists()
+        assert c.post("/api/setup/check", json={"code": "x"}).status_code == 409
+
+
+def test_the_code_survives_a_restart_and_goes_when_it_is_not_needed(tmp_path):
+    with TestClient(make(tmp_path, code=True)):
+        first = code(tmp_path)
+    with TestClient(make(tmp_path, code=True)) as c:
+        assert code(tmp_path) == first
+        (tmp_path / setupcode.FILE).write_text("rubbish")
+        c.get("/api/setup")
+        assert len(code(tmp_path)) == 9 and code(tmp_path) != first
+    with TestClient(make(tmp_path, token="secret", code=True)):
+        assert not (tmp_path / setupcode.FILE).exists()                            # with a token there is no first-run screen
+    with pytest.raises(ConfigError):
+        load_settings({"NETLENS_SETUP_CODE": "yes please"})

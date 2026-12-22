@@ -34,6 +34,7 @@ services:
       - netlens-data:/data
     environment:
       - TZ=${TZ:-UTC}
+      # On a network with people you do not trust: NETLENS_SETUP_CODE=on asks for a code from the log before the first account can be made.
       # Rarely needed: NETLENS_BIND=0.0.0.0:8081 if port 8080 is taken on this device.
 
 volumes:
