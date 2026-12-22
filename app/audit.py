@@ -57,6 +57,8 @@ PATTERNS: list[tuple[str, str, str]] = [
     ("POST", r"^/api/probes/(\d+)/command$", "Sent a command to remote site {0}"),
     ("DELETE", r"^/api/probes/(\d+)$", "Removed remote site {0}"),
     ("PUT", r"^/api/central$", "Changed the report to the central Netlens"),
+    ("PUT", r"^/api/heartbeat$", "Changed the outside heartbeat"),
+    ("POST", r"^/api/heartbeat/test$", "Sent a test call to the heartbeat service"),
     ("POST", r"^/api/backup/restore$", "Restored a backup"),
     ("POST", r"^/api/backups/.+/restore$", "Restored a stored backup"),
     ("POST", r"^/api/plugins", "Installed or changed a plugin"),

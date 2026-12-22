@@ -57,6 +57,7 @@ const SETTINGS = [
   ["Ignored devices", "ignored", "hide exclude ignore list", ""],
   ["IPv6 discovery", "ipv6", "neighbours addresses scan ipv6 find", ""],
   ["Single sign-on", "sso", "sso oidc openid login azure entra google keycloak authentik", ""],
+  ["Outside heartbeat", "heartbeat", "dead man switch healthchecks uptime kuma push ping netlens itself down alive watch watchdog", ""],
   ["Escalation", "escalation", "on call oncall escalate unacknowledged alerts rota", ""],
   ["Syslog: receive from devices", "syslog", "syslog receive listen messages devices send port 514 1514 tcp tls 6514 allowed senders device messages", ""],
   ["Syslog: keep lines to search", "syslog", "syslog device logs keep retention days size limit search store lines unknown senders", ""],

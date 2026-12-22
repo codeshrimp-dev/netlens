@@ -53,6 +53,7 @@ from app.api import escalation as escalation_api
 from app.api import features as features_api
 from app.api import groups as groups_api
 from app.api import guest_backups as guest_backups_api
+from app.api import heartbeat as heartbeat_api
 from app.api import hierarchy as hierarchy_api
 from app.api import hostprobe as hostprobe_api
 from app.api import hosts as hosts_api
@@ -264,6 +265,9 @@ async def lifespan(app: FastAPI):
         from app import patchrun
 
         tasks.append(background.start("planned updates", lambda: patchrun.loop(app.state.db_path)))
+        from app import heartbeat
+
+        tasks.append(background.start("outside heartbeat", lambda: heartbeat.loop(app.state.db_path)))
         from app import escalation
 
         tasks.append(background.start("alert escalation", lambda: escalation.loop(app.state.db_path)))
@@ -411,6 +415,7 @@ def create_app(
     app.include_router(relations.router, dependencies=auth_deps)
     app.include_router(export.router, dependencies=auth_deps)
     app.include_router(uptime.router, dependencies=auth_deps)
+    app.include_router(heartbeat_api.router, dependencies=auth_deps)
     app.include_router(backup_api.router, dependencies=auth_deps)
     app.include_router(backups_api.router, dependencies=auth_deps)
     app.include_router(users_api.router, dependencies=auth_deps)

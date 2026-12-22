@@ -18,7 +18,7 @@ import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
 
-from app import checkstats, tsdb
+from app import background, checkstats, tsdb
 from app.db import add_event, get_setting, opened, set_setting, utcnow
 from app.stamps import STAMP
 
@@ -208,4 +208,5 @@ async def loop(db_path: str, ranges_provider) -> None:
             raise
         except Exception:  # noqa: BLE001 - a failing beat must never stop the next one
             log.exception("a quick check failed")
+        background.beat("presence checks", wait or 30)
         await asyncio.sleep(wait or 30)       # off: look again in half a minute for the setting

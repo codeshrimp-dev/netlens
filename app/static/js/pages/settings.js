@@ -25,6 +25,7 @@ import { buildLicenceCard } from "../cards/licence.js";
 import { buildIpv6Card } from "../cards/ipv6.js";
 import { buildEscalationCard } from "../cards/escalation.js";
 import { buildSsoCard } from "../cards/sso.js";
+import { buildHeartbeatCard } from "../cards/heartbeat.js";
 import { buildSiemCard } from "../cards/siem.js";
 import { buildTrapsCard } from "../cards/inbound.js";
 import { buildSyslogSettingsCard } from "../cards/syslog_settings.js";
@@ -381,6 +382,7 @@ const STATIC_GROUPS = [
       { key: "escalation", label: "Escalation", build: buildEscalationCard },
       { key: "oncall", label: "On-call schedule", tab: "On-call", build: buildOncallCard },
       { key: "siem", label: "Log forwarding", build: buildSiemCard },
+      { key: "heartbeat", label: "Outside heartbeat", build: buildHeartbeatCard },
     ],
   },
   {

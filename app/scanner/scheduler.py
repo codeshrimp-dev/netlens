@@ -9,6 +9,7 @@ import logging
 import time
 from collections.abc import Callable
 
+from app import background
 from app.scanner.orchestrator import ScanBusy, ScanManager
 
 
@@ -74,6 +75,7 @@ async def scheduler_loop(
     last_deep: float | None = None
 
     while True:
+        background.beat("scans")
         now = clock()
         qi = quick_interval() if callable(quick_interval) else quick_interval
         di = deep_interval() if callable(deep_interval) else deep_interval

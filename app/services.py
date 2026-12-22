@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from app import dbengine, tsdb
+from app import background, dbengine, tsdb
 from app.db import add_event, connect, opened, utcnow
 from app.stamps import STAMP
 from app.stamps import parse as _parse
@@ -544,7 +544,8 @@ def _check_probes(db_path: str) -> bool:
 
 
 async def _step(name: str, work) -> None:
-    """One step of the hourly upkeep. A step that fails is logged and the next one still runs (before, one failure skipped everything after it for an hour)."""
+    """One step of the hourly upkeep (the checks wait for it, so each step counts as a round). A step that fails is logged and the next one still runs (before, one failure skipped everything after it for an hour)."""
+    background.beat("service checks")
     try:
         result = work()
         if asyncio.iscoroutine(result) or isinstance(result, asyncio.Future):
@@ -663,6 +664,7 @@ async def service_loop(db_path: str, interval: float = 10.0) -> None:
     startup = asyncio.ensure_future(asyncio.to_thread(_startup_checks, db_path))      # does not hold the loop up when the internet is slow
     startup.add_done_callback(lambda f: f.exception())                                  # never an unhandled error
     while True:
+        background.beat("service checks")
         try:
             if await run_due_checks(db_path):
                 from app.notify.channels import (

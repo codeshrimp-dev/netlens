@@ -2,6 +2,12 @@
 
 The version is `<major.minor from VERSION>.<commits since VERSION last changed>` (`contrib/version.sh`). Each heading below is a release: it covers every build from that number up to the next heading. A leading ★ marks a notable change; those are what the "What's new" popup shows after an update. Netlens reads this file for Settings → About → Changelog, so keep the format (`## 0.2.N — date`, `### Added|Changed|Fixed`, `- ★ **Title**: text`).
 
+## 0.5.34 — 2026-12-22
+
+### Added
+- ★ **Outside heartbeat**: Netlens cannot warn you when its own host, container or internet line is down, but a service outside can. Under Settings → Notifications → Outside heartbeat you give the address of a check at healthchecks.io, an Uptime Kuma push monitor, Better Stack, Cronitor or a similar service; Netlens calls it every minute or every five minutes, and the service alerts you when the calls stop. Before each call Netlens looks at itself: when it is up but its checks are late, its database cannot be written or no alert gets out, it reports the problem or stays silent. The address is stored encrypted and never shown again, and the call holds nothing about your network. Off until you switch it on.
+- **Hanging background tasks are noticed**: scans, service checks and presence checks that have not made a round for a quarter of an hour show under Needs attention.
+
 ## 0.5.33 — 2026-12-22
 
 ### Fixed

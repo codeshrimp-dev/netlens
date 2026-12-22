@@ -55,6 +55,7 @@ _PROBE_CONFIG = re.compile(r"^probe\.config\.\d+$")              # what the cent
 SECRET_KEYS = frozenset(
     {
         "notify.channels",
+        "heartbeat.config",
         "remote.credentials",
         "central.link",
         "engineer.api_key",

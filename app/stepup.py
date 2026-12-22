@@ -26,7 +26,7 @@ WRITE = ("POST", "PUT", "PATCH", "DELETE")
 _BARE = r"(?:/[^/]+)*"
 # (methods, path regex) of what is privileged
 PRIVILEGED: list[tuple[tuple[str, ...], re.Pattern]] = [
-    (WRITE, re.compile(r"^/api/(credentials|users|roles|tls|approvals|scim|vault|ingest|sso|assistant|mcp|security-policy|cert-login|restore|central|hostprobe|hosts|engineer|siem)(/|$)")),
+    (WRITE, re.compile(r"^/api/(credentials|users|roles|tls|approvals|scim|vault|ingest|sso|assistant|mcp|security-policy|cert-login|restore|central|hostprobe|hosts|engineer|siem|heartbeat)(/|$)")),
     (("PUT", "DELETE"), re.compile(r"^/api/licence$")),
     (("GET", "DELETE"), re.compile(r"^/api/recordings/\d+(/download)?$")),                       # watching or deleting a recorded session
     (WRITE, re.compile(r"^/api/plugins(/[^/]+)?$")),                                        # install by upload, change the settings (they hold logins), remove
@@ -58,6 +58,7 @@ NOT_PRIVILEGED: dict[tuple[str, str], str] = {
     ("POST", "/api/remediation/runs/{run_id}/decide"): "approves or declines a fix that an administrator's rule proposed (an operator may)",
     ("PUT", "/api/remediation/paused"): "pauses automatic fixes, which makes things safer",
     ("POST", "/api/siem/test"): "sends one test message",
+    ("POST", "/api/heartbeat/test"): "makes one call to the heartbeat service",
     ("POST", "/api/sso/test"): "tries the settings, saves nothing",
     ("POST", "/api/access-review/pack"): "a signed report with no secrets in it; reading is not privileged",
     ("POST", "/api/access-review/verify"): "checks a document, changes nothing",

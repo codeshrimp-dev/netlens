@@ -559,6 +559,13 @@ def _update_info(conn, now=None) -> dict:
             "update_available": (bool(up["available"]) if fresh else None), "answer_is_current": fresh}
 
 
+def _heartbeat_info(conn) -> dict:
+    from app import heartbeat
+
+    p = heartbeat.public(conn)
+    return {"on": p["enabled"], "service": p["service"] or p["host"], "last_call": p["status"].get("at"), "problem": p["status"].get("error") or p["status"].get("reason")}
+
+
 def t_system(conn, args, now=None) -> dict:
     from app import licence
     from app.plugins.registry import discover
@@ -585,6 +592,7 @@ def t_system(conn, args, now=None) -> dict:
         "plugins": plugins[:30],
         "monitored_hosts": conn.execute("SELECT COUNT(*) FROM host_monitors WHERE enabled = 1").fetchone()[0],
         "service_checks": conn.execute("SELECT COUNT(*) FROM service_checks WHERE enabled = 1").fetchone()[0],
+        "outside_heartbeat": _heartbeat_info(conn),
     }
 
 
@@ -878,6 +886,11 @@ def r_system(r: dict) -> str:
         + ", ".join(f"{p['name']} {p['version']}" for p in on[:10])
         + f". {r['monitored_hosts']} host monitor(s), {r['service_checks']} service check(s)."
     )
+    hb = r["outside_heartbeat"]
+    if not hb["on"]:
+        lines.append("Nothing outside Netlens watches whether Netlens itself is up (Settings → Notifications → Outside heartbeat).")
+    else:
+        lines.append(f"Outside heartbeat ({hb['service']}): " + (f"{hb['problem']}." if hb["problem"] else f"arrived last at {hb['last_call'][:16].replace('T', ' ')} UTC." if hb["last_call"] else "on, no call made yet."))
     return "\n".join(lines)
 
 
@@ -1111,7 +1124,7 @@ def route(conn, q: str, names: list[str]) -> tuple[str, dict] | None:
         ("smart_home", r"smart ?home|home assistant|zigbee|thermostat|\bsensors?\b|shelly|battery|batteries"),
         (
             "system",
-            r"which version|netlens version|what version|installed plugins?|plugins? (are |is )?installed|licen[cs]e|edition|last scan|when did .* scan|scanning",
+            r"heartbeat|(watch|monitor)(es|s|ing)? netlens itself|which version|netlens version|what version|installed plugins?|plugins? (are |is )?installed|licen[cs]e|edition|last scan|when did .* scan|scanning",
         ),
         ("changes", r"what changed|configuration|settings changed|config"),
     ]
@@ -1515,7 +1528,7 @@ TOOLS = {
     "maintenance": (t_maintenance, "planned maintenance windows and snoozed alerts. args: none"),
     "system": (
         t_system,
-        "Netlens itself: version, whether a newer version exists (only trust it when update.answer_is_current is true), last scans, installed plugins, number of monitors. args: none",
+        "Netlens itself: version, whether a newer version exists (only trust it when update.answer_is_current is true), last scans, installed plugins, number of monitors, and the outside heartbeat (whether another service notices when Netlens itself is down). args: none",
     ),
     "updates": (
         t_updates,

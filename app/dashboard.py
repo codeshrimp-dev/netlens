@@ -252,7 +252,7 @@ def _logforward_attention(conn: sqlite3.Connection, now_ms: int | None = None) -
 
 def _extra_attention(conn: sqlite3.Connection) -> list[dict]:
     """What the summary does not hold: a key that cannot be read, a host reading past its limit, a disk that fills up, a remote site in trouble."""
-    from app import background, forecast, vault
+    from app import background, forecast, heartbeat, vault
     from app import probes as probes_mod
     from app.hostmetrics import service as host_monitors
 
@@ -260,6 +260,10 @@ def _extra_attention(conn: sqlite3.Connection) -> list[dict]:
     for t in background.problems():
         out.append({"level": "bad", "text": f"Netlens itself: the background task '{t['name']}' keeps stopping ({t['times']} times in the last hour, {t['error']}); the system log says why",
                     "href": "#/scans?tab=system"})
+    for t in background.silent():
+        out.append({"level": "bad", "text": f"Netlens itself: the background task '{t['name']}' has not made a round for {t['minutes']} minutes; restart Netlens if it stays like this",
+                    "href": "#/scans?tab=system"})
+    out.extend(heartbeat.attention(conn))
     unreadable = vault.status(conn)["unreadable"]
     if unreadable:       # a restore on another machine without the key: the passwords have to be entered again, or the key put back
         out.append({"level": "bad", "text": f"{unreadable} stored password setting(s) cannot be read: the encryption key is missing or different", "href": "#/settings/backup"})
