@@ -1,8 +1,8 @@
 name: Test, build and publish Docker image
 
-# Runs the test suite on every push and pull request. On pushes to main (and v* tags) the
-# image is published to ghcr.io/<owner>/netlens, but only if the tests pass. For about six months every build is also copied to the old name ghcr.io/gatlarf/netlens,
-# so installations that still pull the old name keep receiving updates (see the last step; it needs the repository secret GHCR_MIRROR_TOKEN).
+# Runs the test suite on every push and pull request. On pushes to main (and v* tags) the image is published to ghcr.io/<owner>/netlens, but only if the tests pass,
+# and only for people who asked for it: as `beta` and as `<version>-beta`. What everybody gets (`latest` and `<version>`) is the same image, given those names by the
+# workflow "Release" (release.yml), which is started by hand once the build has proved itself.
 # Version = <major.minor from VERSION file>.<commits since VERSION last changed> (contrib/version.sh), so it rises with every build.
 on:
   push:
@@ -84,9 +84,10 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           labels: |
             org.opencontainers.image.licenses=PolyForm-Noncommercial-1.0.0
+            org.opencontainers.image.version=${{ steps.ver.outputs.version }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=${{ steps.ver.outputs.version }}
+            type=raw,value=beta,enable={{is_default_branch}}
+            type=raw,value=${{ steps.ver.outputs.version }}-beta
             type=sha
 
       - uses: docker/build-push-action@v6
@@ -109,7 +110,7 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          IMAGE=$(echo "$TAGS" | grep -m1 ":${VERSION}$")
+          IMAGE=$(echo "$TAGS" | grep -m1 ":${VERSION}-beta$")
           docker run --rm --entrypoint python "$IMAGE" -m app.sbom > "netlens-${VERSION}.cdx.json"
           docker run --rm --entrypoint python "$IMAGE" -m app.sbom --format spdx > "netlens-${VERSION}.spdx.json"
 
@@ -117,18 +118,3 @@ jobs:
         with:
           name: sbom-${{ steps.ver.outputs.version }}
           path: netlens-*.json
-
-      # The old image name (the project lived under a personal account before): the same multi-architecture image, with its attestations, copied tag by tag.
-      # The organisation's own token cannot write to a package of a personal account, hence the token of that account (classic, write:packages only).
-      # Remove this step when the old name is retired (about six months after the move).
-      - name: Mirror to the old image name
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-          MIRROR_TOKEN: ${{ secrets.GHCR_MIRROR_TOKEN }}
-        run: |
-          if [ -z "$MIRROR_TOKEN" ]; then echo "GHCR_MIRROR_TOKEN is not set: the old image name is not updated"; exit 1; fi
-          echo "$MIRROR_TOKEN" | docker login ghcr.io -u Gatlarf --password-stdin
-          for tag in latest "$VERSION"; do
-            docker buildx imagetools create -t "ghcr.io/gatlarf/netlens:${tag}" "ghcr.io/${GITHUB_REPOSITORY}:${tag}"
-          done
-          docker logout ghcr.io
